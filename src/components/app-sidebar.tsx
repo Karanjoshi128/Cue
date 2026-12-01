@@ -372,7 +372,9 @@ export function AppSidebar({
   // The rail is a card floating on the canvas, like the top bar beside it.
   return (
     <aside className="sticky top-0 hidden h-dvh shrink-0 py-2 pl-2 shell:flex shell:w-21 shell-xl:w-64">
-      <div className="bg-sidebar flex min-h-0 flex-1 flex-col rounded-2xl border px-2.5 py-3 xl:px-3.5">
+      {/* min-w-0: without it this flex item grows to its widest unbreakable
+          line (a long workspace name in the account row) and spills over the page. */}
+      <div className="bg-sidebar flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl border px-2.5 py-3 xl:px-3.5">
       <div className="flex h-10 items-center justify-center px-2 xl:justify-start">
         <Link href="/dashboard" aria-label="Cue dashboard" className="rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/30">
           <span className="xl:hidden">
@@ -402,9 +404,14 @@ export function AppSidebar({
         <NavList compact />
       </nav>
 
-      {/* The dashboard leads with its own, larger next-cue card. */}
+      {/* The dashboard leads with its own, larger next-cue card. Only on
+          screens tall enough (56rem) for the whole menu plus the card;
+          otherwise it squeezes the menu and the Manage links get cut off. */}
       {pathname !== "/dashboard" && (
-        <NextCueCard cue={nextCue} className="mb-3 hidden xl:block" />
+        <NextCueCard
+          cue={nextCue}
+          className="mb-3 hidden [@media(min-width:80rem)_and_(min-height:56rem)]:block"
+        />
       )}
 
       <UserMenu user={user} workspaceName={workspaceName} compact />

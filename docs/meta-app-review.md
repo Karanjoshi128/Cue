@@ -26,7 +26,37 @@ Both need **Advanced Access**, which requires **App Review**.
 | Round | Result | Reason |
 | ----- | ------ | ------ |
 | 1 (results 20 Jul 2026, resubmitted 1 Aug 2026) | **Rejected**, both permissions | "Screencast Not Aligned with Use Case Details" (Developer Policy 1.6) |
-| 2 | Not submitted yet | New screencast per §3 |
+| 2 + 3 combined (submitted 2 Dec 2026) | **In review** (Meta: most decided within 20 days) | All four permissions in one request: `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_comments`, `instagram_business_manage_messages`. See "Round 2 + 3 submission" below. |
+
+### Round 2 + 3 submission (2 Dec 2026)
+
+**What was sent:**
+
+- Two screencasts:
+  - **Video 1** (3:52) covers basic and content_publish: sign-in, connect, the Instagram permission screen, compose, "Post now", the live post, disconnect, the data deletion page.
+  - **Video 2** (6:14) covers comments and messages: "Allow access" with all four permissions listed, creating a comment automation, another account's comment, the public reply, the private reply, and the tap → follow check → link filmed in the Instagram app. It ends with a Reply Desk reply and pausing then deleting the automation.
+  - Both have numbered section labels, a caption naming the permission in use, and highlight boxes on the buttons.
+  - The sources and the build script are kept outside the repo, on the recording PC.
+- Use-case text for each permission, worded to match only what the videos show.
+- Reviewer instructions: reviewers sign up with their own email and connect their **own** Instagram professional account. Meta's form says not to send Instagram credentials, so none are included. Facebook Login: **No**.
+- For comments and messages, Meta asks for a post with a live automation. It's **https://www.instagram.com/p/DgchuvBDX6H/** on @whattheyknoww, run by the automation "Meta review (CUE)" in the Demo Agency test workspace:
+  - keyword **CUE**;
+  - public reply, then a DM with the link in its text (Instagram's website doesn't show DM buttons), with no follow gate.
+- Data handling: responsible entity Karan Joshi, India. Processors: Oracle Cloud Infrastructure, Cloudflare (encrypted R2 backups), Anthropic (optional AI helpers), Resend (email) and Supabase (the paused former host).
+
+**Changes made for it:**
+
+- The Instagram app (Use cases → Instagram API → API setup with Instagram login) was renamed from "post-auto-IG" to **"Cue - IG"** with "Sync app name". The permission screen now names Cue.
+- Instagram skips the list of permissions for an account that already authorised the app. To film the full screen, the app was removed from the test account (Instagram → Settings → Apps and websites) before recording. Existing long-lived tokens kept working.
+- `NEXT_PUBLIC_IG_AUTOMATIONS` and `NEXT_PUBLIC_REPLY_DESK` are on in production, so a reviewer's new workspace shows Automations and the Reply Desk.
+
+**Until Meta decides, keep live:** the "Meta review (CUE)" automation, the post above, and the flags. **After approval:** delete the test posts DgcfMTdjf2x and DgchuvBDX6H and their comments.
+
+**Lessons for next time:**
+
+- Record the browser window, not the desktop. OBS Window Capture (Windows Graphics Capture) records it even when it's behind other windows, as long as part of it stays visible. Chrome stops painting a window that is fully covered.
+- An automation in another workspace on the same Instagram account (yt2's any-post LINK rule) claims matching comments first. Use a keyword no other rule uses.
+- The round 1 reviewer notes contained an Instagram test-account password in plain text. Never put credentials in reviewer notes.
 
 **What Meta said (same note on both permissions):** the use case is allowed, but
 the screencast didn't show the end-to-end experience. The new one must show:

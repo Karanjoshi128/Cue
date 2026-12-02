@@ -50,6 +50,13 @@ trycue.space {
 	}
 
 	handle {
+		# Safety net: `next start` builds absolute redirects from its own address
+		# (https://localhost:300x), so point any that slip through back at the site.
+		# The app builds them from the Host header now (src/lib/public-url.ts).
+		header {
+			Location "^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?" "https://trycue.space"
+			defer
+		}
 		import /etc/caddy/cue-upstream.caddy
 	}
 }

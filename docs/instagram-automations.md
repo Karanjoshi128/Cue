@@ -17,9 +17,9 @@ text.
 | 12–13 Nov 2026 | Main merged into the branch (invites, security hardening, session proxy, themes, help, mailer). Connector grants and alert recipients moved to memberships, and every new server action parses its arguments. All suites pass. **Tested on real Instagram** (§8) with whattheyknoww (A) and karan_joshi128 (B): comment → public reply + DM, DM keyword, email capture, follow gate, Reply Desk reply, link page with tap counts. Karan **published the Meta app** on 12 Nov: until then Instagram listed no comments at all (§8). |
 | 13 Nov 2026 | **Live on main** (#12). `prisma db push` ran on production first (additive only). Link pages, the connector and alerts are live; both flags stay off. The webhook Callback URL points at trycue.space again, with `INSTAGRAM_WEBHOOK_VERIFY_TOKEN` set in Vercel. A **non-tester** account's comment and DM both got the reply and DM (§2). The two cron jobs (§5) wait until a flag goes on: with the flags off they'd only answer "skipped". |
 | 13 Nov 2026 | **Early access** (§12): Admin → Users unlocks Automations or the Reply Desk for one workspace while the flags stay off. The two cron jobs run every **5 minutes**: webhooks deliver comments and DMs instantly, so the job is the backup, retries and follow-ups. |
-| After Meta round 2 is approved | Record the round 3 video, request the two permissions (§9). Remove `instagram_business_manage_comments` from the round 2 draft before submitting it: it was switched on with "Add to App Review" on 12 Nov. |
-| After round 3 is approved | Turn `NEXT_PUBLIC_IG_AUTOMATIONS` on, redeploy, and add the cron jobs (§5). The webhook fields are already subscribed. |
-| After round 3 and Google's approval of `youtube.force-ssl` | Turn `NEXT_PUBLIC_REPLY_DESK` on (§7). |
+| 2 Dec 2026 | **Rounds 2 and 3 submitted together**: all four Instagram permissions in one App Review request; see `meta-app-review.md` §0. To let reviewers' new workspaces see the features, `NEXT_PUBLIC_IG_AUTOMATIONS=1` and `NEXT_PUBLIC_REPLY_DESK=1` were added to the VM's env files and the app was rebuilt. **Both flags are on for everyone now.** Until approval, only Instagram Testers can grant the permissions. The VM's `cue-cron-automations` and `cue-cron-reply-desk` timers already run every 5 minutes. |
+| After approval | Keep both flags on (they're launched). Delete the review test content listed in `meta-app-review.md` §0. |
+| After Google's approval of `youtube.force-ssl` | The Reply Desk's YouTube side stops being unverified (§7). Its flag is already on. |
 
 ---
 

@@ -5,6 +5,7 @@ import {
   listPostablePages,
   pendingCookies,
 } from "@/lib/linkedin-pages";
+import { publicUrl } from "@/lib/public-url";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
 
 async function connect(req: NextRequest): Promise<NextResponse> {
   const back = (error: string) =>
-    NextResponse.redirect(new URL(`/clients?error=${error}`, req.url));
+    NextResponse.redirect(publicUrl(`/clients?error=${error}`, req));
 
   const code = req.nextUrl.searchParams.get("code");
   if (!code || !req.nextUrl.searchParams.get("state")) return back("linkedin_page_denied");
@@ -65,7 +66,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
   }
   if (pages.length === 0) return back("linkedin_no_pages");
 
-  const res = NextResponse.redirect(new URL("/clients/linkedin-pages", req.url));
+  const res = NextResponse.redirect(publicUrl("/clients/linkedin-pages", req));
   res.cookies.set(
     pendingCookies.token,
     pendingCookies.encodeToken({

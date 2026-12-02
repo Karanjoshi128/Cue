@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { User } from "@prisma/client";
 import { getAuth } from "@/lib/auth";
 import { workspaceHasFeature, type FeatureKey } from "@/lib/plans";
+import { publicUrl } from "@/lib/public-url";
 
 type OAuthFlow = "linkedin" | "linkedin-page" | "instagram" | "youtube";
 
@@ -98,12 +99,12 @@ export async function connectingUser(
   platform: Extract<FeatureKey, "linkedin" | "instagram" | "youtube">,
 ): Promise<User | NextResponse> {
   const { user, viewAs } = await getAuth();
-  if (!user) return NextResponse.redirect(new URL("/login", req.url));
+  if (!user) return NextResponse.redirect(publicUrl("/login", req));
   if (viewAs) {
-    return NextResponse.redirect(new URL("/clients?error=read_only", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=read_only", req));
   }
   if (!(await workspaceHasFeature(user.workspaceId, platform))) {
-    return NextResponse.redirect(new URL("/clients?error=platform_disabled", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=platform_disabled", req));
   }
   return user;
 }

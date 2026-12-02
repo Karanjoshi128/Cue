@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { connectingUser, endOAuthState, readOAuthState } from "@/lib/oauth-guard";
 import { encrypt } from "@/lib/crypto";
+import { publicUrl } from "@/lib/public-url";
 
 export const dynamic = "force-dynamic";
 
@@ -13,13 +14,13 @@ export async function GET(req: NextRequest) {
 async function connect(req: NextRequest): Promise<NextResponse> {
   const code = req.nextUrl.searchParams.get("code");
   if (!code || !req.nextUrl.searchParams.get("state")) {
-    return NextResponse.redirect(new URL("/clients?error=youtube_denied", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=youtube_denied", req));
   }
 
   // Refused unless this browser started the flow (see startOAuthState).
   const state = readOAuthState(req, "youtube");
   if (!state) {
-    return NextResponse.redirect(new URL("/clients?error=connect_expired", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=connect_expired", req));
   }
   const { clientId, comments } = state;
 
@@ -32,7 +33,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
   });
   if (!owned) {
     return NextResponse.redirect(
-      new URL("/clients?error=not_your_client", req.url),
+      publicUrl("/clients?error=not_your_client", req),
     );
   }
 
@@ -51,7 +52,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
     }),
   });
   if (!tokenRes.ok) {
-    return NextResponse.redirect(new URL("/clients?error=youtube_token", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=youtube_token", req));
   }
   const token = (await tokenRes.json()) as {
     access_token: string;
@@ -64,7 +65,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
     headers: { Authorization: `Bearer ${token.access_token}` },
   });
   if (!meRes.ok) {
-    return NextResponse.redirect(new URL("/clients?error=youtube_profile", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=youtube_profile", req));
   }
   const me = (await meRes.json()) as {
     sub: string;
@@ -72,7 +73,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
     name?: string;
   };
   if (!me.sub) {
-    return NextResponse.redirect(new URL("/clients?error=youtube_profile", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=youtube_profile", req));
   }
 
   const displayName = me.name ?? me.email ?? "YouTube";
@@ -112,5 +113,5 @@ async function connect(req: NextRequest): Promise<NextResponse> {
     },
   });
 
-  return NextResponse.redirect(new URL("/clients?connected=youtube", req.url));
+  return NextResponse.redirect(publicUrl("/clients?connected=youtube", req));
 }

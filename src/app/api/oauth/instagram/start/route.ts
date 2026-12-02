@@ -3,6 +3,7 @@ import { connectingUser, returnPage, startOAuthState } from "@/lib/oauth-guard";
 import { prisma } from "@/lib/prisma";
 import { instagramScopes } from "@/lib/automations/config";
 import { workspaceFeatureAvailable } from "@/lib/plans";
+import { publicUrl } from "@/lib/public-url";
 
 export const dynamic = "force-dynamic";
 
@@ -21,12 +22,12 @@ export async function GET(req: NextRequest) {
   });
   if (!owned) {
     return NextResponse.redirect(
-      new URL("/clients?error=not_your_client", req.url),
+      publicUrl("/clients?error=not_your_client", req),
     );
   }
   if (!process.env.META_APP_ID) {
     return NextResponse.redirect(
-      new URL("/clients?error=instagram_not_configured", req.url),
+      publicUrl("/clients?error=instagram_not_configured", req),
     );
   }
 

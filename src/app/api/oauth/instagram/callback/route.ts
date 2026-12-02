@@ -5,6 +5,7 @@ import { encrypt } from "@/lib/crypto";
 import { hasAutomationScopes, instagramScopes } from "@/lib/automations/config";
 import { workspaceFeatureAvailable } from "@/lib/plans";
 import { subscribeToWebhooks } from "@/lib/automations/instagram-api";
+import { publicUrl } from "@/lib/public-url";
 
 export const dynamic = "force-dynamic";
 
@@ -27,13 +28,13 @@ export async function GET(req: NextRequest) {
 async function connect(req: NextRequest): Promise<NextResponse> {
   const code = req.nextUrl.searchParams.get("code");
   if (!code || !req.nextUrl.searchParams.get("state")) {
-    return NextResponse.redirect(new URL("/clients?error=instagram_denied", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=instagram_denied", req));
   }
 
   // Refused unless this browser started the flow (see startOAuthState).
   const state = readOAuthState(req, "instagram");
   if (!state) {
-    return NextResponse.redirect(new URL("/clients?error=connect_expired", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=connect_expired", req));
   }
   const { clientId, comments, automations, next } = state;
 
@@ -46,7 +47,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
   });
   if (!owned) {
     return NextResponse.redirect(
-      new URL("/clients?error=not_your_client", req.url),
+      publicUrl("/clients?error=not_your_client", req),
     );
   }
 
@@ -64,7 +65,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
     }),
   });
   if (!shortRes.ok) {
-    return NextResponse.redirect(new URL("/clients?error=instagram_token", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=instagram_token", req));
   }
   const short = (await shortRes.json()) as {
     access_token: string;
@@ -78,7 +79,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
     `https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret=${process.env.META_APP_SECRET}&access_token=${short.access_token}`,
   );
   if (!longRes.ok) {
-    return NextResponse.redirect(new URL("/clients?error=instagram_token", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=instagram_token", req));
   }
   const long = (await longRes.json()) as {
     access_token: string;
@@ -90,7 +91,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
     `https://graph.instagram.com/me?fields=user_id,username&access_token=${long.access_token}`,
   );
   if (!meRes.ok) {
-    return NextResponse.redirect(new URL("/clients?error=instagram_profile", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=instagram_profile", req));
   }
   const me = (await meRes.json()) as { user_id: string; username: string };
 
@@ -138,6 +139,6 @@ async function connect(req: NextRequest): Promise<NextResponse> {
   }
 
   return NextResponse.redirect(
-    new URL(`${returnPage(next)}?connected=instagram`, req.url),
+    publicUrl(`${returnPage(next)}?connected=instagram`, req),
   );
 }

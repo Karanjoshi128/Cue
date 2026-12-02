@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server";
 import { bioPath } from "@/lib/bio/config";
 import { bioDestination } from "@/lib/bio/data";
 import { countHit, isBot } from "@/lib/bio/clicks";
+import { publicUrl } from "@/lib/public-url";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ export async function GET(req: Request, { params }: Ctx) {
   const page = slug.toLowerCase();
   const dest = await bioDestination(page, target);
   if (!dest) return new NextResponse("Not found", { status: 404 });
-  if (!dest.url) return NextResponse.redirect(new URL(bioPath(page), req.url), 302);
+  if (!dest.url) return NextResponse.redirect(publicUrl(bioPath(page), req), 302);
 
   if (!isBot(req.headers.get("user-agent"))) {
     after(() => countHit(dest.pageId, target).catch((err) => console.error("[bio] click not counted:", err)));

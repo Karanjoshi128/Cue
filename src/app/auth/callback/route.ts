@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { safeNext } from "@/lib/safe-next";
+import { publicUrl } from "@/lib/public-url";
 
 export const dynamic = "force-dynamic";
 
@@ -14,10 +15,10 @@ export async function GET(req: NextRequest) {
       // Surface the reason so a failed magic link is diagnosable.
       console.error("[auth/callback] code exchange failed:", error.message);
       return NextResponse.redirect(
-        new URL(`/login?error=${encodeURIComponent(error.message)}`, req.url),
+        publicUrl(`/login?error=${encodeURIComponent(error.message)}`, req),
       );
     }
   }
   const next = safeNext(req.nextUrl.searchParams.get("next")) ?? "/dashboard";
-  return NextResponse.redirect(new URL(next, req.url));
+  return NextResponse.redirect(publicUrl(next, req));
 }

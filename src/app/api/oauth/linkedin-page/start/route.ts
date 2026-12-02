@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectingUser, startOAuthState } from "@/lib/oauth-guard";
 import { prisma } from "@/lib/prisma";
 import { linkedinPagesConfigured, PAGE_SCOPES } from "@/lib/linkedin-pages";
+import { publicUrl } from "@/lib/public-url";
 
 export const dynamic = "force-dynamic";
 
@@ -21,11 +22,11 @@ export async function GET(req: NextRequest) {
     select: { id: true },
   });
   if (!owned) {
-    return NextResponse.redirect(new URL("/clients?error=not_your_client", req.url));
+    return NextResponse.redirect(publicUrl("/clients?error=not_your_client", req));
   }
   if (!linkedinPagesConfigured()) {
     return NextResponse.redirect(
-      new URL("/clients?error=linkedin_pages_not_configured", req.url),
+      publicUrl("/clients?error=linkedin_pages_not_configured", req),
     );
   }
 

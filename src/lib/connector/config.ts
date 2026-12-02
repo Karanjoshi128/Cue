@@ -1,3 +1,4 @@
+import { requestOrigin } from "@/lib/public-url";
 // The Claude and ChatGPT connector: an MCP server at /api/mcp that an
 // assistant uses as a member of the workspace, signed in with OAuth (claude.ai,
 // ChatGPT) or a Cue API key in the Authorization header (Claude Code, the
@@ -35,8 +36,9 @@ export const LIMITS = {
 /**
  * The origin a request came in on. Metadata is built from it rather than
  * APP_URL, because the resource an assistant is told about must match the
- * address the person pasted, exactly.
+ * address the person pasted, exactly. It comes from the proxy's Host and
+ * X-Forwarded-Proto headers, not req.url, which is localhost behind Caddy.
  */
 export function originOf(req: Request): string {
-  return new URL(req.url).origin;
+  return requestOrigin(req);
 }

@@ -10,6 +10,7 @@ import { WorkspaceForm } from "@/components/workspace-form";
 import { TeamManager } from "@/components/team-manager";
 import { ApiKeysManager } from "@/components/api-keys-manager";
 import { StorageManager } from "@/components/storage-manager";
+import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 import {
   featuresAvailable,
   formatBytes,
@@ -209,7 +210,7 @@ export default async function SettingsPage() {
             id="storage"
             title="Media storage"
             description={
-              isAdmin
+              isAdmin && OWN_STORAGE_ENABLED
                 ? "Where uploaded images, videos and documents are kept: Cue's storage, or your own bucket. Videos are deleted 7 days after their post goes live."
                 : "Where uploaded images, videos and documents are kept. Videos are deleted 7 days after their post goes live."
             }
@@ -217,6 +218,7 @@ export default async function SettingsPage() {
             <StorageManager
               summary={storage}
               isAdmin={isAdmin}
+              offered={OWN_STORAGE_ENABLED}
               customAllowed={!workspace || hasFeature(workspace, "custom_storage")}
             />
           </Section>

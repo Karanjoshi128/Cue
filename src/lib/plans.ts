@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { cueMediaBases } from "@/lib/storage";
 import { automationsEnabled } from "@/lib/automations/config";
 import { replyDeskEnabled } from "@/lib/reply-desk/config";
+import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 
 // Plans, limits and per-workspace feature switches. The plan (tier) belongs to
 // the workspace, the account that pays, so everyone in a workspace shares it.
@@ -118,6 +119,9 @@ export type FeatureKey = keyof typeof FEATURES;
 
 export const FEATURE_KEYS = Object.keys(FEATURES) as FeatureKey[];
 
+/** The switches an admin is shown: Own storage only while it's offered at all. */
+export const ADMIN_FEATURE_KEYS = FEATURE_KEYS.filter((k) => OWN_STORAGE_ENABLED || k !== "custom_storage");
+
 export function isFeatureKey(v: string): v is FeatureKey {
   return v in FEATURES;
 }
@@ -126,6 +130,8 @@ export function hasFeature(
   workspace: Pick<Workspace, "disabledFeatures">,
   feature: FeatureKey,
 ): boolean {
+  // Off for everyone, whatever the workspace's switch says (own-storage.ts).
+  if (feature === "custom_storage" && !OWN_STORAGE_ENABLED) return false;
   return !workspace.disabledFeatures.includes(feature);
 }
 

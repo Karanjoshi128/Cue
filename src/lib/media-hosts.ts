@@ -1,13 +1,18 @@
-// Hosts next/image may fetch and resize (next.config.ts reads this list).
-// Only Cue's own media hosts: a wildcard would turn the deployment into an
-// open image-resizing proxy for the whole internet, billed to us.
-export const OPTIMIZED_MEDIA_HOSTS = [
-  // Current R2_PUBLIC_URL (r2.dev development host).
+// Hosts Cue's own media is served from. next/image may fetch and resize these
+// (next.config.ts reads the list). Only Cue's own hosts: a wildcard would turn
+// the deployment into an open image-resizing proxy for the whole internet,
+// billed to us.
+
+/** Cue's Cloudflare R2 bucket: the r2.dev development host, then its custom domain. */
+export const R2_MEDIA_HOSTS = [
   "pub-38504d71563d474a94538ff712ce61c6.r2.dev",
-  // Planned R2 custom domain, see docs/dns-migration-cloudflare.md.
-  // Listed ahead of the switch so the cutover doesn't break images.
   "media.trycue.space",
 ];
+
+/** Cue's own server disk (Garage on cue-prod-01, see docs/media-storage.md). */
+export const DISK_MEDIA_HOSTS = ["files.trycue.space"];
+
+export const OPTIMIZED_MEDIA_HOSTS = [...R2_MEDIA_HOSTS, ...DISK_MEDIA_HOSTS];
 
 /**
  * Whether next/image can optimize this src. Media in a workspace's own bucket

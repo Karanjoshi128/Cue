@@ -643,7 +643,7 @@ export async function removeStorageConfig() {
 }
 
 const OWN_STORAGE_OFF =
-  "Connecting your own storage is turned off for this workspace. Contact Cue support.";
+  "Connecting your own storage isn't available. Uploads are kept in Cue's storage.";
 
 function errorMessage(e: unknown): string {
   if (e instanceof Error && e.name === "StorageError") return e.message;

@@ -1,5 +1,6 @@
 import { Code2, HardDrive, Keyboard, Gauge as Meter, UserRound } from "lucide-react";
 import type { HelpGuide } from "../types";
+import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 
 export const profileAndWorkspace: HelpGuide = {
   slug: "profile-and-workspace",
@@ -69,7 +70,9 @@ export const planAndUsage: HelpGuide = {
       points: [
         "The plan belongs to the workspace, so everyone in it shares the same limits. A new workspace starts on **Free**. Your plan is also shown next to your name in **Settings** → **Account**.",
         "**Posts a month** counts every post created since the 1st of the month, including drafts and copies.",
-        "Files kept in your own storage (see [Use your own media storage](/help/use-your-own-storage)) don't count towards **Storage on Cue**.",
+        ...(OWN_STORAGE_ENABLED
+          ? ["Files kept in your own storage (see [Use your own media storage](/help/use-your-own-storage)) don't count towards **Storage on Cue**."]
+          : []),
         "Videos are deleted 7 days after their post goes live, and stop counting then (see [Media files](/help/media-files)).",
         "To change plan, contact Cue support at `karan@trycue.space`.",
       ],

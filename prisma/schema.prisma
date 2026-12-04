@@ -330,8 +330,8 @@ model MediaAsset {
   post       Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
   postId     String
   type       MediaType
-  url        String // public URL in the workspace's storage (Cue's R2 or its own bucket)
-  storageKey String // R2 object key (deleted on cleanup)
+  url        String // public URL; the host says which store (Cue's server disk or R2, or the workspace's own bucket)
+  storageKey String // object key in that store (deleted on cleanup)
   title      String? // display filename, used for DOCUMENT posts
   role       String   @default("CONTENT") // CONTENT or COVER (video thumbnail, never a carousel item)
   altText    String?
@@ -339,7 +339,7 @@ model MediaAsset {
   sizeBytes  Int? // as declared at upload; null for media uploaded before this was recorded
   createdAt  DateTime  @default(now())
   sortOrder  Int @default(0)
-  // Videos are deleted from storage (Cue's R2 or the workspace's own bucket)
+  // Videos are deleted from storage (Cue's disk or R2, or the workspace's own bucket)
   // 7 days after the post goes live; see src/lib/media-retention.ts. The row
   // stays so the post keeps its history, but the URL no longer works.
   removedAt      DateTime? // when the file was deleted

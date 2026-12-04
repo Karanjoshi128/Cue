@@ -15,6 +15,7 @@ import { planningGuides } from "./guides/planning";
 import { teamGuides } from "./guides/team";
 import { settingsGuides } from "./guides/settings";
 import { troubleshootingGuides } from "./guides/troubleshooting";
+import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 
 export type { HelpGuide, HelpGroup, HelpSection, HelpStep, HelpShot } from "./types";
 
@@ -63,6 +64,9 @@ export const HELP_GROUPS: HelpGroup[] = [
   },
 ];
 
+/** Guides for options that aren't offered right now: hidden, with links to them. */
+const HIDDEN_GUIDES = new Set<string>(OWN_STORAGE_ENABLED ? [] : ["use-your-own-storage"]);
+
 /** Every guide, in reading order (group by group). */
 export const HELP_GUIDES: HelpGuide[] = [
   ...startGuides,
@@ -72,7 +76,9 @@ export const HELP_GUIDES: HelpGuide[] = [
   ...teamGuides,
   ...settingsGuides,
   ...troubleshootingGuides,
-];
+]
+  .filter((g) => !HIDDEN_GUIDES.has(g.slug))
+  .map((g) => (g.related?.some((r) => HIDDEN_GUIDES.has(r)) ? { ...g, related: g.related.filter((r) => !HIDDEN_GUIDES.has(r)) } : g));
 
 const BY_SLUG = new Map(HELP_GUIDES.map((g) => [g.slug, g]));
 

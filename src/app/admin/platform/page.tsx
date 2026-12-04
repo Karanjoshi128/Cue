@@ -1,13 +1,15 @@
 import { getPlatformPage } from "@/lib/admin-data";
 import { AnnouncementControl, PauseControl } from "@/components/admin/admin-controls";
 import { AdminHeader, Ago, Mono, Panel, summaryWords } from "@/components/admin/admin-ui";
-import { featureAvailableAnywhere } from "@/lib/plans";
+import { featureAvailableAnywhere, formatBytes } from "@/lib/plans";
 
 export const metadata = { title: "Platform" };
 
+const files = (n: number) => `${n.toLocaleString("en-IN")} file${n === 1 ? "" : "s"}`;
+
 export default async function AdminPlatformPage() {
   const [
-    { settings, heartbeat, automationsHeartbeat, retentionHeartbeat, retentionFailing, admins },
+    { settings, heartbeat, automationsHeartbeat, retentionHeartbeat, retentionFailing, mediaStorage, admins },
     automations,
   ] = await Promise.all([
     getPlatformPage(),
@@ -49,8 +51,39 @@ export default async function AdminPlatformPage() {
         </Panel>
       )}
       <Panel
+        title="Media storage"
+        description="New uploads go to the disk on Cue's server (files.trycue.space). R2 takes them while the disk isn't responding or is nearly full. Checked every 30 seconds."
+      >
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
+          <dt className="text-muted-foreground">New uploads go to</dt>
+          <dd>
+            {mediaStorage.disk?.ok ? (
+              "Server disk"
+            ) : (
+              <span className="text-destructive">
+                R2 ({mediaStorage.disk ? mediaStorage.disk.problem : "the server disk isn't set up on this server"})
+              </span>
+            )}
+          </dd>
+          {mediaStorage.disk?.totalBytes != null && mediaStorage.disk.freeBytes != null && (
+            <>
+              <dt className="text-muted-foreground">Server disk</dt>
+              <dd>
+                {formatBytes(mediaStorage.disk.freeBytes)} free of {formatBytes(mediaStorage.disk.totalBytes)}. Uploads
+                switch to R2 below {formatBytes(mediaStorage.disk.minFreeBytes)} free.
+              </dd>
+            </>
+          )}
+          <dt className="text-muted-foreground">Used by posts</dt>
+          <dd>
+            Server disk: {files(mediaStorage.onDisk.files)}, {formatBytes(mediaStorage.onDisk.bytes)}. R2:{" "}
+            {files(mediaStorage.onR2.files)}, {formatBytes(mediaStorage.onR2.bytes)}.
+          </dd>
+        </dl>
+      </Panel>
+      <Panel
         title="Video clean-up"
-        description="Hourly: deletes each video from storage (Cue's R2 or the workspace's own bucket) 7 days after its post went live (POST /api/cron/media-retention)."
+        description="Hourly: deletes each video from storage 7 days after its post went live (POST /api/cron/media-retention)."
       >
         <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
           <dt className="text-muted-foreground">Last run</dt>

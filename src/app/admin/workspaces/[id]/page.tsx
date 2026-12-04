@@ -14,7 +14,7 @@ import {
   unbanUser,
   unsuspendWorkspace,
 } from "@/lib/admin-actions";
-import { FEATURE_KEYS, FEATURES, formatBytes, LIMIT_LABELS, PLANS, type LimitKey } from "@/lib/plans";
+import { ADMIN_FEATURE_KEYS, FEATURES, formatBytes, LIMIT_LABELS, PLANS, type LimitKey } from "@/lib/plans";
 import { PlatformIcon, StatusBadge } from "@/components/post-bits";
 import {
   ActionButton,
@@ -192,14 +192,13 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
             </tbody>
           </Table>
           <p className="text-muted-foreground px-4 py-3 text-xs sm:px-5">
-            Storage counts files on Cue&apos;s bucket uploaded since sizes were recorded; a workspace&apos;s own bucket
-            isn&apos;t limited.
+            Storage counts files in Cue&apos;s storage uploaded since sizes were recorded.
           </p>
         </Panel>
 
         <Panel title="Features" description="Switching one off takes effect immediately.">
           <div className="divide-y">
-            {FEATURE_KEYS.map((key) => (
+            {ADMIN_FEATURE_KEYS.map((key) => (
               <FeatureSwitch
                 key={key}
                 workspaceId={ws.id}
@@ -397,7 +396,7 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
                 <dd><Ago date={ws.storage.verifiedAt} /></dd>
               </dl>
               {ws.disabledFeatures.includes("custom_storage") && (
-                <p className="text-standby-ink text-xs">Own storage is switched off, so uploads currently go to Cue&apos;s bucket.</p>
+                <p className="text-standby-ink text-xs">Own storage is switched off, so uploads currently go to Cue&apos;s storage.</p>
               )}
               <div className="flex flex-wrap items-start gap-2">
                 <RetestStorageButton workspaceId={ws.id} />

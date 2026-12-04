@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     console.error("[upload] storage rejected the file:", e);
     return NextResponse.json(
-      { error: "Storage rejected the upload. An admin can test the connection in Settings." },
+      { error: "Storage rejected the upload. Try again in a minute." },
       { status: 502 },
     );
   }

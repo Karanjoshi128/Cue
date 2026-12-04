@@ -459,7 +459,7 @@ export function Composer({
         }).catch(() => null);
         if (!put?.ok) {
           throw new Error(
-            `Could not upload ${file.name} to storage${put ? ` (${put.status})` : ""}. If this keeps happening, an admin can test the connection in Settings, under Media storage.`,
+            `Could not upload ${file.name} to storage${put ? ` (${put.status})` : ""}. Try again in a minute.`,
           );
         }
 

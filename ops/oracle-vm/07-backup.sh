@@ -4,7 +4,7 @@
 #
 # - pg_dump of database `cue` (app data + sign-in users) and the roles.
 # - A tarball of the config needed to rebuild the server (.env, Auth keys,
-#   DB passwords, Caddy).
+#   DB passwords, Caddy, Garage).
 # - Both encrypted with `age` to a public key. The private key is NOT on this
 #   server (it lives on Karan's PC), so a stolen backup can't be read.
 # - Kept 14 days in /srv/backups/nightly, and copied to the R2 bucket
@@ -27,7 +27,7 @@ REC=/etc/cue-backup/recipient.txt
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 runuser -u postgres -- pg_dump -d cue -Fc > "$tmp/cue.dump"
 runuser -u postgres -- pg_dumpall --globals-only > "$tmp/globals.sql"
-tar -C / --exclude=srv/cue/shared/next-cache -cf "$tmp/config.tar" srv/cue/shared etc/cue-auth etc/cue-db etc/caddy etc/cue-backup/recipient.txt 2>/dev/null
+tar -C / --exclude=srv/cue/shared/next-cache -cf "$tmp/config.tar" srv/cue/shared etc/cue-auth etc/cue-db etc/caddy etc/garage.toml etc/cue-backup/recipient.txt 2>/dev/null
 tar -C "$tmp" -cf - cue.dump globals.sql config.tar | zstd -q -10 | age -R "$REC" > "$OUT/cue-$TS.tar.zst.age"
 chmod 600 "$OUT/cue-$TS.tar.zst.age"
 ls -l "$OUT/cue-$TS.tar.zst.age" | awk '{print "local: "$9" ("$5" bytes)"}'

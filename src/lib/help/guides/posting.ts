@@ -10,6 +10,7 @@ import {
   SquarePen,
 } from "lucide-react";
 import type { HelpGuide } from "../types";
+import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 
 export const writeAPost: HelpGuide = {
   slug: "write-a-post",
@@ -323,7 +324,7 @@ export const mediaFiles: HelpGuide = {
       title: "How long files are kept",
       points: [
         "**Videos are deleted from storage 7 days after the post goes live.** YouTube, Instagram and LinkedIn keep their own copy, so the post stays up. Only Cue's copy of the file goes, and it can't be recovered.",
-        "This applies to Cue's storage and to your own bucket, if your workspace connected one.",
+        ...(OWN_STORAGE_ENABLED ? ["This applies to Cue's storage and to your own bucket, if your workspace connected one."] : []),
         "Images and documents are kept until you delete the post.",
         "A video is kept while any post using it is still a draft, scheduled, or failed. If a post only partly went out, you have 7 days to retry the accounts that failed.",
         "Once the video is deleted, the post shows **The video file was deleted from storage**. To post it again, duplicate the post and add the video again.",
@@ -340,7 +341,9 @@ export const mediaFiles: HelpGuide = {
         { q: "\"File is too large (max 512 MB).\"", a: "Compress the video, or trim it." },
         {
           q: "\"Could not upload … to storage…\"",
-          a: "If your workspace uses its own storage, an admin can test it in **Settings** → **Media storage** (see [Use your own media storage](/help/use-your-own-storage)). Otherwise try again, or contact support.",
+          a: OWN_STORAGE_ENABLED
+            ? "If your workspace uses its own storage, an admin can test it in **Settings** → **Media storage** (see [Use your own media storage](/help/use-your-own-storage)). Otherwise try again, or contact support."
+            : "Try again. If it keeps happening, contact support.",
         },
       ],
     },

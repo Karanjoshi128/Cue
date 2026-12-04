@@ -32,7 +32,7 @@ After deletion:
 
 ## Where the file is deleted
 
-- A URL on Cue's bucket (any of `cueMediaBases()`) is deleted from Cue's R2.
+- A URL on one of Cue's stores (any of `cueMediaBases()`) is deleted from that store: the server disk (`files.trycue.space`) or R2. See [media-storage.md](media-storage.md).
 - A URL under the workspace's own bucket's public URL is deleted from that bucket, with its saved keys. This still happens if a platform admin has switched **Own storage** off: that only sends new uploads to Cue's bucket.
 - A URL in neither (the workspace disconnected or replaced its bucket) can't be reached. It's recorded as failed.
 

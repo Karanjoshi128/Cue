@@ -31,6 +31,7 @@ import { SITE_THEME_TAG } from "@/lib/site-theme-server";
 import { MAX_ATTEMPTS, rollUpPostStatus, staleProcessingWhere } from "@/lib/publish";
 import { STUCK_AFTER_MS } from "@/lib/admin-data";
 import { settingsFromConfig } from "@/lib/storage";
+import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 import { DELETE_AFTER_DAYS, hasPlatformAdminMember, purgeWorkspace, SCHEDULED_REASON } from "@/lib/workspace-deletion";
 import { removedVideoProblem } from "@/lib/media-retention";
 import { testStorage, type StorageTestResult } from "@/lib/storage-config";
@@ -159,6 +160,9 @@ export async function setWorkspaceFeature(
   if (!actor) return NOT_ALLOWED;
   try {
     if (!isFeatureKey(feature)) return { ok: false, error: "Unknown feature." };
+    if (feature === "custom_storage" && !OWN_STORAGE_ENABLED) {
+      return { ok: false, error: "Own storage isn't offered to anyone at the moment." };
+    }
     const on = z.boolean().parse(enabled);
     const ws = await prisma.workspace.findUniqueOrThrow({
       where: { id: id.parse(workspaceId) },

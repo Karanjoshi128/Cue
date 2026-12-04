@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const ITEMS = [
+export const ADMIN_NAV = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
   { href: "/admin/workspaces", label: "Workspaces", icon: Building2 },
   { href: "/admin/users", label: "Users", icon: Users },
@@ -42,7 +42,7 @@ export function AdminNav({ variant }: { variant: "side" | "strip" }) {
     return (
       <nav aria-label="Admin" className="overflow-x-auto lg:hidden">
         <ul className="flex w-max gap-1 px-4 pb-2.5 sm:px-6">
-          {ITEMS.map(({ href, label }) => (
+          {ADMIN_NAV.map(({ href, label }) => (
             <li key={href}>
               <Link
                 href={href}
@@ -65,7 +65,7 @@ export function AdminNav({ variant }: { variant: "side" | "strip" }) {
   return (
     <nav aria-label="Admin" className="sticky top-24">
       <ul className="space-y-0.5">
-        {ITEMS.map(({ href, label, icon: Icon }) => (
+        {ADMIN_NAV.map(({ href, label, icon: Icon }) => (
           <li key={href}>
             <Link
               href={href}

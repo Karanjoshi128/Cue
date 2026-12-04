@@ -2,11 +2,15 @@ import Link from "next/link";
 import { format, formatDistanceToNowStrict } from "date-fns";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   CircleDashed,
   OctagonX,
   Search,
 } from "lucide-react";
+import type { Prisma } from "@prisma/client";
+import { describeAudit } from "@/lib/admin-audit";
 import { cn } from "@/lib/utils";
 import { PAGE_SIZE, type AccountHealth } from "@/lib/admin-data";
 import { getTimeZone } from "@/lib/timezone-server";
@@ -195,8 +199,116 @@ export function Td({ children, className }: { children?: React.ReactNode; classN
   return <td className={cn("border-b px-4 py-3 align-top first:pl-4 sm:first:pl-5", className)}>{children}</td>;
 }
 
-export function Empty({ children }: { children: React.ReactNode }) {
-  return <p className="text-muted-foreground px-4 py-10 text-center text-sm">{children}</p>;
+export function Empty({ children, clearHref }: { children: React.ReactNode; clearHref?: string }) {
+  return (
+    <div className="text-muted-foreground px-4 py-10 text-center text-sm">
+      <p>{children}</p>
+      {clearHref && (
+        <Link href={clearHref} className="text-foreground mt-2 inline-block underline underline-offset-4">
+          Clear search and filters
+        </Link>
+      )}
+    </div>
+  );
+}
+
+/** A column header that sorts the list by that column (kept in the URL). */
+export function SortTh({
+  children,
+  href,
+  active,
+  dir = "desc",
+  className,
+}: {
+  children: React.ReactNode;
+  href: string;
+  active: boolean;
+  dir?: "asc" | "desc";
+  className?: string;
+}) {
+  const Arrow = dir === "asc" ? ArrowUp : ArrowDown;
+  return (
+    <Th className={className}>
+      <Link
+        href={href}
+        aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : undefined}
+        className={cn("hover:text-foreground inline-flex items-center gap-1", active && "text-foreground")}
+      >
+        {children}
+        {active && <Arrow className="size-3" aria-hidden />}
+      </Link>
+    </Th>
+  );
+}
+
+/**
+ * One admin action in plain words: what happened, to which workspace, by
+ * whom and when, with the raw action key for searching.
+ */
+export function AuditLine({
+  entry,
+  showWorkspace = true,
+}: {
+  entry: {
+    id: string;
+    action: string;
+    reason: string | null;
+    details: Prisma.JsonValue | null;
+    actorEmail: string;
+    createdAt: Date;
+    workspaceId: string | null;
+    workspaceName?: string | null;
+  };
+  showWorkspace?: boolean;
+}) {
+  const { title, detail } = describeAudit(entry);
+  return (
+    <li className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm sm:px-5">
+      <div className="min-w-0 space-y-0.5">
+        <div>
+          <span className="font-medium">{title}</span>
+          {showWorkspace && entry.workspaceId && (
+            <span className="text-muted-foreground">
+              {" "}
+              ·{" "}
+              {entry.workspaceName ? (
+                <Link href={`/admin/workspaces/${entry.workspaceId}`} className="hover:text-foreground underline-offset-4 hover:underline">
+                  {entry.workspaceName}
+                </Link>
+              ) : (
+                "deleted workspace"
+              )}
+            </span>
+          )}
+        </div>
+        {(detail || entry.reason) && (
+          <div className="text-muted-foreground text-xs break-words">
+            {detail}
+            {detail && entry.reason && " · "}
+            {entry.reason && <>Reason: {entry.reason}</>}
+          </div>
+        )}
+      </div>
+      <div className="text-muted-foreground shrink-0 text-right text-xs">
+        <div>
+          {entry.actorEmail} · <Ago date={entry.createdAt} />
+        </div>
+        <Mono className="text-[0.6875rem] opacity-70">{entry.action}</Mono>
+      </div>
+    </li>
+  );
+}
+
+/** A heartbeat's JSON summary as words: {"processed":4,"failed":1} -> "4 processed · 1 failed". */
+export function summaryWords(summary: Prisma.JsonValue | null | undefined): string {
+  if (!summary || typeof summary !== "object" || Array.isArray(summary)) return "-";
+  const parts = Object.entries(summary)
+    .filter(([, v]) => typeof v === "number" || typeof v === "boolean" || typeof v === "string")
+    .map(([k, v]) => {
+      const words = k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
+      return typeof v === "boolean" ? (v ? words : `not ${words}`) : `${v} ${words}`;
+    });
+  return parts.length ? parts.join(" · ") : "-";
 }
 
 /** GET search form: the query lives in the URL, so results are linkable. */
@@ -229,12 +341,15 @@ export function SearchForm({
 export function FilterTabs({
   items,
   active,
+  label = "Filter",
 }: {
   items: { key: string; label: string; href: string; count?: number }[];
   active: string;
+  /** Names the group for screen readers when a page has more than one. */
+  label?: string;
 }) {
   return (
-    <nav aria-label="Filter" className="flex flex-wrap gap-1.5">
+    <nav aria-label={label} className="flex flex-wrap gap-1.5">
       {items.map((i) => (
         <Link
           key={i.key}
@@ -265,11 +380,13 @@ export function Pager({
   href: (page: number) => string;
 }) {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  if (pages <= 1) return null;
+  if (total === 0) return null;
+  const from = Math.min(total, (page - 1) * PAGE_SIZE + 1);
+  const to = Math.min(total, page * PAGE_SIZE);
   return (
     <nav aria-label="Pages" className="flex items-center justify-between gap-3 px-4 py-3 text-sm sm:px-5">
-      <span className="text-muted-foreground">
-        Page {page} of {pages} · {total} total
+      <span className="text-muted-foreground tabular-nums">
+        {page > pages ? `Page ${page} is past the end` : `${from}–${to} of ${total}`}
       </span>
       <span className="flex gap-2">
         {page > 1 && (

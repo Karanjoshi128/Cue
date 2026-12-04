@@ -21,6 +21,9 @@ import {
 
 export const metadata = { title: "Posts" };
 
+/** Errors that a retry can't fix until the workspace reconnects the account. */
+const NEEDS_RECONNECT = /reconnect|revoked|invalid_grant|unauthori[sz]ed|\b401\b/i;
+
 const TABS: { key: PostsTab; label: string; blurb: string }[] = [
   { key: "failed", label: "Failed", blurb: "Out of attempts. Retry sends it back to the queue for the next publisher run." },
   { key: "stuck", label: "Stuck", blurb: "Claimed by a publisher run that never finished. The publisher frees these after 20 minutes; release one now to retry sooner." },
@@ -51,7 +54,7 @@ export default async function AdminPostsPage({
       <p className="text-muted-foreground text-sm">{TABS.find((t) => t.key === tab)?.blurb}</p>
       <Panel flush>
         {data.rows.length === 0 ? (
-          <Empty>Nothing here.</Empty>
+          <Empty>{tab === "failed" ? "No failed posts." : tab === "stuck" ? "Nothing is stuck." : tab === "overdue" ? "Nothing is overdue." : "Nothing is due in the next 24 hours."}</Empty>
         ) : (
           <Table className="min-w-[980px]">
             <thead>
@@ -96,7 +99,14 @@ export default async function AdminPostsPage({
                     {tab === "overdue" ? (
                       <Pill tone={t.heldBecause === "Publisher hasn't picked it up" ? "bad" : "warn"}>{t.heldBecause}</Pill>
                     ) : tab === "failed" ? (
-                      <span className="text-destructive text-xs">{t.error ? truncate(t.error, 180) : "No error recorded"}</span>
+                      <>
+                        <span className="text-destructive text-xs">{t.error ? truncate(t.error, 180) : "No error recorded"}</span>
+                        {t.error && NEEDS_RECONNECT.test(t.error) && (
+                          <span className="text-muted-foreground mt-1 block text-xs">
+                            The account needs reconnecting first; only the workspace can do that.
+                          </span>
+                        )}
+                      </>
                     ) : (
                       <span className="font-mono text-xs">{t.attempts}</span>
                     )}
@@ -113,6 +123,7 @@ export default async function AdminPostsPage({
                           title="Release this post?"
                           description="Puts it back in the queue. Only do this if the publisher really stopped: if it's still uploading, the post could go out twice."
                           reason="optional"
+                          confirmLabel="Release post"
                         />
                       )}
                       {(tab === "upcoming" || tab === "overdue") && (

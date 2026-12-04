@@ -1,10 +1,11 @@
 import { notFound } from "next/navigation";
-import { Prisma, type Platform, type TargetStatus } from "@prisma/client";
+import { Prisma, type Plan, type Platform, type TargetStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePlatformAdmin } from "@/lib/admin-guard";
 import { getWorkspaceUsage } from "@/lib/plans";
 import { getPlatformSettings } from "@/lib/platform-settings";
 import { platformAdminEmails } from "@/lib/platform-admin";
+import { AUDIT_GROUPS, type AuditGroup } from "@/lib/admin-audit";
 import { MAX_ATTEMPTS, staleProcessingWhere } from "@/lib/publish";
 
 // Read side of the platform admin panel. Every loader checks for a platform
@@ -40,6 +41,7 @@ export async function getAdminOverview() {
   const dayAgo = new Date(now.getTime() - DAY);
   const weekAgo = new Date(now.getTime() - 7 * DAY);
   const dayAhead = new Date(now.getTime() + DAY);
+  const twoWeeksAgo = new Date(now.getTime() - 14 * DAY);
 
   const [
     workspaces,
@@ -50,6 +52,8 @@ export async function getAdminOverview() {
     accounts,
     newWorkspaces,
     newUsers,
+    prevWorkspaces,
+    prevUsers,
     published24,
     failed24,
     upcoming24,
@@ -60,6 +64,8 @@ export async function getAdminOverview() {
     byPlatform,
     recentWorkspaces,
     recentAudit,
+    accountRows,
+    retentionFailing,
   ] = await Promise.all([
     prisma.workspace.count(),
     prisma.workspace.count({ where: { suspendedAt: { not: null } } }),
@@ -69,6 +75,8 @@ export async function getAdminOverview() {
     prisma.socialAccount.count(),
     prisma.workspace.count({ where: { createdAt: { gte: weekAgo } } }),
     prisma.user.count({ where: { createdAt: { gte: weekAgo } } }),
+    prisma.workspace.count({ where: { createdAt: { gte: twoWeeksAgo, lt: weekAgo } } }),
+    prisma.user.count({ where: { createdAt: { gte: twoWeeksAgo, lt: weekAgo } } }),
     prisma.postTarget.count({ where: { status: "PUBLISHED", publishedAt: { gte: dayAgo } } }),
     prisma.postTarget.count({
       where: { status: "FAILED", post: { scheduledAt: { gte: dayAgo, lte: now } } },
@@ -106,6 +114,8 @@ export async function getAdminOverview() {
       },
     }),
     prisma.adminAuditLog.findMany({ orderBy: { createdAt: "desc" }, take: 6 }),
+    loadAccounts(),
+    prisma.mediaAsset.count({ where: { removedAt: null, removalError: { not: null } } }),
   ]);
 
   const platforms = (["LINKEDIN", "INSTAGRAM", "YOUTUBE"] as Platform[]).map((platform) => {
@@ -118,7 +128,12 @@ export async function getAdminOverview() {
 
   return {
     totals: { workspaces, suspended, users, banned, clients, accounts },
-    signups: { workspaces: newWorkspaces, users: newUsers },
+    signups: { workspaces: newWorkspaces, users: newUsers, prevWorkspaces, prevUsers },
+    // What someone should look at, each linking to where it's fixed.
+    attention: {
+      accounts: accountRows.filter((r) => needsAttention(r.health)).length,
+      retentionFailing,
+    },
     posts: { published24, failed24, upcoming24 },
     publisher: {
       heartbeat,
@@ -134,38 +149,68 @@ export async function getAdminOverview() {
       createdAt: w.createdAt,
       owner: w.memberships[0]?.user.email ?? null,
     })),
-    recentAudit,
+    recentAudit: await withWorkspaceNames(recentAudit),
   };
+}
+
+/** Audit rows with the name of the workspace each one is about (null once deleted). */
+async function withWorkspaceNames<T extends { workspaceId: string | null }>(rows: T[]) {
+  const ids = [...new Set(rows.map((r) => r.workspaceId).filter(Boolean) as string[])];
+  const names = ids.length
+    ? await prisma.workspace.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })
+    : [];
+  return rows.map((r) => ({ ...r, workspaceName: names.find((n) => n.id === r.workspaceId)?.name ?? null }));
 }
 
 // ---------------------------------------------------------------------------
 // Workspaces
 // ---------------------------------------------------------------------------
 
+export const WORKSPACE_SORTS = ["newest", "oldest", "name", "members", "clients"] as const;
+export type WorkspaceSort = (typeof WORKSPACE_SORTS)[number];
+
+const WORKSPACE_ORDER: Record<WorkspaceSort, Prisma.WorkspaceOrderByWithRelationInput[]> = {
+  newest: [{ createdAt: "desc" }],
+  oldest: [{ createdAt: "asc" }],
+  name: [{ name: "asc" }],
+  members: [{ memberships: { _count: "desc" } }, { createdAt: "desc" }],
+  clients: [{ clients: { _count: "desc" } }, { createdAt: "desc" }],
+};
+
 export async function listWorkspaces(opts: {
   q?: string;
   status?: "active" | "suspended";
+  plan?: Plan;
+  sort?: WorkspaceSort;
   page?: number;
+  /** For CSV export: every match, no paging. */
+  all?: boolean;
 }) {
   await requirePlatformAdmin();
   const q = opts.q?.trim();
-  const where: Prisma.WorkspaceWhereInput = {
+  // Search and plan narrow the list; the status tabs then count within it.
+  const base: Prisma.WorkspaceWhereInput = {
     ...(q && {
       OR: [
         { name: { contains: q, mode: "insensitive" } },
         { id: q },
-        { users: { some: { email: { contains: q.toLowerCase() } } } },
+        // Anyone with access, not only people whose active workspace it is.
+        { memberships: { some: { user: { email: { contains: q.toLowerCase() } } } } },
       ],
     }),
+    ...(opts.plan && { plan: opts.plan }),
+  };
+  const where: Prisma.WorkspaceWhereInput = {
+    ...base,
     ...(opts.status === "suspended" && { suspendedAt: { not: null } }),
     ...(opts.status === "active" && { suspendedAt: null }),
   };
-  const { skip, take, page } = pageOf(opts.page);
-  const [total, rows] = await Promise.all([
+  const { skip, take, page } = opts.all ? { skip: 0, take: 5000, page: 1 } : pageOf(opts.page);
+  const [total, rows, all, suspendedCount] = await Promise.all([
     prisma.workspace.count({ where }),
     prisma.workspace.findMany({
       where,
-      orderBy: { createdAt: "desc" },
+      orderBy: WORKSPACE_ORDER[opts.sort ?? "newest"],
       skip,
       take,
       select: {
@@ -183,16 +228,19 @@ export async function listWorkspaces(opts: {
         _count: { select: { memberships: true, clients: true } },
       },
     }),
+    prisma.workspace.count({ where: base }),
+    prisma.workspace.count({ where: { ...base, suspendedAt: { not: null } } }),
   ]);
 
   const ids = rows.map((r) => r.id);
   const [seen, posts] = ids.length
     ? await Promise.all([
-        prisma.user.groupBy({
-          by: ["workspaceId"],
-          where: { workspaceId: { in: ids } },
-          _max: { lastSeenAt: true },
-        }),
+        // Most recent activity of anyone with access to the workspace.
+        prisma.$queryRaw<{ workspaceId: string; at: Date | null }[]>`
+          SELECT m."workspaceId", MAX(u."lastSeenAt") AS at
+          FROM "Membership" m JOIN "User" u ON u.id = m."userId"
+          WHERE m."workspaceId" = ANY(${ids})
+          GROUP BY m."workspaceId"`,
         prisma.$queryRaw<{ workspaceId: string; n: number }[]>`
           SELECT c."workspaceId", COUNT(*)::int AS n
           FROM "Post" p JOIN "Client" c ON c.id = p."clientId"
@@ -204,6 +252,7 @@ export async function listWorkspaces(opts: {
   return {
     total,
     page,
+    counts: { all, active: all - suspendedCount, suspended: suspendedCount },
     rows: rows.map((r) => ({
       id: r.id,
       name: r.name,
@@ -214,7 +263,7 @@ export async function listWorkspaces(opts: {
       members: r._count.memberships,
       clients: r._count.clients,
       storage: r.storage?.provider ?? null,
-      lastSeenAt: seen.find((s) => s.workspaceId === r.id)?._max.lastSeenAt ?? null,
+      lastSeenAt: seen.find((s) => s.workspaceId === r.id)?.at ?? null,
       postsThisMonth: posts.find((p) => p.workspaceId === r.id)?.n ?? 0,
     })),
   };
@@ -245,7 +294,9 @@ export async function getWorkspaceDetail(id: string) {
               lastSeenAt: true,
               bannedAt: true,
               bannedReason: true,
-              _count: { select: { posts: true } },
+              // Their active workspace: their account-wide role mirrors that one.
+              workspaceId: true,
+              _count: { select: { posts: true, memberships: true } },
             },
           },
         },
@@ -270,7 +321,7 @@ export async function getWorkspaceDetail(id: string) {
   if (!ws) notFound();
 
   const accountIds = ws.clients.flatMap((c) => c.accounts.map((a) => a.id));
-  const [usage, recentPosts, auditLog, lastOutcomes] = await Promise.all([
+  const [usage, recentPosts, auditLog, notes, lastOutcomes] = await Promise.all([
     getWorkspaceUsage(id),
     prisma.post.findMany({
       where: { client: { workspaceId: id } },
@@ -291,9 +342,16 @@ export async function getWorkspaceDetail(id: string) {
       },
     }),
     prisma.adminAuditLog.findMany({
-      where: { workspaceId: id },
+      where: { workspaceId: id, action: { not: "workspace.note" } },
       orderBy: { createdAt: "desc" },
       take: 20,
+    }),
+    // Notes are audit entries too: append-only, with author and time.
+    prisma.adminAuditLog.findMany({
+      where: { workspaceId: id, action: "workspace.note" },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: { id: true, actorEmail: true, details: true, createdAt: true },
     }),
     lastOutcomeByAccount(accountIds),
   ]);
@@ -303,6 +361,16 @@ export async function getWorkspaceDetail(id: string) {
     ...rest,
     // Everyone with a membership here, with their role in this workspace.
     users: memberships.map((m) => ({ ...m.user, role: m.role })),
+    lastSeenAt: memberships.reduce<Date | null>(
+      (latest, m) => (m.user.lastSeenAt && (!latest || m.user.lastSeenAt > latest) ? m.user.lastSeenAt : latest),
+      null,
+    ),
+    notes: notes.map((n) => ({
+      id: n.id,
+      author: n.actorEmail,
+      createdAt: n.createdAt,
+      text: (n.details as { note?: string } | null)?.note ?? "",
+    })),
     clients: ws.clients.map((c) => ({
       ...c,
       accounts: c.accounts.map((a) => withHealth(a, lastOutcomes.get(a.id))),
@@ -317,21 +385,24 @@ export async function getWorkspaceDetail(id: string) {
 // Users
 // ---------------------------------------------------------------------------
 
-export async function listUsers(opts: { q?: string; status?: "banned"; page?: number }) {
+export async function listUsers(opts: { q?: string; status?: "banned"; page?: number; all?: boolean }) {
   await requirePlatformAdmin();
   const q = opts.q?.trim();
+  const base: Prisma.UserWhereInput = q
+    ? {
+        OR: [
+          { email: { contains: q.toLowerCase() } },
+          { name: { contains: q, mode: "insensitive" } },
+          { id: q },
+        ],
+      }
+    : {};
   const where: Prisma.UserWhereInput = {
-    ...(q && {
-      OR: [
-        { email: { contains: q.toLowerCase() } },
-        { name: { contains: q, mode: "insensitive" } },
-        { id: q },
-      ],
-    }),
+    ...base,
     ...(opts.status === "banned" && { bannedAt: { not: null } }),
   };
-  const { skip, take, page } = pageOf(opts.page);
-  const [total, rows] = await Promise.all([
+  const { skip, take, page } = opts.all ? { skip: 0, take: 10000, page: 1 } : pageOf(opts.page);
+  const [total, rows, all, banned] = await Promise.all([
     prisma.user.count({ where }),
     prisma.user.findMany({
       where,
@@ -348,11 +419,13 @@ export async function listUsers(opts: { q?: string; status?: "banned"; page?: nu
         bannedAt: true,
         bannedReason: true,
         workspace: { select: { id: true, name: true, plan: true, suspendedAt: true, earlyFeatures: true } },
-        _count: { select: { posts: true } },
+        _count: { select: { posts: true, memberships: true } },
       },
     }),
+    prisma.user.count({ where: base }),
+    prisma.user.count({ where: { ...base, bannedAt: { not: null } } }),
   ]);
-  return { total, page, rows };
+  return { total, page, rows, counts: { all, banned } };
 }
 
 // ---------------------------------------------------------------------------
@@ -415,9 +488,10 @@ function withHealth(
   };
 }
 
-export async function listAccounts(opts: { filter?: "attention"; q?: string }) {
-  await requirePlatformAdmin();
-  const q = opts.q?.trim();
+export const needsAttention = (h: AccountHealth) => h === "reconnect" || h === "expired" || h === "expiring";
+
+/** Every account (up to 500) with its health. Callers check for an admin. */
+async function loadAccounts(q?: string) {
   const accounts = await prisma.socialAccount.findMany({
     where: q
       ? {
@@ -438,11 +512,15 @@ export async function listAccounts(opts: { filter?: "attention"; q?: string }) {
     },
   });
   const outcomes = await lastOutcomeByAccount(accounts.map((a) => a.id));
-  const rows = accounts.map((a) => {
+  return accounts.map((a) => {
     const { client, ...acct } = a;
     return { ...withHealth(acct, outcomes.get(a.id)), client };
   });
-  const needsAttention = (h: AccountHealth) => h === "reconnect" || h === "expired" || h === "expiring";
+}
+
+export async function listAccounts(opts: { filter?: "attention"; q?: string }) {
+  await requirePlatformAdmin();
+  const rows = await loadAccounts(opts.q?.trim());
   return {
     rows: opts.filter === "attention" ? rows.filter((r) => needsAttention(r.health)) : rows,
     attention: rows.filter((r) => needsAttention(r.health)).length,
@@ -637,36 +715,47 @@ export async function listStorageConfigs() {
   });
 }
 
-export async function listAudit(opts: { q?: string; page?: number }) {
+export async function listAudit(opts: {
+  q?: string;
+  group?: AuditGroup;
+  actor?: string;
+  page?: number;
+  all?: boolean;
+}) {
   await requirePlatformAdmin();
   const q = opts.q?.trim();
-  const where: Prisma.AdminAuditLogWhereInput = q
-    ? {
-        OR: [
-          { action: { contains: q } },
-          { actorEmail: { contains: q.toLowerCase() } },
-          { workspaceId: q },
-          { targetId: q },
-          { reason: { contains: q, mode: "insensitive" } },
-        ],
-      }
-    : {};
-  const { skip, take, page } = pageOf(opts.page);
-  const [total, rows] = await Promise.all([
+  const group = AUDIT_GROUPS.find((g) => g.key === opts.group);
+  const where: Prisma.AdminAuditLogWhereInput = {
+    AND: [
+      q
+        ? {
+            OR: [
+              { action: { contains: q } },
+              { actorEmail: { contains: q.toLowerCase() } },
+              { workspaceId: q },
+              { targetId: q },
+              { reason: { contains: q, mode: "insensitive" } },
+              // Names and emails kept in the details (a deleted workspace's name, a banned email).
+              { details: { path: ["name"], string_contains: q } },
+              { details: { path: ["email"], string_contains: q.toLowerCase() } },
+            ],
+          }
+        : {},
+      group ? { OR: group.prefixes.map((p) => ({ action: { startsWith: p } })) } : {},
+      opts.actor ? { actorEmail: opts.actor } : {},
+    ],
+  };
+  const { skip, take, page } = opts.all ? { skip: 0, take: 10000, page: 1 } : pageOf(opts.page);
+  const [total, rows, actors] = await Promise.all([
     prisma.adminAuditLog.count({ where }),
     prisma.adminAuditLog.findMany({ where, orderBy: { createdAt: "desc" }, skip, take }),
+    prisma.adminAuditLog.groupBy({ by: ["actorEmail"], _count: { _all: true }, orderBy: { actorEmail: "asc" } }),
   ]);
-  const wsIds = [...new Set(rows.map((r) => r.workspaceId).filter(Boolean) as string[])];
-  const names = wsIds.length
-    ? await prisma.workspace.findMany({ where: { id: { in: wsIds } }, select: { id: true, name: true } })
-    : [];
   return {
     total,
     page,
-    rows: rows.map((r) => ({
-      ...r,
-      workspaceName: names.find((n) => n.id === r.workspaceId)?.name ?? null,
-    })),
+    actors: actors.map((a) => ({ email: a.actorEmail, count: a._count._all })),
+    rows: await withWorkspaceNames(rows),
   };
 }
 

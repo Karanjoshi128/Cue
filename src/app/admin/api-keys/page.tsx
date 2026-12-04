@@ -88,6 +88,7 @@ export default async function AdminApiKeysPage({
                         title={`Revoke "${k.name}"?`}
                         description={`Anything using it stops working immediately. ${k.workspace.name} can create a new key.`}
                         reason="optional"
+                        confirmLabel="Revoke key"
                       />
                     )}
                   </Td>

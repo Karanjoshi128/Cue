@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Download } from "lucide-react";
 import { listUsers } from "@/lib/admin-data";
 import { banUser, removeUser, unbanUser } from "@/lib/admin-actions";
 import { ActionButton, EarlySwitch, PlanSelect, RoleSelect } from "@/components/admin/admin-controls";
@@ -37,57 +38,76 @@ export default async function AdminUsersPage({
       <AdminHeader
         eyebrow="People"
         title="Users"
-        description="Everyone with access to a workspace. Plan is the tier of the workspace they're working in (Free, Pro or Agency; Unlimited is internal), and changing it moves everyone in that workspace. Ban someone to lock them out without losing their posts. Early access unlocks Automations or the Reply Desk for a user's workspace before Meta approves them; their Instagram account must be an Instagram Tester on the Meta app."
+        description="Everyone with access to a workspace. Ban someone to lock them out without losing their posts."
+        actions={
+          <a
+            href={qs("/admin/export/users", { q: sp.q, status })}
+            className="bg-card hover:bg-accent inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-sm"
+          >
+            <Download className="size-3.5" aria-hidden /> Export CSV
+          </a>
+        }
       />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <FilterTabs
           active={status ?? "all"}
           items={[
-            { key: "all", label: "All", href: qs("/admin/users", { q: sp.q }) },
-            { key: "banned", label: "Banned", href: qs("/admin/users", { q: sp.q, status: "banned" }) },
+            { key: "all", label: "All", href: qs("/admin/users", { q: sp.q }), count: data.counts.all },
+            { key: "banned", label: "Banned", href: qs("/admin/users", { q: sp.q, status: "banned" }), count: data.counts.banned },
           ]}
         />
         <SearchForm placeholder="Search email, name or ID" q={sp.q} hidden={{ status }} />
       </div>
       <Panel flush>
         {data.rows.length === 0 ? (
-          <Empty>No users match.</Empty>
+          <Empty clearHref={sp.q || status ? "/admin/users" : undefined}>
+            {data.total > 0 ? "This page is past the end of the list." : sp.q || status ? "No users match these filters." : "No users yet."}
+          </Empty>
         ) : (
-          <Table className="min-w-310">
+          <Table className="min-w-[960px]">
             <thead>
               <tr>
                 <Th>Person</Th>
-                <Th>Workspace</Th>
-                <Th>Plan</Th>
+                <Th>Workspace and plan</Th>
                 <Th>Role</Th>
                 {early.length > 0 && <Th>Early access</Th>}
                 <Th>Last active</Th>
-                <Th>Joined</Th>
-                <Th>Status</Th>
                 <Th className="text-right">Actions</Th>
               </tr>
             </thead>
             <tbody>
               {data.rows.map((u) => (
-                <tr key={u.id}>
-                  <Td>
-                    <div className="font-medium">{u.name || u.email.split("@")[0]}</div>
-                    <div className="text-muted-foreground text-xs">{u.email}</div>
+                <tr key={u.id} className="hover:bg-muted/40">
+                  <Td className="max-w-64">
+                    <div className="truncate font-medium">{u.name || u.email.split("@")[0]}</div>
+                    <div className="text-muted-foreground truncate text-xs" title={u.email}>{u.email}</div>
+                    {u.bannedAt && (
+                      <Pill tone="bad" className="mt-1.5 max-w-full">
+                        <span className="truncate">Banned{u.bannedReason ? `: ${truncate(u.bannedReason, 28)}` : ""}</span>
+                      </Pill>
+                    )}
                   </Td>
-                  <Td>
-                    <Link href={`/admin/workspaces/${u.workspace.id}`} className="underline-offset-4 hover:underline">
+                  <Td className="max-w-56">
+                    <Link
+                      href={`/admin/workspaces/${u.workspace.id}`}
+                      className="block truncate underline-offset-4 hover:underline"
+                      title={u.workspace.name}
+                    >
                       {u.workspace.name}
                     </Link>
-                    {u.workspace.suspendedAt && <Pill tone="bad" className="ml-2">Suspended</Pill>}
-                  </Td>
-                  <Td>
-                    {/* The tier is the workspace's: everyone in it moves together. */}
-                    <PlanSelect
-                      size="sm"
-                      workspaceId={u.workspace.id}
-                      workspaceName={u.workspace.name}
-                      plan={u.workspace.plan}
-                    />
+                    {u._count.memberships > 1 && (
+                      <div className="text-muted-foreground text-xs">+{u._count.memberships - 1} more workspace{u._count.memberships === 2 ? "" : "s"}</div>
+                    )}
+                    {u.workspace.suspendedAt && <Pill tone="bad" className="mt-1">Workspace suspended</Pill>}
+                    <div className="mt-1.5">
+                      {/* The tier is the workspace's: everyone in it moves together. */}
+                      <PlanSelect
+                        size="sm"
+                        workspaceId={u.workspace.id}
+                        workspaceName={u.workspace.name}
+                        plan={u.workspace.plan}
+                      />
+                    </div>
                   </Td>
                   <Td><RoleSelect userId={u.id} role={u.role} /></Td>
                   {early.length > 0 && (
@@ -107,27 +127,31 @@ export default async function AdminUsersPage({
                       </div>
                     </Td>
                   )}
-                  <Td><Ago date={u.lastSeenAt} /></Td>
-                  <Td><Ago date={u.createdAt} /></Td>
                   <Td>
-                    {u.bannedAt ? (
-                      <Pill tone="bad">Banned{u.bannedReason ? `: ${truncate(u.bannedReason, 24)}` : ""}</Pill>
-                    ) : (
-                      <Pill tone="good">Active</Pill>
-                    )}
+                    <Ago date={u.lastSeenAt} />
+                    <div className="text-muted-foreground text-xs">
+                      Joined <Ago date={u.createdAt} />
+                    </div>
                   </Td>
                   <Td className="text-right">
                     <span className="inline-flex flex-wrap justify-end gap-1.5">
                       {u.bannedAt ? (
-                        <ActionButton label="Unban" action={unbanUser.bind(null, u.id)} title={`Unban ${u.email}?`} reason="optional" />
+                        <ActionButton
+                          label="Unban"
+                          action={unbanUser.bind(null, u.id)}
+                          title={`Unban ${u.email}?`}
+                          reason="optional"
+                          confirmLabel="Unban user"
+                        />
                       ) : (
                         <ActionButton
                           label="Ban"
                           destructive
                           action={banUser.bind(null, u.id)}
                           title={`Ban ${u.email}?`}
-                          description="They're locked out of Cue and API keys acting as them stop working. Their posts and data stay."
+                          description="They're locked out of Cue everywhere and API keys acting as them stop working. Their posts and data stay. You can unban them later."
                           reason="required"
+                          confirmLabel="Ban user"
                         />
                       )}
                       <ActionButton
@@ -135,9 +159,10 @@ export default async function AdminUsersPage({
                         variant="ghost"
                         destructive
                         action={removeUser.bind(null, u.id)}
-                        title={`Remove ${u.email}?`}
-                        description={`Deletes their membership of ${u.workspace.name}. Only possible for people with no posts or comments.`}
+                        title={`Remove ${u.email} from Cue?`}
+                        description={`Deletes their account and their access to ${u.workspace.name} for good. Only possible for people in one workspace with no posts or comments; ban them otherwise.`}
                         reason="required"
+                        confirmLabel="Remove account"
                       />
                     </span>
                   </Td>
@@ -148,6 +173,12 @@ export default async function AdminUsersPage({
         )}
         <Pager page={data.page} total={data.total} href={(page) => qs("/admin/users", { q: sp.q, status, page })} />
       </Panel>
+      {early.length > 0 && (
+        <p className="text-muted-foreground text-xs">
+          Early access unlocks {early.map((f) => FEATURES[f].label).join(" or ")} for the person&apos;s whole workspace
+          before Meta approves it. Their Instagram account must be an Instagram Tester on the Meta app.
+        </p>
+      )}
     </>
   );
 }

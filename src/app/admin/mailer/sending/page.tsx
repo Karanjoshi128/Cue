@@ -117,7 +117,7 @@ export default async function MailerSendingPage() {
             <Mono>email.opened</Mono>, <Mono>email.clicked</Mono>. Paste its signing secret into the account.
           </li>
           <li>
-            The worker: a Supabase pg_cron job that calls <Mono>{`${APP_URL}/api/cron/mailer`}</Mono> every minute with the
+            The worker: a timer on Cue&apos;s server that calls <Mono>{`${APP_URL}/api/cron/mailer`}</Mono> every minute with the
             cron secret. The SQL is in <Mono>docs/mailer.md</Mono>.
           </li>
           <li>

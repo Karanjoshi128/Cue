@@ -60,6 +60,7 @@ export default async function AdminStoragePage() {
                         title={`Disconnect ${s.workspace.name}'s bucket?`}
                         description="New uploads go to Cue's storage. Existing files stay in their bucket and posts keep pointing at them."
                         reason="required"
+                        confirmLabel="Disconnect bucket"
                       />
                     </span>
                   </Td>

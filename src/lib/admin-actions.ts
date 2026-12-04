@@ -154,16 +154,17 @@ export async function setWorkspaceFeature(
   if (!actor) return NOT_ALLOWED;
   try {
     if (!isFeatureKey(feature)) return { ok: false, error: "Unknown feature." };
+    const on = z.boolean().parse(enabled);
     const ws = await prisma.workspace.findUniqueOrThrow({
       where: { id: id.parse(workspaceId) },
-      select: { id: true, disabledFeatures: true },
+      select: { id: true, name: true, disabledFeatures: true },
     });
     const disabled = new Set(ws.disabledFeatures);
-    if (enabled) disabled.delete(feature);
+    if (on) disabled.delete(feature);
     else disabled.add(feature);
     await prisma.workspace.update({ where: { id: ws.id }, data: { disabledFeatures: [...disabled] } });
-    await audit({ actor, action: enabled ? "workspace.feature_on" : "workspace.feature_off", targetType: "workspace", targetId: ws.id, workspaceId: ws.id, reason: optionalReason.parse(reason), details: { feature } });
-    return done();
+    await audit({ actor, action: on ? "workspace.feature_on" : "workspace.feature_off", targetType: "workspace", targetId: ws.id, workspaceId: ws.id, reason: optionalReason.parse(reason), details: { feature } });
+    return done(`${FEATURES[feature].label} is ${on ? "on" : "off"} for ${ws.name}.`);
   } catch (e) {
     return fail(e);
   }
@@ -285,6 +286,118 @@ export async function deleteWorkspace(workspaceId: string, confirmName: string, 
   redirect("/admin/workspaces?deleted=1");
 }
 
+/**
+ * An internal note on a workspace ("trial extended on WhatsApp"). Stored as an
+ * audit entry, so notes are append-only and carry their author and time.
+ */
+export async function addWorkspaceNote(workspaceId: string, text: string): Promise<AdminResult> {
+  const actor = await getPlatformAdminEmail();
+  if (!actor) return NOT_ALLOWED;
+  try {
+    const note = z.string().trim().min(2, "Write the note first.").max(2000, "Keep notes under 2,000 characters.").parse(text);
+    const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: id.parse(workspaceId) }, select: { id: true } });
+    await audit({ actor, action: "workspace.note", targetType: "workspace", targetId: ws.id, workspaceId: ws.id, details: { note } });
+    return done("Note added.");
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export interface AdminSearchHit {
+  kind: "workspace" | "user" | "account" | "apiKey" | "post";
+  id: string;
+  title: string;
+  subtitle: string;
+  href: string;
+}
+
+/**
+ * The admin search palette (Ctrl+K): workspaces, people, connected accounts,
+ * API keys, and posts by exact ID. Read-only; tokens never leave the server.
+ */
+export async function adminSearch(query: string): Promise<AdminSearchHit[]> {
+  const actor = await getPlatformAdminEmail();
+  if (!actor) return [];
+  const parsed = z.string().trim().max(200).safeParse(query);
+  if (!parsed.success || parsed.data.length < 2) return [];
+  const q = parsed.data;
+  const lower = q.toLowerCase();
+  const ws = (w: { id: string; name: string }) => `/admin/workspaces/${w.id}`;
+  const [workspaces, users, accounts, keys, posts] = await Promise.all([
+    prisma.workspace.findMany({
+      where: { OR: [{ name: { contains: q, mode: "insensitive" } }, { id: q }] },
+      orderBy: { createdAt: "desc" },
+      take: 6,
+      select: { id: true, name: true, plan: true, suspendedAt: true },
+    }),
+    prisma.user.findMany({
+      where: { OR: [{ email: { contains: lower } }, { name: { contains: q, mode: "insensitive" } }, { id: q }] },
+      orderBy: { createdAt: "desc" },
+      take: 6,
+      select: { id: true, email: true, name: true, bannedAt: true, workspace: { select: { id: true, name: true } } },
+    }),
+    prisma.socialAccount.findMany({
+      where: { OR: [{ displayName: { contains: q, mode: "insensitive" } }, { id: q }, { externalId: q }] },
+      take: 5,
+      select: {
+        id: true,
+        platform: true,
+        displayName: true,
+        client: { select: { name: true, workspace: { select: { id: true, name: true } } } },
+      },
+    }),
+    prisma.apiKey.findMany({
+      where: { OR: [{ prefix: { startsWith: q } }, { name: { contains: q, mode: "insensitive" } }, { id: q }] },
+      take: 4,
+      select: { id: true, name: true, prefix: true, revokedAt: true, workspace: { select: { id: true, name: true } } },
+    }),
+    // Posts only by exact ID (of the post or of one of its per-account targets).
+    prisma.post.findMany({
+      where: { OR: [{ id: q }, { targets: { some: { id: q } } }] },
+      take: 2,
+      select: { id: true, body: true, title: true, client: { select: { name: true, workspace: { select: { id: true, name: true } } } } },
+    }),
+  ]);
+  const platform = { LINKEDIN: "LinkedIn", INSTAGRAM: "Instagram", YOUTUBE: "YouTube" } as const;
+  return [
+    ...workspaces.map((w) => ({
+      kind: "workspace" as const,
+      id: w.id,
+      title: w.name,
+      subtitle: `${PLANS[w.plan].label} plan${w.suspendedAt ? " · suspended" : ""}`,
+      href: ws(w),
+    })),
+    ...users.map((u) => ({
+      kind: "user" as const,
+      id: u.id,
+      title: u.name ? `${u.name} (${u.email})` : u.email,
+      subtitle: `${u.workspace.name}${u.bannedAt ? " · banned" : ""}`,
+      href: ws(u.workspace),
+    })),
+    ...accounts.map((a) => ({
+      kind: "account" as const,
+      id: a.id,
+      title: a.displayName,
+      subtitle: `${platform[a.platform]} · ${a.client.name} · ${a.client.workspace.name}`,
+      href: ws(a.client.workspace),
+    })),
+    ...keys.map((k) => ({
+      kind: "apiKey" as const,
+      id: k.id,
+      title: `${k.name} (${k.prefix}…)`,
+      subtitle: `${k.workspace.name}${k.revokedAt ? " · revoked" : ""}`,
+      href: ws(k.workspace),
+    })),
+    ...posts.map((p) => ({
+      kind: "post" as const,
+      id: p.id,
+      title: (p.title || p.body).replace(/\s+/g, " ").slice(0, 80),
+      subtitle: `${p.client.name} · ${p.client.workspace.name}`,
+      href: ws(p.client.workspace),
+    })),
+  ];
+}
+
 // ---------------------------------------------------------------------------
 // View as (read-only)
 // ---------------------------------------------------------------------------
@@ -376,26 +489,41 @@ async function otherAdmins(workspaceId: string, exceptId: string) {
   });
 }
 
-export async function setUserRole(userId: string, role: string, reason?: string): Promise<AdminResult> {
+/**
+ * Changes someone's role in one workspace (by default their active one). The
+ * role lives on the membership; User.role mirrors only the active workspace,
+ * so it changes too only when that's the one being edited.
+ */
+export async function setUserRole(
+  userId: string,
+  role: string,
+  workspaceId?: string | null,
+  reason?: string,
+): Promise<AdminResult> {
   const actor = await getPlatformAdminEmail();
   if (!actor) return NOT_ALLOWED;
   try {
     const next = z.enum(["ADMIN", "MANAGER"]).parse(role);
     const u = await userForAction(userId);
-    if (u.role === next) return done();
-    if (u.role === "ADMIN" && (await otherAdmins(u.workspaceId, u.id)) === 0) {
+    const wsId = workspaceId ? id.parse(workspaceId) : u.workspaceId;
+    const membership = await prisma.membership.findUnique({
+      where: { userId_workspaceId: { userId: u.id, workspaceId: wsId } },
+      select: { role: true, workspace: { select: { name: true } } },
+    });
+    if (!membership) return { ok: false, error: `${u.email} isn't a member of that workspace.` };
+    if (membership.role === next) return done();
+    if (membership.role === "ADMIN" && (await otherAdmins(wsId, u.id)) === 0) {
       return { ok: false, error: "This is the workspace's only admin. Make someone else admin first." };
     }
-    // The role lives on the membership (in their current workspace).
     await prisma.$transaction([
-      prisma.membership.updateMany({
-        where: { userId: u.id, workspaceId: u.workspaceId },
+      prisma.membership.update({
+        where: { userId_workspaceId: { userId: u.id, workspaceId: wsId } },
         data: { role: next },
       }),
-      prisma.user.update({ where: { id: u.id }, data: { role: next } }),
+      ...(wsId === u.workspaceId ? [prisma.user.update({ where: { id: u.id }, data: { role: next } })] : []),
     ]);
-    await audit({ actor, action: "user.role", targetType: "user", targetId: u.id, workspaceId: u.workspaceId, reason: optionalReason.parse(reason), details: { email: u.email, from: u.role, to: next } });
-    return done(`${u.email} is now ${next === "ADMIN" ? "an admin" : "a manager"}.`);
+    await audit({ actor, action: "user.role", targetType: "user", targetId: u.id, workspaceId: wsId, reason: optionalReason.parse(reason), details: { email: u.email, from: membership.role, to: next } });
+    return done(`${u.email} is now ${next === "ADMIN" ? "an admin" : "a manager"} in ${membership.workspace.name}.`);
   } catch (e) {
     return fail(e);
   }

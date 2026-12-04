@@ -19,18 +19,24 @@ workspace.
 
 | Page | What you can do |
 | --- | --- |
-| Overview | Totals, new signups (7 days), posts published / failed / scheduled, publisher health, success rate per platform, newest workspaces, recent admin actions. |
-| Workspaces | Search by name, member email or ID; filter active / suspended. |
-| Workspace detail | Plan and usage against limits; feature switches; members (change role, ban, remove); clients and connected accounts with token health; API keys (revoke); own storage (re-test, disconnect); recent posts; this workspace's audit trail. **View as admin**, **Suspend / Unsuspend**, **Delete**. |
-| Users | Everyone, with workspace, role, last active, ban state. Ban, unban, change role, remove. |
+| Overview | **Needs attention** first: failed, stuck and overdue posts, accounts that need a reconnect, a paused or silent publisher, videos the clean-up couldn't delete. Each line links to where it's fixed. Then totals, new signups (7 days, against the week before), posts published / failed / scheduled, publisher health, success rate per platform, newest workspaces, recent admin actions. |
+| Workspaces | Search by name, member email or ID (anyone with access, not only people working in it now); filter active / suspended and by plan; sort by name, members, clients or created; export CSV. |
+| Workspace detail | Plan and usage against limits; feature switches; **notes**; members (change role in this workspace, ban, remove); clients and connected accounts with token health; API keys (revoke); own storage (re-test, disconnect); recent posts; this workspace's audit trail. **View as admin** and **Suspend / Unsuspend** at the top; **Delete** in the Danger zone at the bottom. Copy buttons for the ID and emails. |
+| Users | Everyone, with workspace and plan, role, early access, last active, ban state. Ban, unban, change role, remove; export CSV. |
 | Accounts | Every connected LinkedIn / Instagram / YouTube account. "Needs attention" lists expired, expiring and failing ones. |
 | Posts | Failed (retry), stuck mid-publish (release), overdue with the reason each is held, next 24 hours (cancel). |
 | API keys | Every key, how often it's used, revoke. |
 | Storage | Workspaces using their own bucket: re-test, disconnect. |
-| Audit log | Every action taken in the panel: who, what, when, why, details. Never edited; survives deletions. |
-| Themes | Pick the site theme (Cue or Diwali) for every page at once. |
+| Audit log | Every action taken in the panel, in plain words ("Changed plan: Free → Pro"), with who, when and why; the raw action key stays under it for searching. Filter by area and by admin; search also finds names and emails kept in the details (a deleted workspace's name). Export CSV. Never edited; survives deletions. |
+| Themes | Pick the site theme for every page at once. Only the everyday look is left since Diwali was removed on 28 Nov 2026. |
 | Mailer | Marketing email to contacts you add or import: campaigns, templates, contacts, Resend sending accounts, the do-not-email list. See `docs/mailer.md`. |
-| Platform | Pause all publishing; the announcement banner; the publisher heartbeat; who the platform admins are. |
+| Platform | Pause all publishing; the announcement banner; the publisher, automations and clean-up heartbeats; who the platform admins are. |
+
+**Search everything:** press **Ctrl K** (⌘K on a Mac) or **/** anywhere in the
+panel, or click the search box in the header. Type a workspace name, an email,
+an account name, an API key prefix, or paste any ID (a workspace, user,
+account, key, post or post-target ID) and press Enter to open the workspace it
+belongs to. It also jumps between the panel's pages.
 
 ## What the switches actually do
 
@@ -42,6 +48,15 @@ workspace.
 - **Pause publishing.** The every-5-minutes run skips everything and "Post now"
   is refused. Every member sees a notice. On resume, overdue posts go out on the
   next run.
+- **Notes.** Free text on a workspace that only platform admins see: deals,
+  promises, support history. A note is stored as an audit entry
+  (`workspace.note`), so it keeps its author and time and can't be edited or
+  deleted.
+- **Exports.** Workspaces, Users and the Audit log have **Export CSV**, with
+  the page's current search and filters. Exports are platform-admin only, and
+  each one is logged (`export.workspaces`, `export.users`, `export.audit`)
+  because it takes people's data out of Cue. Cells that a spreadsheet would run
+  as a formula are prefixed with `'`.
 - **Plans (tiers).** Free, Pro and Agency for customers; Unlimited is internal,
   for Cue's own or comped workspaces (limits in `src/lib/plans.ts`).
   - The plan belongs to the workspace: everyone in it shares the tier.
@@ -49,7 +64,9 @@ workspace.
     on 27 Nov 2026 moved from Unlimited to **Pro**
     (`prisma/manual/2026-11-27-plan-tiers.sql`).
   - Change a plan on the **Users** page (the person's current workspace) or on
-    the workspace's own page. Every change is in the audit log with from and to.
+    the workspace's own page. Either way a dialog asks first, with an optional
+    reason (for example the invoice it was paid by). Every change is in the
+    audit log with from, to and the reason.
     Moving down past current usage removes nothing; the message lists what's
     over, and adding more is refused until usage comes down.
   - Limits are checked when a member adds a client, invites someone, creates a
@@ -60,6 +77,10 @@ workspace.
   - A workspace's own bucket isn't counted.
   - Members see their plan and usage in Settings, and the plan as a tag next to
     their name in Settings → Account.
+- **Roles.** On a workspace's page, the role select changes the person's role
+  **in that workspace**. Someone in several workspaces keeps their role
+  everywhere else. On the Users page it changes the role in the workspace they
+  are working in now.
 - **Feature switches.** These are API access, own storage, and connecting
   LinkedIn, Instagram and YouTube.
   - Everything is on by default.
@@ -85,10 +106,8 @@ workspace.
   - It changes every page at once for everyone: the public site, sign-in and the
     app. Each person keeps their own light or dark setting; the theme restyles
     both.
-  - **Diwali** brings a marigold and diya-light palette, a string of lamps across
-    the top of each page, a jaali lattice and rangoli dots behind heroes and empty
-    states, and gold headline accents. Status colours (standby, live, fault) keep
-    their meaning.
+  - The **Diwali** theme (marigold palette, lamps, rangoli) ran in November 2026
+    and was removed on 28 Nov 2026 (PR #22). Only the everyday look is left.
   - The change applies straight away, including the static marketing pages. The
     theme is cached, and the switch clears the cache.
   - Each change is logged as `platform.theme`.

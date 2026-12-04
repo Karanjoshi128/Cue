@@ -3,9 +3,10 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Check, Loader2 } from "lucide-react";
+import { Check, Copy, Loader2 } from "lucide-react";
 import type { AdminResult } from "@/lib/admin-actions";
 import {
+  addWorkspaceNote,
   adminRetestStorage,
   clearAnnouncement,
   deleteWorkspace,
@@ -171,7 +172,10 @@ export function ActionButton({
 // pulls in Prisma). Unlimited is internal: for Cue's own or comped workspaces.
 const PLAN_LABELS = { FREE: "Free", PRO: "Pro", AGENCY: "Agency", UNLIMITED: "Unlimited (internal)" };
 
-/** The workspace's tier. Changing it applies to everyone in the workspace. */
+/**
+ * The workspace's tier. Changing it applies to everyone in the workspace and
+ * changes what they can do, so it asks first (with an optional reason).
+ */
 export function PlanSelect({
   workspaceId,
   plan,
@@ -181,41 +185,103 @@ export function PlanSelect({
   workspaceId: string;
   plan: keyof typeof PLAN_LABELS;
   size?: "sm" | "default";
-  /** For the label when the select sits in a list of several workspaces. */
   workspaceName?: string;
 }) {
   const { pending, run } = useRun();
+  const [next, setNext] = useState<keyof typeof PLAN_LABELS | null>(null);
+  const [why, setWhy] = useState("");
+  const name = workspaceName ?? "this workspace";
+  const close = () => {
+    setNext(null);
+    setWhy("");
+  };
   return (
-    <Select
-      value={plan}
-      items={PLAN_LABELS}
-      onValueChange={(v) => run(() => setWorkspacePlan(workspaceId, String(v)))}
-    >
-      <SelectTrigger
-        size={size}
-        className={size === "sm" ? "w-44" : "w-48"}
-        disabled={pending}
-        aria-label={workspaceName ? `Plan for ${workspaceName}` : "Plan"}
+    <>
+      <Select
+        value={plan}
+        items={PLAN_LABELS}
+        onValueChange={(v) => v !== plan && setNext(v as keyof typeof PLAN_LABELS)}
       >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {(Object.keys(PLAN_LABELS) as (keyof typeof PLAN_LABELS)[]).map((p) => (
-          <SelectItem key={p} value={p}>
-            {PLAN_LABELS[p]}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+        <SelectTrigger
+          size={size}
+          className={size === "sm" ? "w-40" : "w-48"}
+          disabled={pending}
+          aria-label={workspaceName ? `Plan for ${workspaceName}` : "Plan"}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {(Object.keys(PLAN_LABELS) as (keyof typeof PLAN_LABELS)[]).map((p) => (
+            <SelectItem key={p} value={p}>
+              {PLAN_LABELS[p]}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Dialog open={!!next} onOpenChange={(o) => !pending && !o && close()}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Move {name} from {PLAN_LABELS[plan]} to {next ? PLAN_LABELS[next] : ""}?
+            </DialogTitle>
+            <DialogDescription>
+              The new limits apply to everyone in the workspace straight away. Nothing is deleted: if they&apos;re
+              already over a lower plan&apos;s limits, adding more is refused until usage comes down.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor={`plan-reason-${workspaceId}`}>
+              Reason <span className="text-muted-foreground font-normal">(optional)</span>
+            </Label>
+            <Textarea
+              id={`plan-reason-${workspaceId}`}
+              value={why}
+              onChange={(e) => setWhy(e.target.value)}
+              placeholder="e.g. Paid by bank transfer, invoice 1042"
+              maxLength={500}
+              rows={2}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={close} disabled={pending}>
+              Keep {PLAN_LABELS[plan]}
+            </Button>
+            <Button
+              disabled={pending || !next}
+              onClick={() => next && run(() => setWorkspacePlan(workspaceId, next, why), close)}
+            >
+              {pending && <Loader2 className="animate-spin" />}
+              Move to {next ? PLAN_LABELS[next] : ""}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
 const ROLE_LABELS = { ADMIN: "Admin", MANAGER: "Manager" };
 
-export function RoleSelect({ userId, role }: { userId: string; role: "ADMIN" | "MANAGER" }) {
+/**
+ * Someone's role. With `workspaceId`, their role in that workspace (the
+ * workspace page); without, in their active workspace (the Users page).
+ */
+export function RoleSelect({
+  userId,
+  role,
+  workspaceId,
+}: {
+  userId: string;
+  role: "ADMIN" | "MANAGER";
+  workspaceId?: string;
+}) {
   const { pending, run } = useRun();
   return (
-    <Select value={role} items={ROLE_LABELS} onValueChange={(v) => run(() => setUserRole(userId, String(v)))}>
+    <Select
+      value={role}
+      items={ROLE_LABELS}
+      onValueChange={(v) => v !== role && run(() => setUserRole(userId, String(v), workspaceId))}
+    >
       <SelectTrigger size="sm" className="w-28" disabled={pending} aria-label="Role">
         <SelectValue />
       </SelectTrigger>
@@ -570,5 +636,66 @@ export function SiteThemeSelector({ current }: { current: SiteThemeKey }) {
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+/** Copies a value (an ID, an email) and says so. */
+export function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1500);
+        } catch {
+          toast.error("Couldn't copy. Select it and copy instead.");
+        }
+      }}
+      aria-label={`${label}: ${value}`}
+      title={copied ? "Copied" : label}
+      className="text-muted-foreground hover:text-foreground hover:bg-accent inline-grid size-6 shrink-0 place-items-center rounded-md align-middle transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+    >
+      {copied ? <Check className="text-live size-3.5" /> : <Copy className="size-3.5" />}
+    </button>
+  );
+}
+
+/** Adds an internal note to a workspace. Only platform admins ever see notes. */
+export function NoteForm({ workspaceId }: { workspaceId: string }) {
+  const { pending, run } = useRun();
+  const [text, setText] = useState("");
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        run(() => addWorkspaceNote(workspaceId, text), () => setText(""));
+      }}
+    >
+      <Label htmlFor="workspace-note" className="sr-only">
+        New note
+      </Label>
+      <Textarea
+        id="workspace-note"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
+        }}
+        placeholder="e.g. Trial extended to 20 Dec on WhatsApp. Only Cue admins see notes."
+        maxLength={2000}
+        rows={2}
+      />
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-muted-foreground text-xs">Notes can&apos;t be edited or deleted. Ctrl+Enter adds it.</span>
+        <Button type="submit" size="sm" disabled={pending || text.trim().length < 2}>
+          {pending && <Loader2 className="animate-spin" />}
+          Add note
+        </Button>
+      </div>
+    </form>
   );
 }

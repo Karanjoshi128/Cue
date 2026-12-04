@@ -15,8 +15,10 @@ import { FEATURE_KEYS, FEATURES, formatBytes, LIMIT_LABELS, PLANS, type LimitKey
 import { PlatformIcon, StatusBadge } from "@/components/post-bits";
 import {
   ActionButton,
+  CopyButton,
   DeleteWorkspaceButton,
   FeatureSwitch,
+  NoteForm,
   PlanSelect,
   RetestStorageButton,
   RoleSelect,
@@ -25,6 +27,7 @@ import {
   ACCOUNT_HEALTH,
   AdminHeader,
   Ago,
+  AuditLine,
   Empty,
   Mono,
   Panel,
@@ -37,6 +40,8 @@ import {
 } from "@/components/admin/admin-ui";
 
 export const metadata = { title: "Workspace" };
+
+const TARGET_STATUS = { SCHEDULED: "Waiting", PROCESSING: "Publishing", PUBLISHED: "Published", FAILED: "Failed" } as const;
 
 export default async function AdminWorkspacePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -64,14 +69,23 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
           <>
             <Link href="/admin/workspaces" className="hover:text-foreground">Workspaces</Link>
             <span className="text-border">/</span>
-            <Mono className="normal-case">{ws.id}</Mono>
+            <span className="inline-flex items-center gap-1">
+              <Mono className="normal-case">{ws.id}</Mono>
+              <CopyButton value={ws.id} label="Copy workspace ID" />
+            </span>
           </>
         }
-        title={ws.name}
+        title={<span className="break-words">{ws.name}</span>}
         description={
           <>
-            Created {format(ws.createdAt, "d MMM yyyy")} · {ws.users.length} member{ws.users.length === 1 ? "" : "s"} ·{" "}
-            {plan.label} plan
+            {plan.label} plan · {ws.users.length} member{ws.users.length === 1 ? "" : "s"} · created{" "}
+            {format(ws.createdAt, "d MMM yyyy")} · last active <Ago date={ws.lastSeenAt} empty="never" />
+            {owner && (
+              <span className="mt-1 flex items-center gap-1">
+                Owner {owner.email}
+                <CopyButton value={owner.email} label="Copy owner email" />
+              </span>
+            )}
           </>
         }
         actions={
@@ -92,6 +106,7 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
                 title={`Unsuspend ${ws.name}?`}
                 description="Members can sign in again and the API works again. Scheduled posts that came due while suspended go out on the next publisher run."
                 reason="optional"
+                confirmLabel="Unsuspend workspace"
               />
             ) : (
               <ActionButton
@@ -101,9 +116,9 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
                 title={`Suspend ${ws.name}?`}
                 description="Members are locked out with a notice, API keys stop working, and nothing publishes until you unsuspend. No data is deleted."
                 reason="required"
+                confirmLabel="Suspend workspace"
               />
             )}
-            <DeleteWorkspaceButton workspaceId={ws.id} name={ws.name} />
           </>
         }
       />
@@ -122,10 +137,10 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
         <Panel
           title="Plan and usage"
           description="Limits are checked when members add clients, people, posts, API keys or uploads."
-          actions={<PlanSelect workspaceId={ws.id} plan={ws.plan} />}
+          actions={<PlanSelect workspaceId={ws.id} workspaceName={ws.name} plan={ws.plan} />}
           flush
         >
-          <Table className="min-w-[420px]">
+          <Table className="min-w-[300px]">
             <thead>
               <tr>
                 <Th>Limit</Th>
@@ -172,6 +187,25 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
         </Panel>
       </div>
 
+      <Panel
+        title="Notes"
+        description="Internal context for Cue admins: deals, promises, support history. The workspace never sees these."
+      >
+        <NoteForm workspaceId={ws.id} />
+        {ws.notes.length > 0 && (
+          <ul className="mt-4 space-y-3 border-t pt-4">
+            {ws.notes.map((n) => (
+              <li key={n.id} className="text-sm">
+                <p className="whitespace-pre-wrap">{n.text}</p>
+                <p className="text-muted-foreground mt-0.5 text-xs">
+                  {n.author} · <When date={n.createdAt} />
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
       <Panel title="Members" flush>
         <Table className="min-w-[860px]">
           <thead>
@@ -189,9 +223,18 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
               <tr key={u.id}>
                 <Td>
                   <div className="font-medium">{u.name || u.email.split("@")[0]}</div>
-                  <div className="text-muted-foreground text-xs">{u.email}</div>
+                  <div className="text-muted-foreground flex items-center gap-1 text-xs">
+                    {u.email}
+                    <CopyButton value={u.email} label="Copy email" />
+                  </div>
+                  {u._count.memberships > 1 && (
+                    <div className="text-muted-foreground text-xs">
+                      Also in {u._count.memberships - 1} other workspace{u._count.memberships === 2 ? "" : "s"}
+                      {u.workspaceId !== ws.id && " (working in another one now)"}
+                    </div>
+                  )}
                 </Td>
-                <Td><RoleSelect userId={u.id} role={u.role} /></Td>
+                <Td><RoleSelect userId={u.id} role={u.role} workspaceId={ws.id} /></Td>
                 <Td><Ago date={u.lastSeenAt} /></Td>
                 <Td className="text-right font-mono tabular-nums">{u._count.posts}</Td>
                 <Td>
@@ -204,15 +247,16 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
                 <Td className="text-right">
                   <span className="inline-flex flex-wrap justify-end gap-1.5">
                     {u.bannedAt ? (
-                      <ActionButton label="Unban" action={unbanUser.bind(null, u.id)} title={`Unban ${u.email}?`} reason="optional" />
+                      <ActionButton label="Unban" action={unbanUser.bind(null, u.id)} title={`Unban ${u.email}?`} reason="optional" confirmLabel="Unban user" />
                     ) : (
                       <ActionButton
                         label="Ban"
                         destructive
                         action={banUser.bind(null, u.id)}
                         title={`Ban ${u.email}?`}
-                        description="They're signed out of Cue and can't use it, and API keys acting as them stop working. Their posts and data stay."
+                        description="They're signed out of Cue everywhere and can't use it, and API keys acting as them stop working. Their posts and data stay. You can unban them later."
                         reason="required"
+                        confirmLabel="Ban user"
                       />
                     )}
                     <ActionButton
@@ -220,9 +264,10 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
                       variant="ghost"
                       destructive
                       action={removeUser.bind(null, u.id)}
-                      title={`Remove ${u.email} from ${ws.name}?`}
-                      description="Deletes their membership. Only possible for people who haven't written posts or comments; ban them otherwise."
+                      title={`Remove ${u.email} from Cue?`}
+                      description="Deletes their account for good. Only possible for people who belong to just this workspace and haven't written posts or comments; ban them otherwise."
                       reason="required"
+                      confirmLabel="Remove account"
                     />
                   </span>
                 </Td>
@@ -297,6 +342,7 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
                       title={`Revoke "${k.name}"?`}
                       description="Anything using it stops working immediately. The workspace can make a new one."
                       reason="optional"
+                      confirmLabel="Revoke key"
                     />
                   )}
                 </li>
@@ -337,6 +383,7 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
                   title="Disconnect this bucket?"
                   description="New uploads go to Cue's storage. Files already in the bucket stay there, and existing posts keep pointing at them."
                   reason="required"
+                  confirmLabel="Disconnect bucket"
                 />
               </div>
             </div>
@@ -366,7 +413,7 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
                     <li key={t.id} className="text-muted-foreground flex items-center gap-1.5 text-xs">
                       <PlatformIcon platform={t.platform} className="size-3.5" />
                       <span>
-                        {t.status.toLowerCase()}
+                        {TARGET_STATUS[t.status]}
                         {t.error && <span className="text-destructive">: {truncate(t.error, 80)}</span>}
                       </span>
                     </li>
@@ -378,24 +425,36 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
         )}
       </Panel>
 
-      <Panel title="Admin activity on this workspace" flush>
+      <Panel
+        title="Admin activity on this workspace"
+        actions={<Link className="text-sm underline-offset-4 hover:underline" href={`/admin/audit?q=${ws.id}`}>Full history</Link>}
+        flush
+      >
         {ws.auditLog.length === 0 ? (
           <Empty>No admin actions yet.</Empty>
         ) : (
           <ul className="divide-y">
             {ws.auditLog.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm sm:px-5">
-                <span className="min-w-0">
-                  <Mono>{a.action}</Mono>
-                  {a.reason && <span className="text-muted-foreground"> · {a.reason}</span>}
-                </span>
-                <span className="text-muted-foreground text-xs">
-                  {a.actorEmail} · <Ago date={a.createdAt} />
-                </span>
-              </li>
+              <AuditLine key={a.id} entry={a} showWorkspace={false} />
             ))}
           </ul>
         )}
+      </Panel>
+
+      <Panel
+        title="Danger zone"
+        className="border-destructive/30"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0 text-sm">
+            <div className="font-medium">Delete this workspace</div>
+            <p className="text-muted-foreground mt-0.5 max-w-xl text-xs">
+              Permanently deletes its members&apos; access, clients, connected accounts, posts, API keys and the media it
+              stored on Cue. It can&apos;t be undone. To stop it temporarily, suspend it instead.
+            </p>
+          </div>
+          <DeleteWorkspaceButton workspaceId={ws.id} name={ws.name} />
+        </div>
       </Panel>
     </>
   );

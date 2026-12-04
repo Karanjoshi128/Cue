@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { getAdminOverview } from "@/lib/admin-data";
 import { PlatformIcon } from "@/components/post-bits";
+import { ChevronRight } from "lucide-react";
 import {
   AdminHeader,
   Ago,
+  AuditLine,
   Empty,
   Panel,
   Pill,
@@ -11,6 +13,7 @@ import {
   Table,
   Td,
   Th,
+  ToneIcon,
 } from "@/components/admin/admin-ui";
 
 export const metadata = { title: "Overview" };
@@ -21,7 +24,29 @@ export default async function AdminOverviewPage() {
   const o = await getAdminOverview();
   const hb = o.publisher.heartbeat;
   const stale = o.publisher.stale;
-  const publisherTone = o.publisher.paused ? "bad" : !hb ? "warn" : !hb.ok || stale ? "bad" : "good";
+  const backlog = o.publisher.stuck > 0 || o.publisher.overdue > 0;
+  const publisherTone = o.publisher.paused
+    ? "bad"
+    : !hb
+      ? "warn"
+      : !hb.ok || stale
+        ? "bad"
+        : backlog
+          ? "warn"
+          : "good";
+
+  // The work queue: what someone should look at now, each linking to the fix.
+  const attention: { tone: "warn" | "bad"; text: string; href: string }[] = [];
+  if (o.publisher.paused) attention.push({ tone: "bad", text: "Publishing is paused for every workspace", href: "/admin/platform" });
+  else if (hb && (!hb.ok || stale))
+    attention.push({ tone: "bad", text: !hb.ok ? "The publisher's last run failed" : "The publisher hasn't run for over 15 minutes", href: "/admin/platform" });
+  if (o.posts.failed24) attention.push({ tone: "bad", text: `${plural(o.posts.failed24, "post")} failed in the last 24 hours`, href: "/admin/posts?tab=failed" });
+  if (o.publisher.stuck) attention.push({ tone: "bad", text: `${plural(o.publisher.stuck, "post")} stuck mid-publish`, href: "/admin/posts?tab=stuck" });
+  if (o.publisher.overdue) attention.push({ tone: "warn", text: `${plural(o.publisher.overdue, "post")} overdue and not picked up`, href: "/admin/posts?tab=overdue" });
+  if (o.attention.accounts)
+    attention.push({ tone: "warn", text: `${plural(o.attention.accounts, "connected account")} expired, expiring or needing a reconnect`, href: "/admin/accounts?filter=attention" });
+  if (o.attention.retentionFailing)
+    attention.push({ tone: "warn", text: `${plural(o.attention.retentionFailing, "video")} the clean-up couldn't delete`, href: "/admin/platform" });
 
   return (
     <>
@@ -30,6 +55,33 @@ export default async function AdminOverviewPage() {
         title="Overview"
         description="Everything across every workspace, at a glance."
       />
+
+      <Panel
+        title="Needs attention"
+        actions={attention.length === 0 ? <Pill tone="good">All clear</Pill> : <Pill tone="warn">{attention.length} to check</Pill>}
+        flush
+      >
+        {attention.length === 0 ? (
+          <p className="text-muted-foreground px-4 py-4 text-sm sm:px-5">
+            Publishing is running, nothing is stuck or overdue, and every connected account is healthy.
+          </p>
+        ) : (
+          <ul className="divide-y">
+            {attention.map((a) => (
+              <li key={a.text}>
+                <Link
+                  href={a.href}
+                  className="hover:bg-muted/40 flex items-center gap-3 px-4 py-3 text-sm transition-colors sm:px-5"
+                >
+                  <ToneIcon tone={a.tone} className="size-4" />
+                  <span className="flex-1">{a.text}</span>
+                  <ChevronRight className="text-muted-foreground size-4" aria-hidden />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StatTile
@@ -46,8 +98,18 @@ export default async function AdminOverviewPage() {
         />
         <StatTile label="Clients" value={o.totals.clients} />
         <StatTile label="Connected accounts" value={o.totals.accounts} href="/admin/accounts" />
-        <StatTile label="New workspaces" value={o.signups.workspaces} note="Last 7 days" />
-        <StatTile label="New users" value={o.signups.users} note="Last 7 days" />
+        <StatTile
+          label="New workspaces"
+          value={o.signups.workspaces}
+          note={<>Last 7 days · {trend(o.signups.workspaces, o.signups.prevWorkspaces)}</>}
+          href="/admin/workspaces"
+        />
+        <StatTile
+          label="New users"
+          value={o.signups.users}
+          note={<>Last 7 days · {trend(o.signups.users, o.signups.prevUsers)}</>}
+          href="/admin/users"
+        />
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
@@ -64,7 +126,7 @@ export default async function AdminOverviewPage() {
 
       <Panel
         title="Publisher"
-        description="Supabase calls the publisher every 5 minutes."
+        description="A timer on Cue's server calls the publisher every 5 minutes."
         actions={
           <Pill tone={publisherTone}>
             {o.publisher.paused
@@ -75,7 +137,9 @@ export default async function AdminOverviewPage() {
                   ? "Last run failed"
                   : stale
                     ? "Not running"
-                    : "Running"}
+                    : backlog
+                      ? "Running, with a backlog"
+                      : "Running"}
           </Pill>
         }
       >
@@ -97,7 +161,7 @@ export default async function AdminOverviewPage() {
           <div>
             <dt className="text-muted-foreground text-xs">Overdue</dt>
             <dd className="mt-1 font-medium">
-              <Link className="underline-offset-4 hover:underline" href="/admin/posts?tab=overdue">
+              <Link className="decoration-border underline underline-offset-4 hover:decoration-current" href="/admin/posts?tab=overdue">
                 {o.publisher.overdue} should have gone out
               </Link>
             </dd>
@@ -105,7 +169,7 @@ export default async function AdminOverviewPage() {
           <div>
             <dt className="text-muted-foreground text-xs">Stuck mid-publish</dt>
             <dd className="mt-1 font-medium">
-              <Link className="underline-offset-4 hover:underline" href="/admin/posts?tab=stuck">
+              <Link className="decoration-border underline underline-offset-4 hover:decoration-current" href="/admin/posts?tab=stuck">
                 {o.publisher.stuck} stuck
               </Link>
             </dd>
@@ -155,7 +219,7 @@ export default async function AdminOverviewPage() {
           </Table>
         </Panel>
 
-        <Panel title="Newest workspaces" actions={<Link className="text-sm underline-offset-4 hover:underline" href="/admin/workspaces">All</Link>} flush>
+        <Panel title="Newest workspaces" actions={<Link className="text-sm underline-offset-4 hover:underline" href="/admin/workspaces">View all</Link>} flush>
           {o.recentWorkspaces.length === 0 ? (
             <Empty>No workspaces yet.</Empty>
           ) : (
@@ -184,15 +248,7 @@ export default async function AdminOverviewPage() {
         ) : (
           <ul className="divide-y">
             {o.recentAudit.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm sm:px-5">
-                <span className="min-w-0">
-                  <span className="font-mono text-xs">{a.action}</span>
-                  {a.reason && <span className="text-muted-foreground"> · {a.reason}</span>}
-                </span>
-                <span className="text-muted-foreground text-xs">
-                  {a.actorEmail} · <Ago date={a.createdAt} />
-                </span>
-              </li>
+              <AuditLine key={a.id} entry={a} />
             ))}
           </ul>
         )}
@@ -206,4 +262,15 @@ function summaryText(summary: unknown): string {
   if (s.paused) return "Skipped (paused)";
   if (!s.processed) return "Nothing was due";
   return `${s.published ?? 0} published, ${s.failed ?? 0} failed`;
+}
+
+function plural(n: number, word: string) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** This week against the week before, in words. */
+function trend(now: number, before: number) {
+  if (now === before) return "same as the week before";
+  const diff = now - before;
+  return `${diff > 0 ? "+" : "−"}${Math.abs(diff)} on the week before`;
 }

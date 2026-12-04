@@ -6,6 +6,7 @@ import { getPlatformSettings } from "@/lib/platform-settings";
 import { Logo } from "@/components/brand/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AdminNav } from "@/components/admin/admin-nav";
+import { AdminCommand } from "@/components/admin/admin-command";
 import { Pill } from "@/components/admin/admin-ui";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +36,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             </Link>
           )}
           <div className="ml-auto flex items-center gap-1.5">
-            <span className="text-muted-foreground mr-1 hidden max-w-56 truncate text-xs md:block">{email}</span>
+            <AdminCommand />
+            <span className="text-muted-foreground mx-1 hidden max-w-56 truncate text-xs xl:block">{email}</span>
             <ThemeToggle />
             <Link
               href="/dashboard"

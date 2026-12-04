@@ -31,6 +31,10 @@ model Workspace {
   earlyFeatures    String[]  @default([])
   suspendedAt      DateTime? // set = members locked out, API refused, nothing publishes
   suspendedReason  String?
+  // Set when a platform admin deletes the workspace: it stays suspended and
+  // restorable until then, and the hourly clean-up deletes it for good after
+  // (src/lib/workspace-deletion.ts).
+  deleteAt         DateTime?
 
   // Home workspace of each User (their active one; see User.workspaceId).
   users       User[]

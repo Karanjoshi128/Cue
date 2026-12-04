@@ -117,6 +117,7 @@ export async function getAdminOverview() {
     loadAccounts(),
     prisma.mediaAsset.count({ where: { removedAt: null, removalError: { not: null } } }),
   ]);
+  const trend = await dailyTrend(now);
 
   const platforms = (["LINKEDIN", "INSTAGRAM", "YOUTUBE"] as Platform[]).map((platform) => {
     const count = (status: TargetStatus) =>
@@ -143,6 +144,7 @@ export async function getAdminOverview() {
       paused: settings.publishingPaused,
     },
     platforms,
+    trend,
     recentWorkspaces: recentWorkspaces.map((w) => ({
       id: w.id,
       name: w.name,
@@ -151,6 +153,37 @@ export async function getAdminOverview() {
     })),
     recentAudit: await withWorkspaceNames(recentAudit),
   };
+}
+
+export const TREND_DAYS = 14;
+
+/**
+ * Per-day counts for the Overview's small trend lines: the last TREND_DAYS
+ * UTC days, oldest first, today (so far) last. Days with nothing are 0.
+ */
+async function dailyTrend(now: Date) {
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const start = new Date(today - (TREND_DAYS - 1) * DAY);
+  const days = Array.from({ length: TREND_DAYS }, (_, i) => new Date(start.getTime() + i * DAY).toISOString().slice(0, 10));
+  type Row = { day: string; n: number };
+  const [workspaces, users, published, failed] = await Promise.all([
+    prisma.$queryRaw<Row[]>`
+      SELECT to_char(date_trunc('day', "createdAt"), 'YYYY-MM-DD') AS day, COUNT(*)::int AS n
+      FROM "Workspace" WHERE "createdAt" >= ${start} GROUP BY 1`,
+    prisma.$queryRaw<Row[]>`
+      SELECT to_char(date_trunc('day', "createdAt"), 'YYYY-MM-DD') AS day, COUNT(*)::int AS n
+      FROM "User" WHERE "createdAt" >= ${start} GROUP BY 1`,
+    prisma.$queryRaw<Row[]>`
+      SELECT to_char(date_trunc('day', "publishedAt"), 'YYYY-MM-DD') AS day, COUNT(*)::int AS n
+      FROM "PostTarget" WHERE status = 'PUBLISHED' AND "publishedAt" >= ${start} GROUP BY 1`,
+    // Failures by the day they were due, as on the tile.
+    prisma.$queryRaw<Row[]>`
+      SELECT to_char(date_trunc('day', p."scheduledAt"), 'YYYY-MM-DD') AS day, COUNT(*)::int AS n
+      FROM "PostTarget" t JOIN "Post" p ON p.id = t."postId"
+      WHERE t.status = 'FAILED' AND p."scheduledAt" >= ${start} AND p."scheduledAt" <= ${now} GROUP BY 1`,
+  ]);
+  const series = (rows: Row[]) => days.map((d) => rows.find((r) => r.day === d)?.n ?? 0);
+  return { days, workspaces: series(workspaces), users: series(users), published: series(published), failed: series(failed) };
 }
 
 /** Audit rows with the name of the workspace each one is about (null once deleted). */
@@ -179,7 +212,7 @@ const WORKSPACE_ORDER: Record<WorkspaceSort, Prisma.WorkspaceOrderByWithRelation
 
 export async function listWorkspaces(opts: {
   q?: string;
-  status?: "active" | "suspended";
+  status?: "active" | "suspended" | "deleting";
   plan?: Plan;
   sort?: WorkspaceSort;
   page?: number;
@@ -204,9 +237,10 @@ export async function listWorkspaces(opts: {
     ...base,
     ...(opts.status === "suspended" && { suspendedAt: { not: null } }),
     ...(opts.status === "active" && { suspendedAt: null }),
+    ...(opts.status === "deleting" && { deleteAt: { not: null } }),
   };
   const { skip, take, page } = opts.all ? { skip: 0, take: 5000, page: 1 } : pageOf(opts.page);
-  const [total, rows, all, suspendedCount] = await Promise.all([
+  const [total, rows, all, suspendedCount, deletingCount] = await Promise.all([
     prisma.workspace.count({ where }),
     prisma.workspace.findMany({
       where,
@@ -219,6 +253,7 @@ export async function listWorkspaces(opts: {
         plan: true,
         createdAt: true,
         suspendedAt: true,
+        deleteAt: true,
         storage: { select: { provider: true } },
         memberships: {
           select: { user: { select: { email: true } } },
@@ -230,6 +265,7 @@ export async function listWorkspaces(opts: {
     }),
     prisma.workspace.count({ where: base }),
     prisma.workspace.count({ where: { ...base, suspendedAt: { not: null } } }),
+    prisma.workspace.count({ where: { ...base, deleteAt: { not: null } } }),
   ]);
 
   const ids = rows.map((r) => r.id);
@@ -252,13 +288,15 @@ export async function listWorkspaces(opts: {
   return {
     total,
     page,
-    counts: { all, active: all - suspendedCount, suspended: suspendedCount },
+    // Waiting to be deleted is a kind of suspended, so it's counted in both.
+    counts: { all, active: all - suspendedCount, suspended: suspendedCount, deleting: deletingCount },
     rows: rows.map((r) => ({
       id: r.id,
       name: r.name,
       plan: r.plan,
       createdAt: r.createdAt,
       suspended: !!r.suspendedAt,
+      deleteAt: r.deleteAt,
       owner: r.memberships[0]?.user.email ?? null,
       members: r._count.memberships,
       clients: r._count.clients,
@@ -280,11 +318,13 @@ export async function getWorkspaceDetail(id: string) {
       createdAt: true,
       suspendedAt: true,
       suspendedReason: true,
+      deleteAt: true,
       disabledFeatures: true,
       memberships: {
         orderBy: [{ role: "asc" }, { createdAt: "asc" }],
         select: {
           role: true,
+          createdAt: true,
           user: {
             select: {
               id: true,
@@ -307,6 +347,7 @@ export async function getWorkspaceDetail(id: string) {
           id: true,
           name: true,
           color: true,
+          createdAt: true,
           _count: { select: { posts: true } },
           accounts: { select: accountSelect },
         },
@@ -321,7 +362,8 @@ export async function getWorkspaceDetail(id: string) {
   if (!ws) notFound();
 
   const accountIds = ws.clients.flatMap((c) => c.accounts.map((a) => a.id));
-  const [usage, recentPosts, auditLog, notes, lastOutcomes] = await Promise.all([
+  const since = new Date(Date.now() - TIMELINE_DAYS * DAY);
+  const [usage, recentPosts, auditLog, notes, lastOutcomes, published, failed] = await Promise.all([
     getWorkspaceUsage(id),
     prisma.post.findMany({
       where: { client: { workspaceId: id } },
@@ -344,7 +386,7 @@ export async function getWorkspaceDetail(id: string) {
     prisma.adminAuditLog.findMany({
       where: { workspaceId: id, action: { not: "workspace.note" } },
       orderBy: { createdAt: "desc" },
-      take: 20,
+      take: TIMELINE_MAX,
     }),
     // Notes are audit entries too: append-only, with author and time.
     prisma.adminAuditLog.findMany({
@@ -354,9 +396,29 @@ export async function getWorkspaceDetail(id: string) {
       select: { id: true, actorEmail: true, details: true, createdAt: true },
     }),
     lastOutcomeByAccount(accountIds),
+    // Publishing, one line per day and platform rather than per post.
+    prisma.$queryRaw<DayCount[]>`
+      SELECT to_char(date_trunc('day', t."publishedAt"), 'YYYY-MM-DD') AS day, t.platform::text AS platform,
+             COUNT(*)::int AS n, MAX(t."publishedAt") AS at
+      FROM "PostTarget" t JOIN "Post" p ON p.id = t."postId" JOIN "Client" c ON c.id = p."clientId"
+      WHERE c."workspaceId" = ${id} AND t.status = 'PUBLISHED' AND t."publishedAt" >= ${since}
+      GROUP BY 1, 2`,
+    prisma.$queryRaw<DayCount[]>`
+      SELECT to_char(date_trunc('day', p."scheduledAt"), 'YYYY-MM-DD') AS day, t.platform::text AS platform,
+             COUNT(*)::int AS n, MAX(p."scheduledAt") AS at
+      FROM "PostTarget" t JOIN "Post" p ON p.id = t."postId" JOIN "Client" c ON c.id = p."clientId"
+      WHERE c."workspaceId" = ${id} AND t.status = 'FAILED' AND p."scheduledAt" >= ${since} AND p."scheduledAt" <= ${new Date()}
+      GROUP BY 1, 2`,
   ]);
 
   const { memberships, ...rest } = ws;
+  const timeline = buildTimeline({
+    ws,
+    members: memberships,
+    auditLog,
+    published,
+    failed,
+  });
   return {
     ...rest,
     // Everyone with a membership here, with their role in this workspace.
@@ -377,8 +439,110 @@ export async function getWorkspaceDetail(id: string) {
     })),
     usage,
     recentPosts,
-    auditLog,
+    timeline,
   };
+}
+
+/** How far back the workspace timeline reads publishing, and how long it gets. */
+const TIMELINE_DAYS = 30;
+const TIMELINE_MAX = 60;
+
+type DayCount = { day: string; platform: string; n: number; at: Date };
+
+export type TimelineKind = "admin" | "workspace" | "member" | "client" | "account" | "key" | "published" | "failed";
+export interface TimelineEvent {
+  id: string;
+  at: Date;
+  kind: TimelineKind;
+  title: string;
+  detail?: string | null;
+  /** Who did it, when known (an admin's or member's email). */
+  by?: string | null;
+  /** For admin entries: the full audit row, shown with AuditLine's wording. */
+  audit?: { action: string; details: Prisma.JsonValue | null; reason: string | null };
+}
+
+const PLATFORM_NAME: Record<string, string> = { LINKEDIN: "LinkedIn", INSTAGRAM: "Instagram", YOUTUBE: "YouTube" };
+
+/**
+ * One feed of what happened in a workspace, newest first: admin actions, and
+ * the workspace's own milestones (people joining, clients and accounts added,
+ * API keys made or revoked, daily publishing and failures). Like the activity
+ * tab of a CRM, it answers "what's been going on here?" in one place.
+ */
+function buildTimeline(input: {
+  ws: {
+    id: string;
+    createdAt: Date;
+    clients: { id: string; name: string; createdAt: Date; accounts: { id: string; platform: Platform; displayName: string; createdAt: Date }[] }[];
+    apiKeys: { id: string; name: string; prefix: string; createdAt: Date; revokedAt: Date | null; user: { email: string } }[];
+  };
+  members: { role: string; createdAt: Date; user: { id: string; email: string } }[];
+  auditLog: { id: string; action: string; details: Prisma.JsonValue | null; reason: string | null; actorEmail: string; createdAt: Date }[];
+  published: DayCount[];
+  failed: DayCount[];
+}): TimelineEvent[] {
+  const { ws } = input;
+  const events: TimelineEvent[] = [
+    { id: `ws-${ws.id}`, at: ws.createdAt, kind: "workspace", title: "Workspace created" },
+  ];
+  for (const m of input.members) {
+    events.push({
+      id: `member-${m.user.id}`,
+      at: m.createdAt,
+      kind: "member",
+      title: `${m.user.email} joined`,
+      detail: m.role === "ADMIN" ? "As an admin" : "As a manager",
+    });
+  }
+  for (const c of ws.clients) {
+    events.push({ id: `client-${c.id}`, at: c.createdAt, kind: "client", title: `Added client ${c.name}` });
+    for (const a of c.accounts) {
+      events.push({
+        id: `account-${a.id}`,
+        at: a.createdAt,
+        kind: "account",
+        title: `Connected ${PLATFORM_NAME[a.platform] ?? a.platform} account ${a.displayName}`,
+        detail: `For ${c.name}`,
+      });
+    }
+  }
+  for (const k of ws.apiKeys) {
+    events.push({ id: `key-${k.id}`, at: k.createdAt, kind: "key", title: `Created API key "${k.name}"`, detail: `${k.prefix}…`, by: k.user.email });
+    if (k.revokedAt) {
+      events.push({ id: `key-revoked-${k.id}`, at: k.revokedAt, kind: "key", title: `Revoked API key "${k.name}"`, detail: `${k.prefix}…` });
+    }
+  }
+  const byDay = (rows: DayCount[], kind: "published" | "failed") => {
+    const days = new Map<string, DayCount[]>();
+    for (const r of rows) days.set(r.day, [...(days.get(r.day) ?? []), r]);
+    for (const [day, list] of days) {
+      const n = list.reduce((sum, r) => sum + r.n, 0);
+      events.push({
+        id: `${kind}-${day}`,
+        at: new Date(Math.max(...list.map((r) => new Date(r.at).getTime()))),
+        kind,
+        title: kind === "published" ? `Published ${n} post${n === 1 ? "" : "s"}` : `${n} post${n === 1 ? "" : "s"} failed`,
+        detail: list
+          .sort((a, b) => b.n - a.n)
+          .map((r) => `${PLATFORM_NAME[r.platform] ?? r.platform} ${r.n}`)
+          .join(" · "),
+      });
+    }
+  };
+  byDay(input.published, "published");
+  byDay(input.failed, "failed");
+  for (const a of input.auditLog) {
+    events.push({
+      id: `audit-${a.id}`,
+      at: a.createdAt,
+      kind: "admin",
+      title: a.action,
+      by: a.actorEmail,
+      audit: { action: a.action, details: a.details, reason: a.reason },
+    });
+  }
+  return events.sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, TIMELINE_MAX);
 }
 
 // ---------------------------------------------------------------------------

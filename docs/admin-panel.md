@@ -19,12 +19,12 @@ workspace.
 
 | Page | What you can do |
 | --- | --- |
-| Overview | **Needs attention** first: failed, stuck and overdue posts, accounts that need a reconnect, a paused or silent publisher, videos the clean-up couldn't delete. Each line links to where it's fixed. Then totals, new signups (7 days, against the week before), posts published / failed / scheduled, publisher health, success rate per platform, newest workspaces, recent admin actions. |
-| Workspaces | Search by name, member email or ID (anyone with access, not only people working in it now); filter active / suspended and by plan; sort by name, members, clients or created; export CSV. |
-| Workspace detail | Plan and usage against limits; feature switches; **notes**; members (change role in this workspace, ban, remove); clients and connected accounts with token health; API keys (revoke); own storage (re-test, disconnect); recent posts; this workspace's audit trail. **View as admin** and **Suspend / Unsuspend** at the top; **Delete** in the Danger zone at the bottom. Copy buttons for the ID and emails. |
+| Overview | **Needs attention** first: failed, stuck and overdue posts, accounts that need a reconnect, a paused or silent publisher, videos the clean-up couldn't delete. Each line links to where it's fixed. Then totals, new signups (7 days, against the week before), posts published / failed / scheduled, each with a 14-day trend line (hover a day for its count), publisher health, success rate per platform, newest workspaces, recent admin actions. |
+| Workspaces | Search by name, member email or ID (anyone with access, not only people working in it now); filter active / suspended / being deleted and by plan; sort by name, members, clients or created; export CSV. |
+| Workspace detail | Plan and usage against limits; feature switches; **notes**; members (change role in this workspace, ban, remove); clients and connected accounts with token health; API keys (revoke); own storage (re-test, disconnect); recent posts; an **Activity** timeline (admin actions alongside the workspace's own: people joining, clients and accounts added, API keys made or revoked, posts published and failed per day). **View as admin** and **Suspend / Unsuspend** (or **Restore** while it waits to be deleted) at the top; **Delete** and **Delete now** in the Danger zone at the bottom. Copy buttons for the ID and emails. |
 | Users | Everyone, with workspace and plan, role, early access, last active, ban state. Ban, unban, change role, remove; export CSV. |
 | Accounts | Every connected LinkedIn / Instagram / YouTube account. "Needs attention" lists expired, expiring and failing ones. |
-| Posts | Failed (retry), stuck mid-publish (release), overdue with the reason each is held, next 24 hours (cancel). |
+| Posts | Failed (retry), stuck mid-publish (release), overdue with the reason each is held, next 24 hours (cancel). Tick rows (or the header box for the whole page) to retry, release or cancel up to 100 at once; ones that can't be done are skipped and counted. |
 | API keys | Every key, how often it's used, revoke. |
 | Storage | Workspaces using their own bucket: re-test, disconnect. |
 | Audit log | Every action taken in the panel, in plain words ("Changed plan: Free → Pro"), with who, when and why; the raw action key stays under it for searching. Filter by area and by admin; search also finds names and emails kept in the details (a deleted workspace's name). Export CSV. Never edited; survives deletions. |
@@ -96,11 +96,24 @@ belongs to. It also jumps between the panel's pages.
   - Starting and stopping it are logged.
 - **Delete a workspace.**
   - You must type its exact name and give a reason.
-  - It removes the workspace and its members, clients, accounts, posts, API
-    keys, storage settings and history.
-  - It also removes the media it kept in Cue's bucket. A workspace's own bucket
-    is left alone.
-  - A workspace that a platform admin belongs to can't be deleted.
+  - It isn't deleted straight away. It's suspended at once (members locked
+    out with "This workspace is scheduled for deletion.", API keys refused,
+    nothing publishes) and deleted for good **30 days** later.
+  - Until then **Restore** puts it back as it was: active, or still suspended
+    with its old reason if it was suspended before.
+  - The hourly clean-up job (`/api/cron/media-retention`, the VM's
+    `cue-cron-media-retention` timer) deletes due workspaces, a few per run.
+    The audit log names the admin as `system`.
+  - **Delete now** deletes a waiting workspace at once, for an owner who wants
+    their data gone. It needs a sign-in in the last 15 minutes (like GitHub's
+    sudo mode); otherwise the dialog offers "Sign in again" and brings you
+    back. The time comes from the session token's `amr` claim.
+  - Deleting removes the workspace and its members, clients, accounts, posts,
+    API keys, storage settings and history, and the media it kept in Cue's
+    bucket. A workspace's own bucket is left alone. People who also belong to
+    another workspace keep their account.
+  - A workspace that a platform admin belongs to can't be deleted, and the
+    clean-up job skips one an admin joined after it was scheduled.
   - The audit log keeps the record.
 - **Site theme.**
   - It changes every page at once for everyone: the public site, sign-in and the
@@ -137,6 +150,14 @@ then the overview shows "No runs recorded yet".
 which defaults to `"default"`. Run `pnpm prisma db push` before deploying this
 code too: the app and admin layouts read every `PlatformSettings` column. The
 root layout falls back to the everyday look if the column can't be read.
+
+**Scheduled deletion (added 4 Dec 2026)** adds one nullable column,
+`Workspace.deleteAt`. Run `prisma/manual/2026-12-04-workspace-delete-at.sql`
+on the server **before** deploying the code:
+
+```bash
+sudo -u postgres psql -d cue -c 'set role cue_app' -f 2026-12-04-workspace-delete-at.sql
+```
 
 ## Not included
 

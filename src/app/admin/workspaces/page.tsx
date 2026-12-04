@@ -17,6 +17,7 @@ import {
   Table,
   Td,
   Th,
+  When,
 } from "@/components/admin/admin-ui";
 
 export const metadata = { title: "Workspaces" };
@@ -27,7 +28,7 @@ export default async function AdminWorkspacesPage({
   searchParams: Promise<{ q?: string; status?: string; plan?: string; sort?: string; page?: string; deleted?: string }>;
 }) {
   const sp = await searchParams;
-  const status = sp.status === "suspended" || sp.status === "active" ? sp.status : undefined;
+  const status = sp.status === "suspended" || sp.status === "active" || sp.status === "deleting" ? sp.status : undefined;
   const plan = (PLAN_ORDER as string[]).includes(sp.plan ?? "") ? (sp.plan as Plan) : undefined;
   const sort = (WORKSPACE_SORTS as readonly string[]).includes(sp.sort ?? "") ? (sp.sort as WorkspaceSort) : "newest";
   const data = await listWorkspaces({ q: sp.q, status, plan, sort, page: Number(sp.page) || 1 });
@@ -54,7 +55,7 @@ export default async function AdminWorkspacesPage({
       />
       {sp.deleted && (
         <p className="bg-card rounded-xl border px-4 py-3 text-sm" role="status">
-          The workspace was deleted. The audit log has the details.
+          The workspace was deleted for good. The audit log has the details.
         </p>
       )}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -65,6 +66,10 @@ export default async function AdminWorkspacesPage({
               { key: "all", label: "All", href: link({ status: undefined, page: undefined }), count: data.counts.all },
               { key: "active", label: "Active", href: link({ status: "active", page: undefined }), count: data.counts.active },
               { key: "suspended", label: "Suspended", href: link({ status: "suspended", page: undefined }), count: data.counts.suspended },
+              // Only worth a tab while something is waiting to be deleted.
+              ...(data.counts.deleting > 0 || status === "deleting"
+                ? [{ key: "deleting", label: "Being deleted", href: link({ status: "deleting", page: undefined }), count: data.counts.deleting }]
+                : []),
             ]}
           />
           <FilterTabs
@@ -111,7 +116,13 @@ export default async function AdminWorkspacesPage({
                       {w.name}
                     </Link>
                     <div className="text-muted-foreground truncate text-xs">{w.owner ?? "No members"}</div>
-                    {w.suspended && <Pill tone="bad" className="mt-1.5">Suspended</Pill>}
+                    {w.deleteAt ? (
+                      <Pill tone="bad" className="mt-1.5">
+                        Deletes <When date={w.deleteAt} pattern="d MMM" />
+                      </Pill>
+                    ) : (
+                      w.suspended && <Pill tone="bad" className="mt-1.5">Suspended</Pill>
+                    )}
                   </Td>
                   <Td>{PLANS[w.plan].label}</Td>
                   <Td className="text-right font-mono tabular-nums">{w.members}</Td>

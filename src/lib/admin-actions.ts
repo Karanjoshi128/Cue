@@ -5,7 +5,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { audit, getPlatformAdminEmail } from "@/lib/admin-guard";
+import { audit, FRESH_SIGN_IN_MINUTES, getPlatformAdminEmail, signedInRecently } from "@/lib/admin-guard";
 import {
   isPlatformAdminEmail,
   readViewAsCookie,
@@ -13,7 +13,7 @@ import {
   VIEW_AS_COOKIE,
   VIEW_AS_MINUTES,
 } from "@/lib/platform-admin";
-import type { Plan } from "@prisma/client";
+import type { Plan, Prisma } from "@prisma/client";
 import {
   FEATURES,
   formatBytes,
@@ -30,8 +30,8 @@ import { SITE_THEME_KEYS, siteTheme } from "@/lib/site-themes";
 import { SITE_THEME_TAG } from "@/lib/site-theme-server";
 import { MAX_ATTEMPTS, rollUpPostStatus, staleProcessingWhere } from "@/lib/publish";
 import { STUCK_AFTER_MS } from "@/lib/admin-data";
-import { cueMediaKey, settingsFromConfig } from "@/lib/storage";
-import { removeUnusedMedia } from "@/lib/media";
+import { settingsFromConfig } from "@/lib/storage";
+import { DELETE_AFTER_DAYS, hasPlatformAdminMember, purgeWorkspace, SCHEDULED_REASON } from "@/lib/workspace-deletion";
 import { removedVideoProblem } from "@/lib/media-retention";
 import { testStorage, type StorageTestResult } from "@/lib/storage-config";
 
@@ -71,11 +71,13 @@ export async function suspendWorkspace(workspaceId: string, reason: string): Pro
   if (!actor) return NOT_ALLOWED;
   try {
     const why = requiredReason.parse(reason);
-    const ws = await prisma.workspace.update({
-      where: { id: id.parse(workspaceId) },
+    const wsId = id.parse(workspaceId);
+    const { count } = await prisma.workspace.updateMany({
+      where: { id: wsId, deleteAt: null },
       data: { suspendedAt: new Date(), suspendedReason: why },
-      select: { id: true, name: true },
     });
+    if (count === 0) return { ok: false, error: "It's scheduled for deletion, so it's suspended already." };
+    const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: wsId }, select: { id: true, name: true } });
     await audit({ actor, action: "workspace.suspend", targetType: "workspace", targetId: ws.id, workspaceId: ws.id, reason: why });
     return done(`${ws.name} is suspended.`);
   } catch (e) {
@@ -87,11 +89,14 @@ export async function unsuspendWorkspace(workspaceId: string, reason?: string): 
   const actor = await getPlatformAdminEmail();
   if (!actor) return NOT_ALLOWED;
   try {
-    const ws = await prisma.workspace.update({
-      where: { id: id.parse(workspaceId) },
+    const wsId = id.parse(workspaceId);
+    // A workspace waiting to be deleted stays suspended until it's restored.
+    const { count } = await prisma.workspace.updateMany({
+      where: { id: wsId, deleteAt: null },
       data: { suspendedAt: null, suspendedReason: null },
-      select: { id: true, name: true },
     });
+    if (count === 0) return { ok: false, error: "It's scheduled for deletion. Restore it instead." };
+    const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: wsId }, select: { id: true, name: true } });
     await audit({ actor, action: "workspace.unsuspend", targetType: "workspace", targetId: ws.id, workspaceId: ws.id, reason: optionalReason.parse(reason) });
     return done(`${ws.name} is active again.`);
   } catch (e) {
@@ -203,69 +208,123 @@ export async function setEarlyFeature(
   }
 }
 
+const dateLabel = (d: Date) =>
+  d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
 /**
- * Deletes a workspace and everything in it. The admin must type its exact
- * name. Media in Cue's own bucket is removed too; a workspace's own bucket is
- * theirs and is left alone.
+ * "Delete" on a workspace. Like GitHub or Google Workspace, it isn't deleted
+ * at once: it's suspended (members locked out, API refused, nothing
+ * publishes) and deleted for good DELETE_AFTER_DAYS later by the hourly
+ * clean-up, so a mistake can be undone with Restore. The admin must type its
+ * exact name.
  */
-export async function deleteWorkspace(workspaceId: string, confirmName: string, reason: string): Promise<AdminResult> {
+export async function scheduleWorkspaceDeletion(workspaceId: string, confirmName: string, reason: string): Promise<AdminResult> {
   const actor = await getPlatformAdminEmail();
   if (!actor) return NOT_ALLOWED;
   try {
     const why = requiredReason.parse(reason);
     const ws = await prisma.workspace.findUniqueOrThrow({
       where: { id: id.parse(workspaceId) },
-      select: {
-        id: true,
-        name: true,
-        memberships: { select: { user: { select: { email: true } } } },
-      },
+      select: { id: true, name: true, suspendedAt: true, suspendedReason: true, deleteAt: true },
     });
-    if (confirmName.trim() !== ws.name) {
+    if (z.string().parse(confirmName).trim() !== ws.name) {
       return { ok: false, error: "Type the workspace's name exactly to confirm." };
     }
-    if (ws.memberships.some((m) => isPlatformAdminEmail(m.user.email))) {
+    if (ws.deleteAt) return { ok: false, error: `It's already scheduled for deletion on ${dateLabel(ws.deleteAt)}.` };
+    if (await hasPlatformAdminMember(ws.id)) {
       return { ok: false, error: "A platform admin belongs to this workspace. Remove them from it first." };
     }
-
-    // Every object it kept in Cue's own bucket, whichever host it was served from.
-    const media = await prisma.mediaAsset.findMany({
-      where: { post: { client: { workspaceId: ws.id } } },
-      select: { url: true },
-    });
-    const keys = [...new Set(media.map((m) => cueMediaKey(m.url)).filter((k): k is string => !!k))];
-    const counts = await prisma.$transaction(async (tx) => {
-      const history = await tx.postHistory.deleteMany({ where: { workspaceId: ws.id } });
-      // Clients cascade to their posts, targets, media rows and comments.
-      const clients = await tx.client.deleteMany({ where: { workspaceId: ws.id } });
-      // People also in other workspaces keep their account: move them to one
-      // of those. Only accounts that belong nowhere else are deleted.
-      const homed = await tx.user.findMany({
-        where: { workspaceId: ws.id },
-        select: {
-          id: true,
-          memberships: {
-            where: { workspaceId: { not: ws.id } },
-            orderBy: { createdAt: "asc" },
-            take: 1,
-            select: { workspaceId: true, role: true },
-          },
-        },
+    const now = new Date();
+    const deleteAt = new Date(now.getTime() + DELETE_AFTER_DAYS * 86_400_000);
+    const scheduled = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.workspace.updateMany({
+        where: { id: ws.id, deleteAt: null },
+        data: { deleteAt, suspendedAt: ws.suspendedAt ?? now, suspendedReason: SCHEDULED_REASON },
       });
-      for (const u of homed) {
-        const next = u.memberships[0];
-        if (next) {
-          await tx.user.update({
-            where: { id: u.id },
-            data: { workspaceId: next.workspaceId, role: next.role },
-          });
-        }
-      }
-      const users = await tx.user.deleteMany({ where: { workspaceId: ws.id } });
-      // API keys and the storage config cascade with the workspace.
-      await tx.workspace.delete({ where: { id: ws.id } });
-      return { history: history.count, clients: clients.count, users: users.count };
-    }, { maxWait: 10_000, timeout: 120_000 });
+      if (count === 0) return false;
+      // What Restore puts back: whether it was suspended before, and why.
+      await audit({
+        actor,
+        action: "workspace.delete_scheduled",
+        targetType: "workspace",
+        targetId: ws.id,
+        workspaceId: ws.id,
+        reason: why,
+        details: { name: ws.name, deleteAt: deleteAt.toISOString(), wasSuspended: !!ws.suspendedAt, previousReason: ws.suspendedReason },
+      }, tx);
+      return true;
+    });
+    if (!scheduled) return { ok: false, error: "Someone scheduled it meanwhile. Reload the page." };
+    return done(`${ws.name} will be deleted on ${dateLabel(deleteAt)}. Until then it's suspended and can be restored.`);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Undoes a scheduled deletion, putting the workspace back as it was. */
+export async function restoreWorkspace(workspaceId: string, reason?: string): Promise<AdminResult> {
+  const actor = await getPlatformAdminEmail();
+  if (!actor) return NOT_ALLOWED;
+  try {
+    const why = optionalReason.parse(reason);
+    const ws = await prisma.workspace.findUniqueOrThrow({
+      where: { id: id.parse(workspaceId) },
+      select: { id: true, name: true, deleteAt: true },
+    });
+    if (!ws.deleteAt) return { ok: false, error: "It isn't scheduled for deletion." };
+    const scheduledEntry = await prisma.adminAuditLog.findFirst({
+      where: { workspaceId: ws.id, action: "workspace.delete_scheduled" },
+      orderBy: { createdAt: "desc" },
+      select: { details: true },
+    });
+    const d = (scheduledEntry?.details ?? {}) as Record<string, unknown>;
+    const wasSuspended = d.wasSuspended === true;
+    const previousReason = typeof d.previousReason === "string" ? d.previousReason : null;
+    const restored = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.workspace.updateMany({
+        where: { id: ws.id, deleteAt: { not: null } },
+        data: wasSuspended
+          ? { deleteAt: null, suspendedReason: previousReason }
+          : { deleteAt: null, suspendedAt: null, suspendedReason: null },
+      });
+      if (count === 0) return false;
+      await audit({ actor, action: "workspace.restore", targetType: "workspace", targetId: ws.id, workspaceId: ws.id, reason: why, details: { stillSuspended: wasSuspended } }, tx);
+      return true;
+    });
+    if (!restored) return { ok: false, error: "It was restored or deleted meanwhile. Reload the page." };
+    return done(wasSuspended ? `${ws.name} is restored. It stays suspended, as it was before.` : `${ws.name} is restored and active again.`);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
+ * Deletes a workspace that's waiting to be deleted for good, right away
+ * (someone asked for their data gone now). Needs a sign-in in the last
+ * FRESH_SIGN_IN_MINUTES as well as the typed name.
+ */
+export async function deleteWorkspaceNow(workspaceId: string, confirmName: string, reason: string): Promise<AdminResult> {
+  const actor = await getPlatformAdminEmail();
+  if (!actor) return NOT_ALLOWED;
+  try {
+    const why = requiredReason.parse(reason);
+    const ws = await prisma.workspace.findUniqueOrThrow({
+      where: { id: id.parse(workspaceId) },
+      select: { id: true, name: true, deleteAt: true },
+    });
+    if (!ws.deleteAt) {
+      return { ok: false, error: "Delete it first. Only a workspace already waiting to be deleted can be deleted at once." };
+    }
+    if (z.string().parse(confirmName).trim() !== ws.name) {
+      return { ok: false, error: "Type the workspace's name exactly to confirm." };
+    }
+    if (!(await signedInRecently())) {
+      return { ok: false, error: `Sign in again first: this needs a sign-in in the last ${FRESH_SIGN_IN_MINUTES} minutes.` };
+    }
+    if (await hasPlatformAdminMember(ws.id)) {
+      return { ok: false, error: "A platform admin belongs to this workspace. Remove them from it first." };
+    }
+    const result = await purgeWorkspace(ws.id);
     await audit({
       actor,
       action: "workspace.delete",
@@ -273,12 +332,8 @@ export async function deleteWorkspace(workspaceId: string, confirmName: string, 
       targetId: ws.id,
       workspaceId: ws.id,
       reason: why,
-      details: { name: ws.name, ...counts, mediaObjects: keys.length },
+      details: { ...result, scheduledFor: ws.deleteAt.toISOString() },
     });
-    // After the commit, and best effort: a stray object is harmless, a
-    // half-deleted workspace is not. Only files no other workspace's post
-    // still uses: media rows can share a file (see removeUnusedMedia).
-    await removeUnusedMedia(media.map((m) => m.url));
     revalidatePath("/admin", "layout");
   } catch (e) {
     return fail(e);
@@ -564,17 +619,73 @@ export async function removeUser(userId: string, reason: string): Promise<AdminR
 // Posts and publishing
 // ---------------------------------------------------------------------------
 
+const TARGET_SELECT = {
+  id: true,
+  status: true,
+  platform: true,
+  postId: true,
+  post: { select: { approval: true, client: { select: { workspaceId: true } } } },
+} satisfies Prisma.PostTargetSelect;
+type ActionTarget = Prisma.PostTargetGetPayload<{ select: typeof TARGET_SELECT }>;
+type Step = { ok: true } | { ok: false; error: string };
+
 async function targetForAction(targetId: string) {
-  return prisma.postTarget.findUniqueOrThrow({
-    where: { id: id.parse(targetId) },
-    select: {
-      id: true,
-      status: true,
-      platform: true,
-      postId: true,
-      post: { select: { approval: true, client: { select: { workspaceId: true } } } },
-    },
+  return prisma.postTarget.findUniqueOrThrow({ where: { id: id.parse(targetId) }, select: TARGET_SELECT });
+}
+
+// One step per action, shared by the row buttons and the bulk bar. Each
+// checks the target's state and audits itself; `bulk` marks entries done
+// from a selection.
+
+async function retryStep(actor: string, t: ActionTarget, why?: string, bulk?: boolean): Promise<Step> {
+  if (t.status !== "FAILED") return { ok: false, error: "Only failed posts can be retried." };
+  if (t.post.approval !== "APPROVED") return { ok: false, error: "This post is waiting for approval in its workspace." };
+  const gone = await removedVideoProblem(t.postId);
+  if (gone) return { ok: false, error: gone };
+  // Conditional on status, so two admins retrying at once don't both count.
+  const ok = await prisma.$transaction(async (tx) => {
+    const res = await tx.postTarget.updateMany({ where: { id: t.id, status: "FAILED" }, data: { status: "SCHEDULED", attempts: 0, error: null } });
+    if (res.count === 0) return false;
+    await tx.post.update({ where: { id: t.postId }, data: { status: "PUBLISHING" } });
+    return true;
   });
+  if (!ok) return { ok: false, error: "It was retried meanwhile." };
+  await audit({ actor, action: "target.retry", targetType: "target", targetId: t.id, workspaceId: t.post.client.workspaceId, reason: why, details: { postId: t.postId, platform: t.platform, ...(bulk ? { bulk: true } : {}) } });
+  return { ok: true };
+}
+
+async function cancelStep(actor: string, t: ActionTarget, why: string, bulk?: boolean): Promise<Step> {
+  if (t.status !== "SCHEDULED") return { ok: false, error: "Only posts still waiting to go out can be cancelled." };
+  // Conditional on status, so a publisher run that claimed it in the
+  // meantime wins and nothing is half-cancelled.
+  const res = await prisma.postTarget.updateMany({
+    where: { id: t.id, status: "SCHEDULED" },
+    data: { status: "FAILED", attempts: MAX_ATTEMPTS, error: `Cancelled by Cue support: ${why}` },
+  });
+  if (res.count === 0) return { ok: false, error: "It started publishing just now, so it couldn't be cancelled." };
+  // Only settle the post once nothing else is waiting: a post with other
+  // accounts still to go keeps its status (and stays editable if future).
+  const pending = await prisma.postTarget.count({
+    where: { postId: t.postId, status: { in: ["SCHEDULED", "PROCESSING"] } },
+  });
+  if (pending === 0) await rollUpPostStatus(t.postId);
+  await audit({ actor, action: "target.cancel", targetType: "target", targetId: t.id, workspaceId: t.post.client.workspaceId, reason: why, details: { postId: t.postId, platform: t.platform, ...(bulk ? { bulk: true } : {}) } });
+  return { ok: true };
+}
+
+async function releaseStep(actor: string, t: ActionTarget, why?: string, bulk?: boolean): Promise<Step> {
+  if (t.status !== "PROCESSING") return { ok: false, error: "It isn't stuck any more." };
+  // Releasing one a live run still holds would publish it twice.
+  const res = await prisma.postTarget.updateMany({
+    where: { id: t.id, ...staleProcessingWhere(new Date(), STUCK_AFTER_MS) },
+    data: { status: "SCHEDULED", error: "Released by Cue support after a publish attempt stalled." },
+  });
+  if (res.count === 0) {
+    return { ok: false, error: "A publisher run picked it up under 10 minutes ago and may still be uploading. Try again later." };
+  }
+  await rollUpPostStatus(t.postId);
+  await audit({ actor, action: "target.release", targetType: "target", targetId: t.id, workspaceId: t.post.client.workspaceId, reason: why, details: { postId: t.postId, platform: t.platform, ...(bulk ? { bulk: true } : {}) } });
+  return { ok: true };
 }
 
 /** Puts a failed target back in the queue for the publisher's next run. */
@@ -582,17 +693,8 @@ export async function retryTarget(targetId: string, reason?: string): Promise<Ad
   const actor = await getPlatformAdminEmail();
   if (!actor) return NOT_ALLOWED;
   try {
-    const t = await targetForAction(targetId);
-    if (t.status !== "FAILED") return { ok: false, error: "Only failed posts can be retried." };
-    if (t.post.approval !== "APPROVED") return { ok: false, error: "This post is waiting for approval in its workspace." };
-    const gone = await removedVideoProblem(t.postId);
-    if (gone) return { ok: false, error: gone };
-    await prisma.$transaction([
-      prisma.postTarget.update({ where: { id: t.id }, data: { status: "SCHEDULED", attempts: 0, error: null } }),
-      prisma.post.update({ where: { id: t.postId }, data: { status: "PUBLISHING" } }),
-    ]);
-    await audit({ actor, action: "target.retry", targetType: "target", targetId: t.id, workspaceId: t.post.client.workspaceId, reason: optionalReason.parse(reason), details: { postId: t.postId, platform: t.platform } });
-    return done("Queued. The publisher picks it up within 5 minutes.");
+    const r = await retryStep(actor, await targetForAction(targetId), optionalReason.parse(reason));
+    return r.ok ? done("Queued. The publisher picks it up within 5 minutes.") : r;
   } catch (e) {
     return fail(e);
   }
@@ -604,25 +706,8 @@ export async function cancelTarget(targetId: string, reason: string): Promise<Ad
   if (!actor) return NOT_ALLOWED;
   try {
     const why = requiredReason.parse(reason);
-    const t = await targetForAction(targetId);
-    if (t.status !== "SCHEDULED") {
-      return { ok: false, error: "Only posts still waiting to go out can be cancelled." };
-    }
-    // Conditional on status, so a publisher run that claimed it in the
-    // meantime wins and nothing is half-cancelled.
-    const res = await prisma.postTarget.updateMany({
-      where: { id: t.id, status: "SCHEDULED" },
-      data: { status: "FAILED", attempts: MAX_ATTEMPTS, error: `Cancelled by Cue support: ${why}` },
-    });
-    if (res.count === 0) return { ok: false, error: "It started publishing just now, so it couldn't be cancelled." };
-    // Only settle the post once nothing else is waiting: a post with other
-    // accounts still to go keeps its status (and stays editable if future).
-    const pending = await prisma.postTarget.count({
-      where: { postId: t.postId, status: { in: ["SCHEDULED", "PROCESSING"] } },
-    });
-    if (pending === 0) await rollUpPostStatus(t.postId);
-    await audit({ actor, action: "target.cancel", targetType: "target", targetId: t.id, workspaceId: t.post.client.workspaceId, reason: why, details: { postId: t.postId, platform: t.platform } });
-    return done("Cancelled.");
+    const r = await cancelStep(actor, await targetForAction(targetId), why);
+    return r.ok ? done("Cancelled.") : r;
   } catch (e) {
     return fail(e);
   }
@@ -633,19 +718,57 @@ export async function releaseStuckTarget(targetId: string, reason?: string): Pro
   const actor = await getPlatformAdminEmail();
   if (!actor) return NOT_ALLOWED;
   try {
-    const t = await targetForAction(targetId);
-    if (t.status !== "PROCESSING") return { ok: false, error: "It isn't stuck any more." };
-    // Releasing one a live run still holds would publish it twice.
-    const res = await prisma.postTarget.updateMany({
-      where: { id: t.id, ...staleProcessingWhere(new Date(), STUCK_AFTER_MS) },
-      data: { status: "SCHEDULED", error: "Released by Cue support after a publish attempt stalled." },
-    });
-    if (res.count === 0) {
-      return { ok: false, error: "A publisher run picked it up under 10 minutes ago and may still be uploading. Try again later." };
+    const r = await releaseStep(actor, await targetForAction(targetId), optionalReason.parse(reason));
+    return r.ok ? done("Released. The publisher retries it within 5 minutes.") : r;
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+const BULK_MAX = 100;
+
+/**
+ * Retry, cancel or release a selection of targets at once (after an outage,
+ * say). Each is checked and audited on its own; ones that can't be done are
+ * skipped and counted, not fatal.
+ */
+export async function bulkTargetAction(action: string, targetIds: string[], reason?: string): Promise<AdminResult> {
+  const actor = await getPlatformAdminEmail();
+  if (!actor) return NOT_ALLOWED;
+  try {
+    const kind = z.enum(["retry", "cancel", "release"]).parse(action);
+    const ids = [...new Set(
+      z.array(id).min(1, "Select at least one post.").max(BULK_MAX, `Select at most ${BULK_MAX} at a time.`).parse(targetIds),
+    )];
+    const why = kind === "cancel" ? requiredReason.parse(reason) : optionalReason.parse(reason);
+    const rows = await prisma.postTarget.findMany({ where: { id: { in: ids } }, select: TARGET_SELECT });
+    let doneCount = 0;
+    const skipped = new Map<string, number>();
+    const skip = (error: string, n = 1) => skipped.set(error, (skipped.get(error) ?? 0) + n);
+    if (rows.length < ids.length) skip("It no longer exists.", ids.length - rows.length);
+    for (const t of rows) {
+      try {
+        const r =
+          kind === "retry" ? await retryStep(actor, t, why, true)
+          : kind === "cancel" ? await cancelStep(actor, t, why as string, true)
+          : await releaseStep(actor, t, why, true);
+        if (r.ok) doneCount++;
+        else skip(r.error);
+      } catch (e) {
+        console.error("[admin] bulk step failed:", t.id, e);
+        skip(e instanceof Error ? e.message : "Something went wrong.");
+      }
     }
-    await rollUpPostStatus(t.postId);
-    await audit({ actor, action: "target.release", targetType: "target", targetId: t.id, workspaceId: t.post.client.workspaceId, reason: optionalReason.parse(reason), details: { postId: t.postId, platform: t.platform } });
-    return done("Released. The publisher retries it within 5 minutes.");
+    const verb = { retry: "Retried", cancel: "Cancelled", release: "Released" }[kind];
+    const skippedTotal = ids.length - doneCount;
+    // The most common reason a row was skipped, so the admin knows why.
+    const topReason = [...skipped.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+    if (doneCount === 0) {
+      return { ok: false, error: `None of the ${ids.length} could be ${verb.toLowerCase()}. ${topReason}`.trim() };
+    }
+    const after = kind === "cancel" ? "" : " The publisher picks them up within 5 minutes.";
+    const skipNote = skippedTotal ? ` ${skippedTotal} skipped: ${topReason}` : "";
+    return done(`${verb} ${doneCount} of ${ids.length}.${skipNote}${after}`);
   } catch (e) {
     return fail(e);
   }

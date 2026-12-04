@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getAuth } from "@/lib/auth";
+import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { isPlatformAdminEmail } from "@/lib/platform-admin";
 
 // Gatekeeping and the audit trail for the platform admin panel.
@@ -22,6 +23,32 @@ export async function requirePlatformAdmin(): Promise<string> {
   const email = await getPlatformAdminEmail();
   if (!email) notFound();
   return email;
+}
+
+/** How recent a sign-in must be for the most dangerous actions ("sudo mode"). */
+export const FRESH_SIGN_IN_MINUTES = 15;
+
+/**
+ * Whether the admin signed in (entered an email code) in the last
+ * FRESH_SIGN_IN_MINUTES, like GitHub's sudo mode: a stolen or forgotten-open
+ * session alone can't delete a workspace for good. The time comes from the
+ * session token's `amr` claim, which keeps the sign-in time across token
+ * refreshes. Missing or unreadable counts as not recent.
+ */
+export async function signedInRecently(): Promise<boolean> {
+  if (!isSupabaseConfigured()) {
+    // Local dev has no sign-in at all. CUE_DEV_STALE_SIGN_IN=1 shows the
+    // "sign in again" path; production never gets here (getAuth fails closed).
+    return process.env.NODE_ENV !== "production" && process.env.CUE_DEV_STALE_SIGN_IN !== "1";
+  }
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getClaims();
+  const amr: unknown = data?.claims.amr;
+  const times = Array.isArray(amr)
+    ? amr.map((a) => (a && typeof a === "object" && typeof (a as { timestamp?: unknown }).timestamp === "number" ? (a as { timestamp: number }).timestamp : 0))
+    : [];
+  const at = Math.max(0, ...times) * 1000;
+  return at > 0 && Date.now() - at <= FRESH_SIGN_IN_MINUTES * 60_000;
 }
 
 export interface AuditEntry {

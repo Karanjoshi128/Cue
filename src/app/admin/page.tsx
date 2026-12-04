@@ -103,23 +103,32 @@ export default async function AdminOverviewPage() {
           value={o.signups.workspaces}
           note={<>Last 7 days · {trend(o.signups.workspaces, o.signups.prevWorkspaces)}</>}
           href="/admin/workspaces"
+          spark={{ values: o.trend.workspaces, days: o.trend.days, label: "New workspaces per day" }}
         />
         <StatTile
           label="New users"
           value={o.signups.users}
           note={<>Last 7 days · {trend(o.signups.users, o.signups.prevUsers)}</>}
           href="/admin/users"
+          spark={{ values: o.trend.users, days: o.trend.days, label: "New users per day" }}
         />
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <StatTile label="Published" value={o.posts.published24} note="Last 24 hours" tone="good" />
+        <StatTile
+          label="Published"
+          value={o.posts.published24}
+          note="Last 24 hours"
+          tone="good"
+          spark={{ values: o.trend.published, days: o.trend.days, label: "Posts published per day" }}
+        />
         <StatTile
           label="Failed"
           value={o.posts.failed24}
           note="Due in the last 24 hours"
           tone={o.posts.failed24 ? "bad" : "good"}
           href="/admin/posts?tab=failed"
+          spark={{ values: o.trend.failed, days: o.trend.days, label: "Posts failed per day" }}
         />
         <StatTile label="Scheduled" value={o.posts.upcoming24} note="Next 24 hours" href="/admin/posts?tab=upcoming" />
       </div>

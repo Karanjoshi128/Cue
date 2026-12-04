@@ -2,20 +2,29 @@ import { NextRequest, NextResponse } from "next/server";
 import { authorizeCron } from "@/lib/cron-auth";
 import { runMediaRetention } from "@/lib/media-retention";
 import { recordHeartbeat } from "@/lib/platform-settings";
+import { purgeDueWorkspaces } from "@/lib/workspace-deletion";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
-// Deletes videos 7 days after their post went live (src/lib/media-retention.ts).
-// Called hourly by Supabase pg_cron; docs/media-retention.md has the SQL.
+// Hourly clean-up, called by the VM's cue-cron-media-retention timer:
+//   1. deletes videos 7 days after their post went live (src/lib/media-retention.ts);
+//   2. deletes workspaces whose 30 days since an admin deleted them are up
+//      (src/lib/workspace-deletion.ts).
 export async function POST(req: NextRequest) {
   if (!authorizeCron(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
     const result = await runMediaRetention();
-    await recordHeartbeat("media-retention", true, { ...result });
-    return NextResponse.json({ ok: true, ...result });
+    // Its own failure mustn't hide the video clean-up's result, so it reports
+    // in the summary instead of failing the run.
+    const workspaces = await purgeDueWorkspaces().catch((e: unknown) => {
+      console.error("[media-retention] workspace purge failed:", e);
+      return { workspacesDeleted: 0, workspaceDeleteErrors: 1 };
+    });
+    await recordHeartbeat("media-retention", true, { ...result, ...workspaces });
+    return NextResponse.json({ ok: true, ...result, ...workspaces });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await recordHeartbeat("media-retention", false, undefined, message);

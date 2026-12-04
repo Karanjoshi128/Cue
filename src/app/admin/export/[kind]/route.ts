@@ -41,19 +41,20 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/admin/export/[ki
     const sort = sp.get("sort");
     const data = await listWorkspaces({
       q,
-      status: status === "active" || status === "suspended" ? status : undefined,
+      status: status === "active" || status === "suspended" || status === "deleting" ? status : undefined,
       plan: (PLAN_ORDER as string[]).includes(plan ?? "") ? (plan as Plan) : undefined,
       sort: (WORKSPACE_SORTS as readonly string[]).includes(sort ?? "") ? (sort as WorkspaceSort) : undefined,
       all: true,
     });
     rows = data.rows.length;
     body = csv(
-      ["id", "name", "plan", "suspended", "owner_email", "members", "clients", "posts_this_month", "storage", "last_active", "created"],
+      ["id", "name", "plan", "suspended", "delete_at", "owner_email", "members", "clients", "posts_this_month", "storage", "last_active", "created"],
       data.rows.map((w) => [
         w.id,
         w.name,
         PLANS[w.plan].label,
         w.suspended,
+        w.deleteAt,
         w.owner,
         w.members,
         w.clients,

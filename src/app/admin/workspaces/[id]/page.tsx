@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { format } from "date-fns";
 import { getWorkspaceDetail } from "@/lib/admin-data";
+import { FRESH_SIGN_IN_MINUTES, signedInRecently } from "@/lib/admin-guard";
+import { DELETE_AFTER_DAYS } from "@/lib/workspace-deletion";
 import {
   adminRemoveStorage,
   adminRevokeApiKey,
   banUser,
   removeUser,
+  restoreWorkspace,
   startViewAs,
   suspendWorkspace,
   unbanUser,
@@ -16,18 +19,18 @@ import { PlatformIcon, StatusBadge } from "@/components/post-bits";
 import {
   ActionButton,
   CopyButton,
-  DeleteWorkspaceButton,
+  DeleteNowButton,
   FeatureSwitch,
   NoteForm,
   PlanSelect,
   RetestStorageButton,
   RoleSelect,
+  ScheduleDeleteButton,
 } from "@/components/admin/admin-controls";
 import {
   ACCOUNT_HEALTH,
   AdminHeader,
   Ago,
-  AuditLine,
   Empty,
   Mono,
   Panel,
@@ -35,6 +38,7 @@ import {
   Table,
   Td,
   Th,
+  TimelineLine,
   truncate,
   When,
 } from "@/components/admin/admin-ui";
@@ -46,6 +50,8 @@ const TARGET_STATUS = { SCHEDULED: "Waiting", PROCESSING: "Publishing", PUBLISHE
 export default async function AdminWorkspacePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const ws = await getWorkspaceDetail(id);
+  // Only asked when it matters: Delete now is offered only while scheduled.
+  const fresh = ws.deleteAt ? await signedInRecently() : false;
   const owner = ws.users[0];
   const plan = PLANS[ws.plan];
   const limitRows = (Object.keys(LIMIT_LABELS) as LimitKey[]).map((key) => {
@@ -99,7 +105,17 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
               reason="optional"
               confirmLabel="Open read-only view"
             />
-            {ws.suspendedAt ? (
+            {ws.deleteAt ? (
+              <ActionButton
+                label="Restore"
+                variant="default"
+                action={restoreWorkspace.bind(null, ws.id)}
+                title={`Restore ${ws.name}?`}
+                description="Cancels the deletion. It goes back to how it was before: active, or still suspended if it was suspended already."
+                reason="optional"
+                confirmLabel="Restore workspace"
+              />
+            ) : ws.suspendedAt ? (
               <ActionButton
                 label="Unsuspend"
                 action={unsuspendWorkspace.bind(null, ws.id)}
@@ -123,14 +139,24 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
         }
       />
 
-      {ws.suspendedAt && (
+      {ws.deleteAt ? (
         <div className="border-destructive/30 bg-destructive/5 rounded-xl border px-4 py-3 text-sm" role="status">
-          <Pill tone="bad">Suspended</Pill>{" "}
+          <Pill tone="bad">Being deleted</Pill>{" "}
           <span className="ml-1">
-            Since <When date={ws.suspendedAt} />
-            {ws.suspendedReason ? `: ${ws.suspendedReason}` : ""}
+            Deleted for good on <When date={ws.deleteAt} /> (<Ago date={ws.deleteAt} />). Members are locked out until
+            then; Restore cancels it.
           </span>
         </div>
+      ) : (
+        ws.suspendedAt && (
+          <div className="border-destructive/30 bg-destructive/5 rounded-xl border px-4 py-3 text-sm" role="status">
+            <Pill tone="bad">Suspended</Pill>{" "}
+            <span className="ml-1">
+              Since <When date={ws.suspendedAt} />
+              {ws.suspendedReason ? `: ${ws.suspendedReason}` : ""}
+            </span>
+          </div>
+        )
       )}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
@@ -426,35 +452,58 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
       </Panel>
 
       <Panel
-        title="Admin activity on this workspace"
-        actions={<Link className="text-sm underline-offset-4 hover:underline" href={`/admin/audit?q=${ws.id}`}>Full history</Link>}
+        title="Activity"
+        description="What happened here, newest first: Cue admin actions alongside the workspace's own. Publishing is grouped by day, for the last 30 days."
+        actions={<Link className="text-sm underline-offset-4 hover:underline" href={`/admin/audit?q=${ws.id}`}>All admin actions</Link>}
         flush
       >
-        {ws.auditLog.length === 0 ? (
-          <Empty>No admin actions yet.</Empty>
+        {ws.timeline.length === 0 ? (
+          <Empty>Nothing yet.</Empty>
         ) : (
           <ul className="divide-y">
-            {ws.auditLog.map((a) => (
-              <AuditLine key={a.id} entry={a} showWorkspace={false} />
+            {ws.timeline.map((e) => (
+              <TimelineLine key={e.id} event={e} />
             ))}
           </ul>
         )}
       </Panel>
 
       <Panel
+        id="danger-zone"
         title="Danger zone"
         className="border-destructive/30"
       >
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-0 text-sm">
-            <div className="font-medium">Delete this workspace</div>
-            <p className="text-muted-foreground mt-0.5 max-w-xl text-xs">
-              Permanently deletes its members&apos; access, clients, connected accounts, posts, API keys and the media it
-              stored on Cue. It can&apos;t be undone. To stop it temporarily, suspend it instead.
-            </p>
+        {ws.deleteAt ? (
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0 text-sm">
+              <div className="font-medium">Waiting to be deleted</div>
+              <p className="text-muted-foreground mt-0.5 max-w-xl text-xs">
+                Cue deletes it for good on <When date={ws.deleteAt} pattern="d MMM yyyy" />. Restore it at the top of the page
+                to cancel, or delete it now if its owner asked for their data to be gone straight away
+                (needs a sign-in in the last {FRESH_SIGN_IN_MINUTES} minutes).
+              </p>
+            </div>
+            <DeleteNowButton
+              workspaceId={ws.id}
+              name={ws.name}
+              fresh={fresh}
+              freshMinutes={FRESH_SIGN_IN_MINUTES}
+              returnTo={`/admin/workspaces/${ws.id}#danger-zone`}
+            />
           </div>
-          <DeleteWorkspaceButton workspaceId={ws.id} name={ws.name} />
-        </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0 text-sm">
+              <div className="font-medium">Delete this workspace</div>
+              <p className="text-muted-foreground mt-0.5 max-w-xl text-xs">
+                Locks its members out now and deletes it for good in {DELETE_AFTER_DAYS} days: its clients, connected
+                accounts, posts, API keys and the media it stored on Cue. Until then you can restore it. To stop it
+                for a while instead, suspend it.
+              </p>
+            </div>
+            <ScheduleDeleteButton workspaceId={ws.id} name={ws.name} days={DELETE_AFTER_DAYS} />
+          </div>
+        )}
       </Panel>
     </>
   );

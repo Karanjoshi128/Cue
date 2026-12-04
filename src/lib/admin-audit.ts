@@ -40,10 +40,21 @@ const themeName = (t: unknown) =>
   typeof t === "string" && (SITE_THEME_KEYS as readonly string[]).includes(t)
     ? siteTheme(t as (typeof SITE_THEME_KEYS)[number]).name
     : str(t) ?? "?";
+const day = (v: unknown) => {
+  const d = typeof v === "string" ? new Date(v) : null;
+  return d && !Number.isNaN(d.getTime())
+    ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+    : null;
+};
 const plural = (n: unknown, word: string) => {
   const k = typeof n === "number" ? n : 0;
   return `${k} ${word}${k === 1 ? "" : "s"}`;
 };
+
+function targetDetail(d: Record<string, unknown>) {
+  const parts = [PLATFORM[str(d.platform) ?? ""], d.bulk === true ? "in bulk" : null].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
 
 /** A one-line title and an optional detail line for an audit entry. */
 export function describeAudit(a: AuditLike): { title: string; detail: string | null } {
@@ -70,11 +81,20 @@ export function describeAudit(a: AuditLike): { title: string; detail: string | n
       return { title: "Closed the read-only view", detail: null };
     case "workspace.note":
       return { title: "Added a note", detail: str(d.note) };
-    case "workspace.delete":
+    case "workspace.delete_scheduled":
+      return {
+        title: `Scheduled deletion${str(d.name) ? ` of "${str(d.name)}"` : ""}`,
+        detail: day(d.deleteAt) ? `Deletes for good on ${day(d.deleteAt)} unless restored` : null,
+      };
+    case "workspace.restore":
+      return { title: "Restored workspace", detail: d.stillSuspended === true ? "Still suspended, as it was before" : "Active again" };
+    case "workspace.delete": {
+      const counts = `${plural(d.clients, "client")}, ${plural(d.users, "account")}, ${plural(d.mediaObjects, "media file")}`;
       return {
         title: `Deleted workspace${str(d.name) ? ` "${str(d.name)}"` : ""}`,
-        detail: `${plural(d.clients, "client")}, ${plural(d.users, "account")}, ${plural(d.mediaObjects, "media file")}`,
+        detail: d.scheduled === true ? `${counts} · by the scheduled clean-up` : d.scheduledFor ? `${counts} · deleted early` : counts,
       };
+    }
     case "user.ban":
       return { title: `Banned ${email ?? "a user"}`, detail: null };
     case "user.unban":
@@ -87,11 +107,11 @@ export function describeAudit(a: AuditLike): { title: string; detail: string | n
     case "user.remove":
       return { title: `Removed ${email ?? "a user"}`, detail: null };
     case "target.retry":
-      return { title: "Retried a failed post", detail: PLATFORM[str(d.platform) ?? ""] ?? null };
+      return { title: "Retried a failed post", detail: targetDetail(d) };
     case "target.cancel":
-      return { title: "Cancelled a scheduled post", detail: PLATFORM[str(d.platform) ?? ""] ?? null };
+      return { title: "Cancelled a scheduled post", detail: targetDetail(d) };
     case "target.release":
-      return { title: "Released a stuck post", detail: PLATFORM[str(d.platform) ?? ""] ?? null };
+      return { title: "Released a stuck post", detail: targetDetail(d) };
     case "apiKey.revoke":
       return { title: `Revoked API key${str(d.name) ? ` "${str(d.name)}"` : ""}`, detail: str(d.prefix) ? `${str(d.prefix)}…` : null };
     case "storage.retest":

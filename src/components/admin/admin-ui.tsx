@@ -4,15 +4,22 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Building2,
   CheckCircle2,
   CircleDashed,
+  KeyRound,
   OctagonX,
+  Plug,
   Search,
+  Send,
+  ShieldCheck,
+  UserPlus,
+  Users,
 } from "lucide-react";
 import type { Prisma } from "@prisma/client";
 import { describeAudit } from "@/lib/admin-audit";
 import { cn } from "@/lib/utils";
-import { PAGE_SIZE, type AccountHealth } from "@/lib/admin-data";
+import { PAGE_SIZE, type AccountHealth, type TimelineEvent, type TimelineKind } from "@/lib/admin-data";
 import { getTimeZone } from "@/lib/timezone-server";
 import { zoned } from "@/lib/timezone";
 
@@ -84,12 +91,15 @@ export function StatTile({
   note,
   href,
   tone,
+  spark,
 }: {
   label: string;
   value: React.ReactNode;
   note?: React.ReactNode;
   href?: string;
   tone?: "good" | "warn" | "bad";
+  /** A small trend beside the value: one number per day, oldest first. */
+  spark?: { values: number[]; days: string[]; label: string };
 }) {
   const body = (
     <>
@@ -97,8 +107,9 @@ export function StatTile({
         {tone && <ToneIcon tone={tone} />}
         {label}
       </div>
-      <div className="mt-2 font-mono text-[1.75rem] leading-none font-semibold tracking-tight tabular-nums">
-        {value}
+      <div className="mt-2 flex items-end justify-between gap-3">
+        <div className="font-mono text-[1.75rem] leading-none font-semibold tracking-tight tabular-nums">{value}</div>
+        {spark && <Sparkline {...spark} />}
       </div>
       {note && <div className="text-muted-foreground mt-2 text-xs">{note}</div>}
     </>
@@ -110,6 +121,39 @@ export function StatTile({
     </Link>
   ) : (
     <div className={cls}>{body}</div>
+  );
+}
+
+const shortDay = (iso: string) => format(new Date(`${iso}T00:00:00Z`), "d MMM", { in: zoned("UTC") });
+
+/**
+ * A tiny trend line for a stat tile: the days in the muted ink, today's
+ * point in the foreground. No axes; hovering a day shows its count, and the
+ * accessible name gives the range and total.
+ */
+export function Sparkline({ values, days, label }: { values: number[]; days: string[]; label: string }) {
+  const W = 84;
+  const H = 26;
+  const pad = 3;
+  const max = Math.max(1, ...values);
+  const step = values.length > 1 ? (W - pad * 2) / (values.length - 1) : 0;
+  const x = (i: number) => pad + i * step;
+  const y = (v: number) => H - pad - (v / max) * (H - pad * 2);
+  const points = values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const last = values.length - 1;
+  const total = values.reduce((a, b) => a + b, 0);
+  const summary = `${label}: ${total} over ${values.length} days, ${shortDay(days[0])} to ${shortDay(days[last])}; ${values[last]} today (UTC).`;
+  return (
+    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={summary} className="text-muted-foreground/70 shrink-0 overflow-visible">
+      <polyline points={points} fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+      <circle cx={x(last)} cy={y(values[last])} r={2.75} className="fill-foreground stroke-card" strokeWidth={1.5} />
+      {/* One hit area per day, wider than the line, for the hover tooltip. */}
+      {values.map((v, i) => (
+        <rect key={days[i]} x={x(i) - step / 2} y={0} width={Math.max(step, 4)} height={H} fill="transparent">
+          <title>{`${shortDay(days[i])}: ${v}`}</title>
+        </rect>
+      ))}
+    </svg>
   );
 }
 
@@ -294,6 +338,59 @@ export function AuditLine({
           {entry.actorEmail} · <Ago date={entry.createdAt} />
         </div>
         <Mono className="text-[0.6875rem] opacity-70">{entry.action}</Mono>
+      </div>
+    </li>
+  );
+}
+
+const TIMELINE_ICON: Record<TimelineKind, React.ComponentType<{ className?: string }>> = {
+  admin: ShieldCheck,
+  workspace: Building2,
+  member: UserPlus,
+  client: Users,
+  account: Plug,
+  key: KeyRound,
+  published: Send,
+  failed: OctagonX,
+};
+
+/** One line of a workspace's activity timeline. */
+export function TimelineLine({ event }: { event: TimelineEvent }) {
+  const Icon = TIMELINE_ICON[event.kind];
+  const { title, detail } = event.audit ? describeAudit(event.audit) : { title: event.title, detail: event.detail ?? null };
+  const reason = event.audit?.reason;
+  return (
+    <li className="flex gap-3 px-4 py-3 text-sm sm:px-5">
+      <span
+        className={cn(
+          "bg-muted/60 mt-0.5 grid size-7 shrink-0 place-items-center rounded-full",
+          event.kind === "failed" ? "text-destructive" : event.kind === "admin" ? "text-foreground" : "text-muted-foreground",
+        )}
+        aria-hidden
+      >
+        <Icon className="size-3.5" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-4 gap-y-1">
+        <div className="min-w-0 space-y-0.5">
+          <div className="break-words">
+            <span className="font-medium">{title}</span>
+            {event.kind === "admin" && <span className="text-muted-foreground"> · Cue admin</span>}
+          </div>
+          {(detail || reason) && (
+            <div className="text-muted-foreground text-xs break-words">
+              {detail}
+              {detail && reason && " · "}
+              {reason && <>Reason: {reason}</>}
+            </div>
+          )}
+        </div>
+        <div className="text-muted-foreground shrink-0 text-right text-xs">
+          <div>
+            {event.by && <>{event.by} · </>}
+            <Ago date={event.at} />
+          </div>
+          {event.audit && <Mono className="text-[0.6875rem] opacity-70">{event.audit.action}</Mono>}
+        </div>
       </div>
     </li>
   );

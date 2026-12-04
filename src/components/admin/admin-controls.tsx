@@ -1,15 +1,17 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { createContext, useContext, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Check, Copy, Loader2 } from "lucide-react";
+import { Check, Copy, Loader2, LogIn, X } from "lucide-react";
 import type { AdminResult } from "@/lib/admin-actions";
 import {
   addWorkspaceNote,
   adminRetestStorage,
+  bulkTargetAction,
   clearAnnouncement,
-  deleteWorkspace,
+  deleteWorkspaceNow,
+  scheduleWorkspaceDeletion,
   setAnnouncement,
   setPublishingPaused,
   setSiteTheme,
@@ -19,7 +21,7 @@ import {
   setWorkspacePlan,
 } from "@/lib/admin-actions";
 import type { StorageTestResult } from "@/lib/storage-config";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -88,6 +90,7 @@ export function ActionButton({
   variant = "outline",
   size = "sm",
   className,
+  onDone,
 }: {
   label: React.ReactNode;
   action: (reason: string) => Promise<AdminResult>;
@@ -100,6 +103,8 @@ export function ActionButton({
   variant?: "outline" | "default" | "ghost" | "destructive" | "ink";
   size?: "sm" | "default" | "xs";
   className?: string;
+  /** Runs after the action succeeds (e.g. to clear a selection). */
+  onDone?: () => void;
 }) {
   const { pending, run } = useRun();
   const [open, setOpen] = useState(false);
@@ -111,6 +116,7 @@ export function ActionButton({
     run(() => action(why), () => {
       setOpen(false);
       setWhy("");
+      onDone?.();
     });
   }
 
@@ -404,11 +410,34 @@ export function RetestStorageButton({ workspaceId }: { workspaceId: string }) {
   );
 }
 
-export function DeleteWorkspaceButton({ workspaceId, name }: { workspaceId: string; name: string }) {
-  const { pending, run } = useRun();
-  const [open, setOpen] = useState(false);
+/** The typed-name + reason form shared by both delete dialogs. */
+function useDeleteForm(name: string) {
   const [typed, setTyped] = useState("");
   const [why, setWhy] = useState("");
+  const ready = typed.trim() === name && why.trim().length >= 3;
+  const fields = (
+    <div className="space-y-3">
+      <div className="space-y-1.5">
+        <Label htmlFor="confirm-name">Type the workspace name to confirm</Label>
+        <Input id="confirm-name" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={name} autoComplete="off" />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="delete-reason">Reason</Label>
+        <Textarea id="delete-reason" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Recorded in the audit log" rows={2} maxLength={500} />
+      </div>
+    </div>
+  );
+  return { typed, why, ready, fields };
+}
+
+/**
+ * "Delete workspace": schedules the deletion. The workspace is suspended at
+ * once and deleted for good after `days` days, unless an admin restores it.
+ */
+export function ScheduleDeleteButton({ workspaceId, name, days }: { workspaceId: string; name: string; days: number }) {
+  const { pending, run } = useRun();
+  const [open, setOpen] = useState(false);
+  const form = useDeleteForm(name);
   return (
     <>
       <Button variant="destructive" size="sm" onClick={() => setOpen(true)}>
@@ -419,36 +448,233 @@ export function DeleteWorkspaceButton({ workspaceId, name }: { workspaceId: stri
           <DialogHeader>
             <DialogTitle>Delete {name}?</DialogTitle>
             <DialogDescription>
-              This permanently deletes the workspace, its members, clients, connected accounts, posts and API
-              keys, and the media it stored on Cue. Its members can sign in again afterwards and would start a
-              new, empty workspace. This can&apos;t be undone.
+              Its members are locked out now, its API keys stop working and nothing publishes. In {days} days the
+              workspace, its members, clients, connected accounts, posts, API keys and the media it stored on Cue are
+              deleted for good. Until then you can restore it from this page.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="confirm-name">Type the workspace name to confirm</Label>
-              <Input id="confirm-name" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={name} autoComplete="off" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="delete-reason">Reason</Label>
-              <Textarea id="delete-reason" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Recorded in the audit log" rows={2} maxLength={500} />
-            </div>
-          </div>
+          {form.fields}
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)} disabled={pending}>
               Cancel
             </Button>
             <Button
               variant="destructive"
-              disabled={pending || typed.trim() !== name || why.trim().length < 3}
-              onClick={() => run(() => deleteWorkspace(workspaceId, typed, why))}
+              disabled={pending || !form.ready}
+              onClick={() => run(() => scheduleWorkspaceDeletion(workspaceId, form.typed, form.why), () => setOpen(false))}
             >
               {pending && <Loader2 className="animate-spin" />}
-              Delete permanently
+              Delete in {days} days
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </>
+  );
+}
+
+/**
+ * Deletes a workspace that's already waiting to be deleted, right away. Like
+ * GitHub's sudo mode, it needs a recent sign-in: without one, the dialog
+ * offers to sign in again and come back here.
+ */
+export function DeleteNowButton({
+  workspaceId,
+  name,
+  fresh,
+  freshMinutes,
+  returnTo,
+}: {
+  workspaceId: string;
+  name: string;
+  /** Signed in within the last `freshMinutes`. */
+  fresh: boolean;
+  freshMinutes: number;
+  /** Where to come back to after signing in again. */
+  returnTo: string;
+}) {
+  const { pending, run } = useRun();
+  const [open, setOpen] = useState(false);
+  const form = useDeleteForm(name);
+  // Sign out, then sign in, then back here. A plain link (not <Link>), so it
+  // is never prefetched: prefetching /logout would sign the admin out.
+  const signInAgain = `/logout?next=${encodeURIComponent(`/login?next=${encodeURIComponent(returnTo)}`)}`;
+  return (
+    <>
+      <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setOpen(true)}>
+        Delete now
+      </Button>
+      <Dialog open={open} onOpenChange={(o) => !pending && setOpen(o)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete {name} now?</DialogTitle>
+            <DialogDescription>
+              {fresh
+                ? "Deletes it for good straight away instead of waiting: everything in it, and the media it stored on Cue. It can't be restored afterwards."
+                : `Deleting for good straight away needs a sign-in in the last ${freshMinutes} minutes, so an unattended session can't do it. Sign in again, then come back to this page.`}
+            </DialogDescription>
+          </DialogHeader>
+          {fresh && form.fields}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)} disabled={pending}>
+              Cancel
+            </Button>
+            {fresh ? (
+              <Button
+                variant="destructive"
+                disabled={pending || !form.ready}
+                onClick={() => run(() => deleteWorkspaceNow(workspaceId, form.typed, form.why))}
+              >
+                {pending && <Loader2 className="animate-spin" />}
+                Delete permanently
+              </Button>
+            ) : (
+              // A real link (it navigates), styled as the dialog's main button.
+              <a href={signInAgain} className={buttonVariants()}>
+                <LogIn /> Sign in again
+              </a>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Bulk selection (the Posts tables)
+// ---------------------------------------------------------------------------
+
+type BulkKind = "retry" | "cancel" | "release";
+
+const BulkContext = createContext<{
+  ids: string[];
+  selected: Set<string>;
+  toggle: (id: string) => void;
+  setAll: (on: boolean) => void;
+  clear: () => void;
+} | null>(null);
+
+function useBulk() {
+  const ctx = useContext(BulkContext);
+  if (!ctx) throw new Error("Bulk controls must sit inside <BulkSelection>.");
+  return ctx;
+}
+
+/**
+ * Holds which rows of a table are ticked. `ids` are the rows on screen:
+ * a row that leaves the page (retried, say) drops out of the selection.
+ * Give it a `key` per tab and page, so moving on starts fresh.
+ */
+export function BulkSelection({ ids, children }: { ids: string[]; children: React.ReactNode }) {
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const value = useMemo(() => {
+    const selected = new Set(ids.filter((id) => picked.has(id)));
+    return {
+      ids,
+      selected,
+      toggle: (id: string) =>
+        setPicked((prev) => {
+          const next = new Set(prev);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        }),
+      setAll: (on: boolean) => setPicked(on ? new Set(ids) : new Set()),
+      clear: () => setPicked(new Set()),
+    };
+  }, [ids, picked]);
+  return <BulkContext.Provider value={value}>{children}</BulkContext.Provider>;
+}
+
+const checkboxClass = "accent-foreground size-4 cursor-pointer align-middle";
+
+export function BulkCheckbox({ id, label }: { id: string; label: string }) {
+  const { selected, toggle } = useBulk();
+  return <input type="checkbox" className={checkboxClass} checked={selected.has(id)} onChange={() => toggle(id)} aria-label={label} />;
+}
+
+export function BulkAllCheckbox() {
+  const { ids, selected, setAll } = useBulk();
+  const all = ids.length > 0 && selected.size === ids.length;
+  return (
+    <input
+      type="checkbox"
+      className={checkboxClass}
+      checked={all}
+      ref={(el) => {
+        if (el) el.indeterminate = selected.size > 0 && !all;
+      }}
+      onChange={() => setAll(!all)}
+      aria-label={all ? "Clear the selection" : "Select every post on this page"}
+    />
+  );
+}
+
+const BULK_COPY: Record<BulkKind, {
+  label: string;
+  title: (n: number) => string;
+  description: string;
+  reason: "required" | "optional";
+  confirm: (n: number) => string;
+  destructive?: boolean;
+}> = {
+  retry: {
+    label: "Retry",
+    title: (n) => `Retry ${n} failed post${n === 1 ? "" : "s"}?`,
+    description: "Each goes back to the queue for the next publisher run. Ones that can't be retried yet (awaiting approval, or their video was removed) are skipped.",
+    reason: "optional",
+    confirm: (n) => `Retry ${n}`,
+  },
+  release: {
+    label: "Release",
+    title: (n) => `Release ${n} stuck post${n === 1 ? "" : "s"}?`,
+    description: "Puts them back in the queue. Any a publisher run took in the last 10 minutes are skipped, so nothing goes out twice.",
+    reason: "optional",
+    confirm: (n) => `Release ${n}`,
+  },
+  cancel: {
+    label: "Cancel",
+    title: (n) => `Cancel ${n} post${n === 1 ? "" : "s"}?`,
+    description: "They won't go out to these accounts. Each workspace sees them as failed, with your reason.",
+    reason: "required",
+    confirm: (n) => `Cancel ${n}`,
+    destructive: true,
+  },
+};
+
+/** The bar that appears at the bottom of the screen once rows are ticked. */
+export function BulkBar({ kind }: { kind: BulkKind }) {
+  const { selected, clear } = useBulk();
+  const n = selected.size;
+  if (n === 0) return null;
+  const copy = BULK_COPY[kind];
+  const ids = [...selected];
+  return (
+    <>
+      {/* Room at the end of the page, so the bar never covers the last row or the pager. */}
+      <div className="h-14" aria-hidden />
+      <div
+        role="region"
+        aria-label="Selected posts"
+        className="bg-card fixed inset-x-0 bottom-4 z-40 mx-auto flex w-fit max-w-[calc(100%-2rem)] items-center gap-3 rounded-xl border py-2 pr-2 pl-4 text-sm shadow-lg"
+      >
+        <span className="font-medium tabular-nums">{n} selected</span>
+        <ActionButton
+          label={`${copy.label} ${n}`}
+          variant={copy.destructive ? "destructive" : "default"}
+          action={(why) => bulkTargetAction(kind, ids, why)}
+          title={copy.title(n)}
+          description={copy.description}
+          reason={copy.reason}
+          confirmLabel={copy.confirm(n)}
+          destructive={copy.destructive}
+          onDone={clear}
+        />
+        <Button variant="ghost" size="sm" onClick={clear} aria-label="Clear the selection">
+          <X />
+        </Button>
+      </div>
     </>
   );
 }

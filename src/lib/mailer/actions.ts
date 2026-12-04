@@ -13,7 +13,7 @@ import { contactVars, escapeHtml, fieldKey, SAMPLE_VARS } from "@/lib/mailer/mer
 import { sendTestEmail } from "@/lib/mailer/runner";
 import { updateMailerSettings } from "@/lib/mailer/settings";
 import { suppress } from "@/lib/mailer/suppression";
-import { defaultStorage, objectUrl, presignPut } from "@/lib/storage";
+import { objectUrl, presignPut, r2Storage } from "@/lib/storage";
 
 // Write side of /admin/mailer. Like every admin action: re-check the
 // platform admin, validate input, return failures as values, audit.
@@ -622,7 +622,7 @@ const IMAGE_TYPES: Record<string, string> = {
 
 export type ImageUpload = { ok: true; uploadUrl: string; url: string } | { ok: false; error: string };
 
-/** A short-lived link to upload one email image straight to Cue's bucket. */
+/** A short-lived link to upload one email image straight to Cue's R2 bucket. */
 export async function presignMailerImage(input: { fileName: string; contentType: string; size: number }): Promise<ImageUpload> {
   const actor = await getPlatformAdminEmail();
   if (!actor) return NOT_ALLOWED as ImageUpload;
@@ -633,7 +633,7 @@ export async function presignMailerImage(input: { fileName: string; contentType:
     const ext = IMAGE_TYPES[f.contentType];
     if (!ext) return { ok: false, error: "Use a JPG, PNG, GIF or WebP image." };
     if (f.size > 5 * 1024 * 1024) return { ok: false, error: "Keep email images under 5 MB (smaller is better)." };
-    const target = defaultStorage();
+    const target = r2Storage();
     if (!target.publicUrl) return { ok: false, error: "Cue's storage isn't set up on this server." };
     const key = `mailer/${randomUUID()}.${ext}`;
     const uploadUrl = await presignPut(target, key, f.contentType, 300, f.size);

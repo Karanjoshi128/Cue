@@ -1,8 +1,8 @@
 import { Prisma, type StorageConfig } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
-  cueMediaKey,
-  defaultStorage,
+  cueMediaLocation,
+  cueStorage,
   deleteEach,
   makeTarget,
   settingsFromConfig,
@@ -10,8 +10,8 @@ import {
   type StorageTarget,
 } from "@/lib/storage";
 
-// Video retention. A video file is deleted from storage (Cue's R2 bucket, or
-// the workspace's own bucket) 7 days after its post goes live: by then every
+// Video retention. A video file is deleted from storage (Cue's server disk or
+// R2 bucket, or the workspace's own bucket) 7 days after its post goes live: by then every
 // network has its own copy, and videos are what fill a bucket. Only the file
 // goes. The post, its links and its history stay, and images, covers and
 // documents are kept. Runs hourly from pg_cron (/api/cron/media-retention).
@@ -107,7 +107,7 @@ async function markFailed(keys: string[], error: string) {
   });
 }
 
-/** Where each file lives: Cue's bucket, or the workspace's own. */
+/** Where each file lives: one of Cue's stores, or the workspace's own bucket. */
 interface Group {
   target: () => StorageTarget;
   keys: string[];
@@ -116,6 +116,7 @@ interface Group {
 async function groupByBucket(cands: Candidate[]) {
   const groups = new Map<string, Group>();
   const unreachable: string[] = [];
+  const noStore: string[] = [];
   const configs = new Map<string, StorageConfig | null>();
   const add = (id: string, target: () => StorageTarget, key: string) => {
     const g = groups.get(id) ?? { target, keys: [] };
@@ -124,9 +125,12 @@ async function groupByBucket(cands: Candidate[]) {
   };
 
   for (const c of cands) {
-    // Cue's bucket can be served from more than one host; match on the key.
-    if (c.urls.some((u) => cueMediaKey(u) === c.key)) {
-      add("cue", defaultStorage, c.key);
+    // A store can be served from more than one host; match on the key.
+    const cue = c.urls.map(cueMediaLocation).find((l) => l?.key === c.key);
+    if (cue) {
+      const target = cueStorage(cue.store);
+      if (target) add(`cue:${cue.store}`, () => target, c.key);
+      else noStore.push(c.key);
       continue;
     }
     // The workspace's own bucket, found by its public URL. It's used even if
@@ -150,7 +154,7 @@ async function groupByBucket(cands: Candidate[]) {
     // Cue no longer has the keys to it.
     if (!found) unreachable.push(c.key);
   }
-  return { groups: [...groups.values()], unreachable };
+  return { groups: [...groups.values()], unreachable, noStore };
 }
 
 export interface RetentionResult {
@@ -175,12 +179,13 @@ export async function runMediaRetention({
   const result: RetentionResult = { checked: cands.length, removed: 0, failed: 0, bytesFreed: 0 };
   if (!cands.length) return result;
 
-  const { groups, unreachable } = await groupByBucket(cands);
+  const { groups, unreachable, noStore } = await groupByBucket(cands);
   await markFailed(
     unreachable,
     "Not deleted: the bucket this video was uploaded to is no longer connected to the workspace.",
   );
-  result.failed += unreachable.length;
+  await markFailed(noStore, "Not deleted: Cue's server disk isn't set up on this server.");
+  result.failed += unreachable.length + noStore.length;
 
   const sizes = new Map(cands.map((c) => [c.key, Number(c.bytes ?? 0)]));
   for (const g of groups) {

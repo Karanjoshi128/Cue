@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { CONTACT_EMAIL as CONTACT, LegalShell } from "@/components/marketing/site-chrome";
 import { featureInUse } from "@/lib/plans";
 import { aiEnabled } from "@/lib/ai";
+import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
@@ -12,7 +13,7 @@ export const metadata: Metadata = {
 // Operating entity: Karan Joshi (individual). Governing law: India.
 // Describes Cue's actual data practices for Meta / LinkedIn / Google review.
 // The YouTube API Services section is required for Google OAuth verification.
-const UPDATED = "November 26, 2026";
+const UPDATED = "December 4, 2026";
 const ENTITY = "Karan Joshi (“Cue”, “we”, “us”)";
 
 export default async function PrivacyPage() {
@@ -62,9 +63,10 @@ export default async function PrivacyPage() {
               <li>
                 <strong className="text-foreground">Content you create.</strong>{" "}
                 Post captions, scheduling times, and any images, videos, or
-                documents you upload for publishing. Media is stored in
-                Cloudflare R2, or in the storage provider your workspace
-                connects in Settings.
+                documents you upload for publishing. Media is stored on
+                Cue&apos;s own server at Oracle Cloud, and some of it in
+                Cloudflare R2
+                {OWN_STORAGE_ENABLED && ", or in the storage provider your workspace connects in Settings"}.
               </li>
               {automations && (
                 <li>
@@ -185,13 +187,14 @@ export default async function PrivacyPage() {
             <ul className="list-disc space-y-2 pl-5">
               <li>
                 <strong className="text-foreground">Oracle Cloud</strong> -
-                hosting for the application, its database and sign-in, on
-                servers in Mumbai, India.
+                hosting for the application, its database and sign-in, and
+                the media you upload, on servers in Mumbai, India.
               </li>
               <li>
                 <strong className="text-foreground">Cloudflare</strong> - DNS
-                for trycue.space, R2 storage for the media you upload (unless
-                your workspace connects its own storage), encrypted database
+                for trycue.space, R2 storage for some of the media you upload
+                (older uploads, and new ones while Cue&apos;s own server
+                storage is unavailable), encrypted database
                 backups, and Web Analytics for anonymous visit statistics.
               </li>
               <li>

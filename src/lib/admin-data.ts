@@ -7,6 +7,7 @@ import { getPlatformSettings } from "@/lib/platform-settings";
 import { platformAdminEmails } from "@/lib/platform-admin";
 import { AUDIT_GROUPS, type AuditGroup } from "@/lib/admin-audit";
 import { MAX_ATTEMPTS, staleProcessingWhere } from "@/lib/publish";
+import { diskStatus, storeBases, type CueStore } from "@/lib/storage";
 
 // Read side of the platform admin panel. Every loader checks for a platform
 // admin itself (not just the layout), and selects fields explicitly so tokens
@@ -923,9 +924,28 @@ export async function listAudit(opts: {
   };
 }
 
+/** Files posts still use in one of Cue's stores (shared files counted once). */
+async function storeUsage(store: CueStore) {
+  const patterns = storeBases(store).map((b) => `${b}/%`);
+  const [row] = await prisma.$queryRaw<{ files: bigint; bytes: bigint }[]>`
+    SELECT COUNT(*)::bigint AS files, COALESCE(SUM(size), 0)::bigint AS bytes
+    FROM (
+      SELECT max(m."sizeBytes") AS size FROM "MediaAsset" m
+      WHERE m.url LIKE ANY(${patterns}) AND m."removedAt" IS NULL
+      GROUP BY m."storageKey"
+    ) f`;
+  return { files: Number(row?.files ?? 0), bytes: Number(row?.bytes ?? 0) };
+}
+
+/** Where uploads go right now, how full the disk is, and what each store holds. */
+async function mediaStorageOverview() {
+  const [disk, onDisk, onR2] = await Promise.all([diskStatus(), storeUsage("disk"), storeUsage("r2")]);
+  return { disk, onDisk, onR2 };
+}
+
 export async function getPlatformPage() {
   await requirePlatformAdmin();
-  const [settings, heartbeat, automationsHeartbeat, retentionHeartbeat, retentionFailing] = await Promise.all([
+  const [settings, heartbeat, automationsHeartbeat, retentionHeartbeat, retentionFailing, mediaStorage] = await Promise.all([
     getPlatformSettings(),
     prisma.cronHeartbeat.findUnique({ where: { name: "publish" } }),
     // Instagram comment automations' job, every 5 minutes (runs once launched or unlocked early).
@@ -933,6 +953,7 @@ export async function getPlatformPage() {
     // Video retention, hourly (src/lib/media-retention.ts).
     prisma.cronHeartbeat.findUnique({ where: { name: "media-retention" } }),
     prisma.mediaAsset.count({ where: { removedAt: null, removalError: { not: null } } }),
+    mediaStorageOverview(),
   ]);
   return {
     settings,
@@ -940,6 +961,7 @@ export async function getPlatformPage() {
     automationsHeartbeat,
     retentionHeartbeat,
     retentionFailing,
+    mediaStorage,
     admins: platformAdminEmails(),
   };
 }

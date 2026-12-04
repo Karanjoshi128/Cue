@@ -54,7 +54,7 @@ export const youtubeAdapter: PlatformAdapter = {
     if (options?.recordingDate) uploadUrlParams.searchParams.set("part", `${uploadUrlParams.searchParams.get("part")},recordingDetails`);
     if (options?.localizations) uploadUrlParams.searchParams.set("part", `${uploadUrlParams.searchParams.get("part")},localizations`);
 
-    // Pull the video bytes from its public URL (Cue's R2 bucket or the
+    // Pull the video bytes from its public URL (Cue's storage or the
     // workspace's own). Buffered in full - fine for the
     // short-form videos this tool posts; revisit if very large files appear.
     const file = await fetchMedia(video.url, FETCH_VIDEO_TIMEOUT_MS);

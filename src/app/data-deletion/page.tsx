@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { CONTACT_EMAIL as CONTACT, LegalShell } from "@/components/marketing/site-chrome";
 import { featureInUse } from "@/lib/plans";
+import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 
 export const metadata: Metadata = {
   title: "Data Deletion",
@@ -32,8 +33,8 @@ export default async function DataDeletionPage() {
               icon. This immediately deletes the stored access token and stops
               Cue from accessing that account. Deleting a post removes its
               uploaded media, and deleting a client removes its connected
-              accounts, posts, and uploaded media. (Files in storage your
-              workspace connected itself stay in your own bucket.)
+              accounts, posts, and uploaded media.
+              {OWN_STORAGE_ENABLED && " (Files in storage your workspace connected itself stay in your own bucket.)"}
               {automations &&
                 " Deleting an Instagram comment automation, or disconnecting its account, also deletes the record of the comments and messages it acted on, and disconnecting the account deletes its leads."}{" "}
               Deleting a client&apos;s link page deletes its view and tap

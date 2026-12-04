@@ -26,11 +26,11 @@ workspace.
 | Accounts | Every connected LinkedIn / Instagram / YouTube account. "Needs attention" lists expired, expiring and failing ones. |
 | Posts | Failed (retry), stuck mid-publish (release), overdue with the reason each is held, next 24 hours (cancel). Tick rows (or the header box for the whole page) to retry, release or cancel up to 100 at once; ones that can't be done are skipped and counted. |
 | API keys | Every key, how often it's used, revoke. |
-| Storage | Workspaces using their own bucket: re-test, disconnect. |
+| Storage | Workspaces using their own bucket: re-test, disconnect. Hidden while own storage is off for everyone (see below). |
 | Audit log | Every action taken in the panel, in plain words ("Changed plan: Free → Pro"), with who, when and why; the raw action key stays under it for searching. Filter by area and by admin; search also finds names and emails kept in the details (a deleted workspace's name). Export CSV. Never edited; survives deletions. |
 | Themes | Pick the site theme for every page at once. Only the everyday look is left since Diwali was removed on 28 Nov 2026. |
 | Mailer | Marketing email to contacts you add or import: campaigns, templates, contacts, Resend sending accounts, the do-not-email list. See `docs/mailer.md`. |
-| Platform | Pause all publishing; the announcement banner; the publisher, automations and clean-up heartbeats; who the platform admins are. |
+| Platform | Pause all publishing; the announcement banner; the publisher, automations and clean-up heartbeats; media storage (where new uploads go, disk space, what each store holds; see `docs/media-storage.md`); who the platform admins are. |
 
 **Search everything:** press **Ctrl K** (⌘K on a Mac) or **/** anywhere in the
 panel, or click the search box in the header. Type a workspace name, an email,
@@ -85,6 +85,10 @@ belongs to. It also jumps between the panel's pages.
   LinkedIn, Instagram and YouTube.
   - Everything is on by default.
   - Switching off own storage sends uploads back to Cue's bucket.
+  - **Own storage is off for everyone since 4 Dec 2026** (`OWN_STORAGE_ENABLED`
+    in `src/lib/own-storage.ts`). Settings doesn't offer it, its help guide is
+    hidden, the server actions refuse it, and its switch isn't shown here. No
+    workspace had connected a bucket. Set the flag to `true` to bring it back.
   - Switching off a platform stops new connections. Accounts already connected
     keep publishing.
 - **View as admin.**

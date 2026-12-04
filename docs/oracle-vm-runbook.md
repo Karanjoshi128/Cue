@@ -34,7 +34,9 @@ internet ─▶ Caddy :80/:443 (TLS)
                                                                             ├─▶ PostgreSQL 17 (127.0.0.1:5432, db "cue")
 systemd timers (cue-cron-*) ─▶ the app's /api/cron/* every 1–5 min          │
 nightly cue-backup ─▶ /srv/backups/nightly (+ R2 cue-backups) ◀─────────────┘
-Media: R2 bucket cue-media, served at media.trycue.space
+Media: new uploads on the server disk (Garage, 127.0.0.1:3900/3902), served at
+files.trycue.space by Caddy; older ones in R2 bucket cue-media at media.trycue.space.
+See media-storage.md.
 ```
 
 Before stage 2, the app uses Supabase's database and sign-in instead of the local ones,
@@ -44,6 +46,8 @@ and Supabase pg_cron runs the scheduled jobs.
   - It terminates HTTPS and redirects `www` to the apex.
   - It compresses responses (zstd/gzip) and caps request bodies at 100 MB.
   - It sends `/auth/v1/*` to the sign-in server. The sign-in admin API answers 404 from outside.
+  - It serves `files.trycue.space`, Cue's media on the server disk (Garage). See
+    [media-storage.md](media-storage.md).
   - The certificate comes from Let's Encrypt by **DNS-01 through Cloudflare**, using the token in
     `/etc/caddy/cloudflare.env`. That token can only edit DNS on `trycue.space`, and only from this
     VM's IP. Renewal is automatic.

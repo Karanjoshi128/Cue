@@ -4,11 +4,13 @@ import { prisma } from "@/lib/prisma";
 import {
   cueMediaBases,
   cueMediaKey,
-  defaultStorage,
+  cueMediaLocation,
+  cueStorage,
   deleteObjects,
   getWorkspaceStorage,
   objectUrl,
   presignPut,
+  type CueStore,
 } from "@/lib/storage";
 import { limitProblem } from "@/lib/plans";
 import { VIDEO_RETENTION_DAYS } from "@/lib/media-retention";
@@ -99,8 +101,9 @@ export interface PresignResult {
 /**
  * Issues a short-lived presigned PUT so a client can upload directly to the
  * workspace's storage: its own bucket if an admin connected one, otherwise
- * Cue's default R2 bucket. The bytes never pass through a function, which is
- * what lifts the ~4.5 MB platform cap on request bodies (see src/lib/storage.ts).
+ * Cue's (its server disk, or R2 while the disk can't take it). The bytes never
+ * pass through a function, which is what lifts the ~4.5 MB platform cap on
+ * request bodies (see src/lib/storage.ts).
  *
  * Shared by the cookie-session route (/api/upload/presign) and the API route
  * (/api/v1/media/presign) so both return an identical response. Callers do
@@ -192,22 +195,24 @@ export async function assertWorkspaceMedia(
 }
 
 /**
- * The real size of each media item stored in Cue's own bucket, read from the
- * bucket rather than taken from the caller, since it counts toward the plan.
+ * The real size of each media item stored in Cue's own storage, read from the
+ * store rather than taken from the caller, since it counts toward the plan.
  * Items elsewhere (a workspace's own bucket) keep what they were given.
  */
 export async function measureMedia<T extends { url: string; sizeBytes?: number }>(
   items: T[] | undefined,
 ): Promise<T[] | undefined> {
   if (!items?.length) return items;
-  const cue = defaultStorage();
   return Promise.all(
     items.map(async (m) => {
-      const key = cueMediaKey(m.url);
-      if (!key) return m;
+      const loc = cueMediaLocation(m.url);
+      if (!loc) return m;
+      const cue = cueStorage(loc.store);
+      // A store this server doesn't have: nothing it can measure, or count.
+      if (!cue) return { ...m, sizeBytes: undefined };
       try {
         const head = await cue.client.send(
-          new HeadObjectCommand({ Bucket: cue.bucket, Key: key }),
+          new HeadObjectCommand({ Bucket: cue.bucket, Key: loc.key }),
         );
         return { ...m, sizeBytes: head.ContentLength ?? undefined };
       } catch {
@@ -219,7 +224,7 @@ export async function measureMedia<T extends { url: string; sizeBytes?: number }
 }
 
 /**
- * Removes files from Cue's own bucket once no post uses them. Call it after
+ * Removes files from Cue's own storage once no post uses them. Call it after
  * deleting posts, with the URLs their media rows had, so the privacy policy's
  * "deleting a post or client removes its media" holds.
  *
@@ -231,9 +236,13 @@ export async function measureMedia<T extends { url: string; sizeBytes?: number }
  * failed action is not.
  */
 export async function removeUnusedMedia(urls: string[]): Promise<void> {
-  const keys = [
-    ...new Set(urls.map(cueMediaKey).filter((k): k is string => !!k)),
-  ];
+  // Each file's store, by key (keys are unique across Cue's stores).
+  const storeOf = new Map<string, CueStore>();
+  for (const url of urls) {
+    const loc = cueMediaLocation(url);
+    if (loc) storeOf.set(loc.key, loc.store);
+  }
+  const keys = [...storeOf.keys()];
   if (!keys.length) return;
   try {
     // One object can be served from more than one host, so match on the key.
@@ -247,10 +256,16 @@ export async function removeUnusedMedia(urls: string[]): Promise<void> {
       });
       for (const r of rows) used.add(cueMediaKey(r.url));
     }
-    await deleteObjects(
-      defaultStorage(),
-      keys.filter((k) => !used.has(k)),
-    );
+    for (const store of ["disk", "r2"] as const) {
+      const unused = keys.filter((k) => storeOf.get(k) === store && !used.has(k));
+      if (!unused.length) continue;
+      const target = cueStorage(store);
+      if (!target) {
+        console.error(`[media] cleanup: no ${store} store on this server, ${unused.length} file(s) left`);
+        continue;
+      }
+      await deleteObjects(target, unused);
+    }
   } catch (e) {
     console.error("[media] cleanup failed:", e);
   }

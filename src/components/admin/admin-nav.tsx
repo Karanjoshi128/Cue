@@ -16,6 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 
 export const ADMIN_NAV = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
@@ -24,7 +25,8 @@ export const ADMIN_NAV = [
   { href: "/admin/accounts", label: "Accounts", icon: Plug },
   { href: "/admin/posts", label: "Posts", icon: Send },
   { href: "/admin/api-keys", label: "API keys", icon: KeyRound },
-  { href: "/admin/storage", label: "Storage", icon: HardDrive },
+  // Lists workspaces on their own bucket: only while that's offered.
+  ...(OWN_STORAGE_ENABLED ? [{ href: "/admin/storage", label: "Storage", icon: HardDrive }] : []),
   { href: "/admin/audit", label: "Audit log", icon: ScrollText },
   { href: "/admin/themes", label: "Themes", icon: Palette },
   { href: "/admin/mailer", label: "Mailer", icon: Mail },

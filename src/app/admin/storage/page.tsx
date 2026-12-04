@@ -13,7 +13,7 @@ export default async function AdminStoragePage() {
       <AdminHeader
         eyebrow="Media"
         title="Storage"
-        description="Workspaces that keep their media in their own bucket. Everyone else uses Cue's R2 bucket. Re-test runs the server checks: write, public read and cleanup."
+        description="Workspaces that keep their media in their own bucket. Everyone else uses Cue's storage (server disk, then R2). Re-test runs the server checks: write, public read and cleanup."
       />
       <Panel flush>
         {rows.length === 0 ? (

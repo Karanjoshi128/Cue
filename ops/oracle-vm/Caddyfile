@@ -29,7 +29,7 @@ trycue.space {
 	header Strict-Transport-Security "max-age=63072000"
 	header -Server
 
-	# Normal uploads go straight to R2; this only caps the old fallback route.
+	# Normal uploads go straight to storage; this only caps the old fallback route.
 	request_body {
 		max_size 100MB
 	}
@@ -58,6 +58,58 @@ trycue.space {
 			defer
 		}
 		import /etc/caddy/cue-upstream.caddy
+	}
+}
+
+# Cue's own media storage: Garage on the cue-media volume (ops/oracle-vm/09-garage.sh,
+# docs/media-storage.md). Not behind Cloudflare's proxy (DNS only): it serves video.
+files.trycue.space {
+	import cue_tls
+	header Strict-Transport-Security "max-age=63072000"
+	header X-Content-Type-Options nosniff
+	header -Server
+
+	log {
+		output file /var/log/caddy/files.log {
+			roll_size 50MiB
+			roll_keep 5
+		}
+	}
+
+	# Reading a file: anyone, via the bucket's website endpoint, which serves
+	# objects only (no listings). Keys never change, so found files cache for good.
+	@read {
+		method GET HEAD
+		not header Authorization *
+		not query X-Amz-Signature=*
+	}
+	handle @read {
+		reverse_proxy 127.0.0.1:3902 {
+			header_up Host cue-media.web.garage.internal
+			@found status 200 206 304
+			handle_response @found {
+				header Cache-Control "public, max-age=31536000, immutable"
+				copy_response
+			}
+		}
+	}
+
+	# From outside, the S3 API takes only the browser's presigned uploads and
+	# their CORS preflight. The Host header passes through unchanged (it is
+	# signed). Cue's server talks to the S3 API on 127.0.0.1:3900 directly.
+	@upload {
+		method PUT
+		query X-Amz-Signature=*
+	}
+	@preflight method OPTIONS
+	handle @upload {
+		reverse_proxy 127.0.0.1:3900
+	}
+	handle @preflight {
+		reverse_proxy 127.0.0.1:3900
+	}
+	handle {
+		respond 403
 	}
 }
 

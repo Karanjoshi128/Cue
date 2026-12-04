@@ -46,8 +46,8 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
-// Settings > Media storage: where this workspace's uploads go. Cue's own R2
-// bucket by default; an admin can connect the workspace's own Cloudflare R2
+// Settings > Media storage: where this workspace's uploads go. Cue's own
+// storage by default (src/lib/storage.ts); an admin can connect the workspace's own Cloudflare R2
 // or S3-compatible bucket instead. Three steps: pick a provider, enter the
 // bucket and keys, then a live test that must pass before it can be saved.
 
@@ -502,11 +502,14 @@ export function StorageManager({
   summary,
   isAdmin,
   customAllowed = true,
+  offered = true,
 }: {
   summary: StorageSummary | null;
   isAdmin: boolean;
   /** False when Cue support has switched own storage off for the workspace. */
   customAllowed?: boolean;
+  /** False while own storage isn't offered to anyone (src/lib/own-storage.ts). */
+  offered?: boolean;
 }) {
   const [mode, setMode] = useState<Mode>("view");
   const [form, setForm] = useState<FormState>(() => formFrom("R2", summary));
@@ -535,6 +538,7 @@ export function StorageManager({
       summary={summary}
       isAdmin={isAdmin}
       customAllowed={customAllowed}
+      offered={offered}
       onConnect={() => setMode("pick")}
       onEdit={() => {
         setForm(formFrom(summary?.provider ?? "R2", summary));
@@ -548,12 +552,14 @@ function StorageStatus({
   summary,
   isAdmin,
   customAllowed,
+  offered,
   onConnect,
   onEdit,
 }: {
   summary: StorageSummary | null;
   isAdmin: boolean;
   customAllowed: boolean;
+  offered: boolean;
   onConnect: () => void;
   onEdit: () => void;
 }) {
@@ -578,12 +584,12 @@ function StorageStatus({
               </span>
             </div>
             <p className="text-muted-foreground mt-1 text-sm leading-relaxed">
-              Images, videos and documents you upload are stored in Cue&apos;s
-              Cloudflare R2 bucket. There&apos;s nothing to set up.
+              Images, videos and documents you upload are stored on Cue&apos;s
+              own servers. There&apos;s nothing to set up.
             </p>
           </div>
         </div>
-        {isAdmin && !customAllowed ? (
+        {!offered ? null : isAdmin && !customAllowed ? (
           <p className="text-muted-foreground text-sm">
             Connecting your own bucket is turned off for this workspace. Contact
             Cue support if you need it.

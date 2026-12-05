@@ -1016,14 +1016,9 @@ export async function retryPost(id: string): Promise<ActionResult> {
     if (await isPublishingPaused()) throw new ApiError(503, PAUSED_MESSAGE);
     const gone = await removedVideoProblem(owned.id);
     if (gone) throw new ApiError(409, gone);
-    await prisma.postTarget.updateMany({
-      where: {
-        postId: owned.id,
-        post: { client: { workspaceId: user.workspaceId } },
-        status: "FAILED",
-      },
-      data: { status: "SCHEDULED", attempts: 0, error: null },
-    });
+    // publishPostNow resets the failed accounts itself, after its own checks
+    // (pause, approval). Resetting them here first meant a refused retry left
+    // them SCHEDULED with their error wiped while the post stayed FAILED.
     await publishPostNow(owned.id);
     revalidatePath("/queue");
   });

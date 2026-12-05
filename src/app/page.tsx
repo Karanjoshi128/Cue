@@ -15,6 +15,7 @@ import { AccountCta, NavAccount } from "@/components/landing/landing-account";
 import { SeeItWorking } from "@/components/landing/see-it-working";
 import { CalendarScreen } from "@/components/landing/calendar-screen";
 import { FooterWordmark } from "@/components/landing/footer-wordmark";
+import { LIFT, NUDGE, SPRING, UNDERLINE } from "@/components/landing/hover";
 import { CONTACT_EMAIL } from "@/components/marketing/site-chrome";
 import { PLANS } from "@/lib/plans";
 import { cn } from "@/lib/utils";
@@ -62,13 +63,18 @@ function Nav() {
   return (
     <header className="absolute inset-x-0 top-0 z-20">
       <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-6 px-5 py-[22px] sm:px-8 xl:px-0">
-        <Link href="/" aria-label="Cue home" className="flex items-center gap-2">
-          <Icon name="cue-mark" size={26} />
+        <Link href="/" aria-label="Cue home" className="group/logo flex items-center gap-2">
+          {/* The mark tips back on hover, like the pricing badge. */}
+          <Icon name="cue-mark" size={26} className={cn("transition-transform duration-500 motion-safe:group-hover/logo:-rotate-12", SPRING)} />
           <span className="font-display text-2xl leading-none font-bold tracking-[-0.03em] text-white">cue</span>
         </Link>
         <nav aria-label="Site" className="hidden items-center gap-[30px] md:flex">
           {NAV.map((n) => (
-            <Link key={n.href} href={n.href} className="text-[15px] font-medium text-white/85 transition-colors hover:text-white">
+            <Link
+              key={n.href}
+              href={n.href}
+              className={cn("text-[15px] font-medium text-white/85 transition-colors hover:text-white", UNDERLINE)}
+            >
               {n.label}
             </Link>
           ))}
@@ -127,11 +133,17 @@ function Hero() {
         <div className="flex flex-wrap justify-center gap-3 pt-2">
           <AccountCta
             label="Get started, it's free"
-            className="rounded-[10px] bg-[#6d5bff] px-4 py-2.5 text-[15px] font-bold text-white transition-colors hover:bg-[#5b4bdb]"
+            className={cn(
+              "rounded-[10px] bg-[#6d5bff] px-4 py-2.5 text-[15px] font-bold text-white hover:bg-[#5b4bdb] hover:shadow-[0_12px_28px_-10px_rgb(109_91_255/0.9)]",
+              LIFT,
+            )}
           />
           <Link
             href="#how"
-            className="rounded-[10px] border border-white/50 px-4 py-2.5 text-[15px] font-bold text-white transition-colors hover:bg-white/10"
+            className={cn(
+              "rounded-[10px] border border-white/50 px-4 py-2.5 text-[15px] font-bold text-white hover:border-white hover:bg-white/10",
+              LIFT,
+            )}
           >
             See how it works
           </Link>
@@ -612,7 +624,11 @@ function Demo() {
     <section id="demo" className="scroll-mt-4 bg-[#f3f0fa] px-5 py-24 sm:px-8 sm:py-[120px] dark:bg-[#0e0c14]">
       <div className="mx-auto max-w-[1200px] text-center">
         <p className="text-muted-foreground inline-flex items-center gap-2 text-sm font-medium">
-          <span className="size-2 rounded-full bg-[#1e9e72] dark:bg-[#3ccb9a]" />
+          {/* A slow ping: the demo below is live. */}
+          <span className="relative flex size-2">
+            <span className="absolute inset-0 rounded-full bg-[#1e9e72] opacity-60 motion-safe:animate-ping dark:bg-[#3ccb9a]" />
+            <span className="relative size-2 rounded-full bg-[#1e9e72] dark:bg-[#3ccb9a]" />
+          </span>
           Live demo · real app, demo clients
         </p>
         <h2 className={cn(DISPLAY, "mt-9 text-[clamp(3rem,9vw,6.5rem)] leading-[1.05] tracking-[-0.045em]")}>
@@ -676,15 +692,14 @@ const PRICE_ROWS = [
 const PRICE_GRID = "lg:grid lg:grid-cols-[300px_140px_150px_180px_180px_1fr] lg:items-center";
 
 function PlanButton({ plan }: { plan: "FREE" | "PRO" | "AGENCY" }) {
-  const base =
-    "inline-flex items-center gap-2.5 rounded-full px-[22px] py-4 text-base font-bold whitespace-nowrap transition-opacity hover:opacity-90";
+  const base = cn("group/btn inline-flex items-center gap-2.5 rounded-full px-[22px] py-4 text-base font-bold whitespace-nowrap", LIFT);
   if (plan === "FREE") {
     return (
       <AccountCta
-        className={cn(base, "bg-foreground text-background")}
+        className={cn(base, "bg-foreground text-background hover:shadow-[0_12px_28px_-12px_rgb(0_0_0/0.45)]")}
         label={
           <>
-            Start free <ArrowRight className="inline size-[18px]" />
+            Start free <ArrowRight className={cn("inline size-[18px]", NUDGE)} />
           </>
         }
       />
@@ -695,10 +710,12 @@ function PlanButton({ plan }: { plan: "FREE" | "PRO" | "AGENCY" }) {
       href={`mailto:${SALES_EMAIL}?subject=${encodeURIComponent(`Cue ${PLANS[plan].label}`)}`}
       className={cn(
         base,
-        plan === "PRO" ? "bg-white text-[#5b4bdb]" : "border-foreground text-foreground border-[1.5px]",
+        plan === "PRO"
+          ? "bg-white text-[#5b4bdb] hover:shadow-[0_12px_28px_-10px_rgb(31_20_120/0.6)]"
+          : "border-foreground text-foreground hover:bg-foreground hover:text-background border-[1.5px]",
       )}
     >
-      Talk to us <ArrowRight className="size-[18px]" />
+      Talk to us <ArrowRight className={cn("size-[18px]", NUDGE)} />
     </a>
   );
 }
@@ -742,11 +759,21 @@ function Pricing() {
                 className={cn(
                   "relative px-6 py-8 sm:px-8 lg:py-[34px]",
                   PRICE_GRID,
-                  pro && "my-4 rounded-[28px] bg-[#6d5bff] text-white drop-shadow-[0_20px_24px_rgb(109_91_255/0.28)] lg:my-0",
+                  // Pro lifts towards the visitor; the other two light up softly.
+                  pro
+                    ? "group/pro my-4 rounded-[28px] bg-[#6d5bff] text-white drop-shadow-[0_20px_24px_rgb(109_91_255/0.28)] transition-[translate,filter] duration-300 ease-out hover:drop-shadow-[0_28px_34px_rgb(109_91_255/0.42)] motion-safe:hover:-translate-y-1 lg:my-0"
+                    : "rounded-[28px] transition-colors duration-200 hover:bg-foreground/[0.035]",
                 )}
               >
                 {pro && (
-                  <span className="absolute -top-[14px] left-5 rotate-6 rounded-full bg-[#ff9a76] px-4 py-2 text-sm font-bold text-[#4a1a10]">
+                  // Tilts the other way while the Pro card is hovered or a
+                  // button in it has focus.
+                  <span
+                    className={cn(
+                      "absolute -top-[14px] left-5 rotate-6 rounded-full bg-[#ff9a76] px-4 py-2 text-sm font-bold text-[#4a1a10] transition-transform duration-500 motion-safe:group-hover/pro:-rotate-6 motion-safe:group-focus-within/pro:-rotate-6",
+                      SPRING,
+                    )}
+                  >
                     Recommended
                   </span>
                 )}
@@ -789,7 +816,7 @@ function Pricing() {
           </p>
           <div className="flex flex-col gap-1 pb-1.5 whitespace-nowrap">
             <span className="text-muted-foreground text-[15px] font-medium">Running more than 50 clients?</span>
-            <a href={`mailto:${SALES_EMAIL}`} className="text-base font-bold hover:underline">
+            <a href={`mailto:${SALES_EMAIL}`} className={cn("text-base font-bold", UNDERLINE)}>
               {SALES_EMAIL}
             </a>
           </div>
@@ -812,7 +839,10 @@ function Cta() {
           <p className="text-lg text-[#dcd6ff] sm:text-xl">Free for two clients. Your first post can go out tonight.</p>
           <AccountCta
             label="Create your workspace"
-            className="rounded-[10px] bg-white px-6 py-3.5 text-base font-bold text-[#5b4bdb] transition-colors hover:bg-white/90"
+            className={cn(
+              "rounded-[10px] bg-white px-6 py-3.5 text-base font-bold text-[#5b4bdb] hover:bg-white/90 hover:shadow-[0_14px_30px_-10px_rgb(20_12_80/0.6)]",
+              LIFT,
+            )}
           />
         </div>
       </div>
@@ -857,8 +887,12 @@ function Footer() {
       <div className="mx-auto flex max-w-[1200px] flex-col gap-14">
         <div className="flex flex-col gap-12 lg:flex-row lg:justify-between">
           <div className="flex max-w-[420px] flex-col gap-[18px]">
-            <Link href="/" aria-label="Cue home" className="flex items-center gap-2.5">
-              <Icon name="cue-mark-footer" size={30} />
+            <Link href="/" aria-label="Cue home" className="group/logo flex items-center gap-2.5">
+              <Icon
+                name="cue-mark-footer"
+                size={30}
+                className={cn("transition-transform duration-500 motion-safe:group-hover/logo:-rotate-12", SPRING)}
+              />
               <span className="font-display text-[28px] leading-none font-bold tracking-[-0.03em] text-white">cue</span>
             </Link>
             <p className="text-base leading-[1.6] text-[#b7b1cc]">
@@ -880,7 +914,13 @@ function Footer() {
                 <ul className="flex flex-col gap-3.5">
                   {col.links.map((l) => (
                     <li key={l.label}>
-                      <Link href={l.href} className="text-base font-medium whitespace-nowrap text-[#e4e0f0] hover:text-white">
+                      <Link
+                        href={l.href}
+                        className={cn(
+                          "text-base font-medium whitespace-nowrap text-[#e4e0f0] transition-colors hover:text-white",
+                          UNDERLINE,
+                        )}
+                      >
                         {l.label}
                       </Link>
                     </li>
@@ -896,7 +936,7 @@ function Footer() {
             <span className="size-2 rounded-full bg-[#3ccb9a]" />
             Official Meta, LinkedIn and Google APIs
             <span className="text-[#4a4460]">·</span>
-            <a href={`mailto:${CONTACT_EMAIL}`} className="hover:text-white">
+            <a href={`mailto:${CONTACT_EMAIL}`} className={cn("transition-colors hover:text-white", UNDERLINE)}>
               {CONTACT_EMAIL}
             </a>
           </p>

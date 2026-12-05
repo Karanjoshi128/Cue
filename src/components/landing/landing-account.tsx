@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useSignedIn } from "@/components/marketing/account-links";
+import { LIFT } from "@/components/landing/hover";
+import { cn } from "@/lib/utils";
 
 /**
  * The landing's account links. The page is static, so whether the visitor is
@@ -20,7 +22,10 @@ export function NavAccount() {
       )}
       <Link
         href={signedIn ? "/dashboard" : "/login"}
-        className="rounded-[10px] bg-white px-[18px] py-2.5 text-[15px] font-bold text-[#1f1b2d] transition-colors hover:bg-white/90"
+        className={cn(
+          "rounded-[10px] bg-white px-[18px] py-2.5 text-[15px] font-bold text-[#1f1b2d] hover:bg-white/90 hover:shadow-[0_10px_24px_-10px_rgb(0_0_0/0.55)]",
+          LIFT,
+        )}
       >
         {signedIn ? "Open dashboard" : "Start free"}
       </Link>

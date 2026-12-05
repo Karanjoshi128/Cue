@@ -15,7 +15,7 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import { deletePost, duplicatePost, retryPost } from "@/lib/actions";
+import { duplicatePost } from "@/lib/actions";
 import {
   isEditable,
   needsApproval,
@@ -66,13 +66,13 @@ export function PostPeek({
           wide ? "w-full sm:max-w-md" : "max-h-[88dvh] rounded-t-2xl",
         )}
       >
-        {post && <PeekBody key={post.id} post={post} onClose={onClose} />}
+        {post && <PeekBody key={post.id} post={post} />}
       </SheetContent>
     </Sheet>
   );
 }
 
-function PeekBody({ post, onClose }: { post: CalendarPost; onClose: () => void }) {
+function PeekBody({ post }: { post: CalendarPost }) {
   const cal = useCalendar();
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -92,27 +92,15 @@ function PeekBody({ post, onClose }: { post: CalendarPost; onClose: () => void }
     });
   }
 
+  // Both show on the board at once (see CalendarBoard): the post shows as
+  // publishing, or leaves the board and this panel closes.
   function retry() {
-    start(async () => {
-      const res = await retryPost(post.id);
-      if (!res.ok) return void toast.error(res.error);
-      toast.success("Retrying the failed accounts");
-      router.refresh();
-    });
+    cal.retry(post);
   }
 
   function remove() {
     if (!confirmDelete) return setConfirmDelete(true);
-    start(async () => {
-      try {
-        await deletePost(post.id);
-        toast.success("Post deleted");
-        onClose();
-        router.refresh();
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Couldn't delete the post.");
-      }
-    });
+    cal.remove(post);
   }
 
   async function copyLink() {

@@ -22,6 +22,10 @@ export interface CalendarApi {
   /** Can this post land at this instant? Scheduled posts need the future. */
   canLand: (post: CalendarPost, when: Date) => boolean;
   open: (postId: string) => void;
+  /** Delete a post: it leaves the board at once, and comes back if that fails. */
+  remove: (post: CalendarPost) => void;
+  /** Retry its failed accounts: it shows as publishing at once. */
+  retry: (post: CalendarPost) => void;
 }
 
 export const CalendarContext = createContext<CalendarApi | null>(null);

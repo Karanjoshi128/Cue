@@ -91,6 +91,7 @@ export default async function QueuePage({
         posts={plain}
         initialFilter={initialFilter}
         currentUserId={user?.id ?? ""}
+        currentUserName={user?.name ?? user?.email ?? ""}
         timeZone={timeZone}
       />
     </div>

@@ -15,6 +15,14 @@ const SECURITY_HEADERS = [
   },
 ];
 
+// Files in public/ have no hash in their names, so Next serves them with
+// max-age=0 and every visit asked for each one again. They're fresh for a day,
+// then served from the browser's copy for up to a week while it checks for a
+// new one in the background. Rename a file to change it at once.
+const PUBLIC_FILE_CACHE = [
+  { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },
+];
+
 const nextConfig: NextConfig = {
   // Isolated verification builds must not replace the running dev server output.
   distDir: process.env.CUE_NEXT_DIST_DIR || ".next",
@@ -22,6 +30,10 @@ const nextConfig: NextConfig = {
     // `next dev` / `next build` remind us when the installed Next.js has a
     // published security advisory (see `next upgrade --agent=security`).
     agentUpgrade: "security",
+    // How long a page loaded ahead of a click (the sidebar does this on hover)
+    // can be shown as is. The default, 5 minutes, would show a queue that old;
+    // 30 seconds keeps statuses current. A change made in Cue clears it anyway.
+    staleTimes: { static: 30 },
   },
   images: {
     // Only the hosts we actually serve media from (see src/lib/media-hosts.ts),
@@ -46,7 +58,16 @@ const nextConfig: NextConfig = {
     ];
   },
   async headers() {
-    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+    return [
+      { source: "/:path*", headers: SECURITY_HEADERS },
+      { source: "/landing/:path*", headers: PUBLIC_FILE_CACHE },
+      { source: "/brand/:path*", headers: PUBLIC_FILE_CACHE },
+      { source: "/marketing/:path*", headers: PUBLIC_FILE_CACHE },
+      { source: "/grain.webp", headers: PUBLIC_FILE_CACHE },
+      // public/help holds the guides' screenshots, but /help/<guide> is a page:
+      // only the image files.
+      { source: "/help/:file([^/]+\\.(?:png|jpe?g|webp|avif))", headers: PUBLIC_FILE_CACHE },
+    ];
   },
 };
 

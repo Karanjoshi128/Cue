@@ -1,4 +1,3 @@
-import Image from "next/image";
 import { cn } from "@/lib/utils";
 
 /*
@@ -39,6 +38,26 @@ export interface SmallPlate {
   labels?: React.ReactNode;
 }
 
+/**
+ * A band photo filling its box. Every band photo has an AVIF copy beside it in
+ * public/landing (about a sixth smaller at the same look), which browsers that
+ * read AVIF get; the rest get the WebP.
+ */
+function BandPhoto({ src }: { src: string }) {
+  return (
+    <picture>
+      <source type="image/avif" srcSet={src.replace(/\.webp$/, ".avif")} />
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        className="pointer-events-none absolute inset-0 size-full object-cover select-none"
+      />
+    </picture>
+  );
+}
+
 /** One design pixel at xl and up: 1px up to a 1440px-wide screen, then more. */
 const UNIT = "calc(max(1440px, 100vw) / 1440)";
 
@@ -53,14 +72,7 @@ function Plate({
 }) {
   return (
     <div className="relative" style={{ width: "1440em", height: `${height}em` }}>
-      <Image
-        src={photo}
-        alt=""
-        fill
-        unoptimized
-        loading="lazy"
-        className="pointer-events-none object-cover select-none"
-      />
+      <BandPhoto src={photo} />
       {/* The photo's shade: dark under the copy, light over the devices. */}
       <div className="absolute inset-0 bg-linear-to-r from-[rgb(18_13_26/0.9)] via-[rgb(18_13_26/0.55)] to-[rgb(18_13_26/0.25)]" />
       {children}
@@ -155,7 +167,7 @@ function SmallPhoto({ plate, className }: { plate: SmallPlate; className?: strin
       className={cn("@container relative xl:hidden", className)}
       style={{ aspectRatio: `${plate.w} / ${plate.h}`, marginTop: `-${tuck.toFixed(2)}%` }}
     >
-      <Image src={plate.src} alt="" fill unoptimized loading="lazy" className="pointer-events-none object-cover select-none" />
+      <BandPhoto src={plate.src} />
       <div className="absolute inset-0 bg-[rgb(18_13_26/0.55)]" />
       <div className="absolute inset-0" style={{ fontSize: `calc(100cqw / ${plate.w})` }}>
         {plate.screens}

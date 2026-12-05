@@ -6,7 +6,7 @@ import { ApiError } from "@/lib/api";
 import { cleanYoutubeTags, youtubeTagsProblem } from "@/lib/youtube-tags";
 import { limitProblem } from "@/lib/plans";
 import { isPublishingPaused, PAUSED_MESSAGE } from "@/lib/platform-settings";
-import { assertWorkspaceMedia, measureMedia, MEDIA_KEY, removeUnusedMedia } from "@/lib/media";
+import { assertWorkspaceMedia, measureMedia, MEDIA_KEY, removeUnusedMediaAfterResponse } from "@/lib/media";
 import { publishingOptionsSchema, publishingProblem, instagramUserTagSchema } from "@/lib/publishing-options";
 
 // Post creation shared by the composer's server actions and POST /api/v1/posts.
@@ -431,7 +431,7 @@ export async function deletePostForUser(user: User, id: string): Promise<void> {
     },
   });
   if (count === 1) {
-    await removeUnusedMedia(media.map((m) => m.url));
+    await removeUnusedMediaAfterResponse(media.map((m) => m.url));
     return;
   }
 

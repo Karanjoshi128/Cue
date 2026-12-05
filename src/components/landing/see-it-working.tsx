@@ -4,6 +4,7 @@ import { useState } from "react";
 import { LiveDashboard } from "@/components/marketing/demo/loader";
 import type { DemoView } from "@/components/marketing/demo/model";
 import { cn } from "@/lib/utils";
+import { LIFT } from "@/components/landing/hover";
 
 // The tabs open the demo's own screens; each one starts the demo afresh on
 // that screen. The path is what the real app shows in the address bar.
@@ -30,10 +31,10 @@ export function SeeItWorking() {
             aria-selected={view === t.view}
             onClick={() => setView(t.view)}
             className={cn(
-              "rounded-full border px-4 py-2 text-sm font-bold transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/40",
+              "rounded-full border px-4 py-2 text-sm font-bold outline-none focus-visible:ring-3 focus-visible:ring-ring/40",
               view === t.view
-                ? "border-transparent bg-[#1f1b2d] text-white dark:bg-[#2b2550]"
-                : "bg-card text-foreground hover:bg-accent",
+                ? "border-transparent bg-[#1f1b2d] text-white transition-colors dark:bg-[#2b2550]"
+                : cn("bg-card text-foreground hover:bg-accent", LIFT),
             )}
           >
             {t.label}

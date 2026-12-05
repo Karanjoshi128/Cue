@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import { motion } from "framer-motion";
 import { useTheme } from "next-themes";
 import type { Platform } from "@prisma/client";
@@ -92,6 +93,8 @@ export function NavList({
 }) {
   const pathname = usePathname();
   const navItems = useNavItems();
+  // The section the pointer or keyboard is on (see `warm` below).
+  const [intent, setIntent] = useState<string | null>(null);
 
   return (
     <div className="flex flex-col gap-5">
@@ -113,10 +116,24 @@ export function NavList({
               .filter((i) => i.group === group.key)
               .map((item) => {
                 const active = isActive(pathname, item.href);
+                // While a section is hovered or focused, its link loads the
+                // whole page (prefetch={true}), not just the loading skeleton
+                // a link loads by itself, so the click shows it at once. It's
+                // kept for staleTimes.static (next.config.ts). Not the engage
+                // pages: opening Link in bio can call Instagram.
+                const warm = item.group !== "engage" && !active;
+                const on = warm ? () => setIntent(item.href) : undefined;
+                const off = warm ? () => setIntent(null) : undefined;
                 const link = (
                   <Link
                     href={item.href}
+                    prefetch={warm && intent === item.href ? true : null}
                     onClick={onNavigate}
+                    onMouseEnter={on}
+                    onMouseLeave={off}
+                    onFocus={on}
+                    onBlur={off}
+                    onTouchStart={on}
                     aria-current={active ? "page" : undefined}
                     className={cn(
                       "group/nav relative flex h-9 items-center gap-3 rounded-lg px-3 text-[0.8125rem] font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/30",

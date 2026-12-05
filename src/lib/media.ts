@@ -1,4 +1,5 @@
 import { ApiError } from "@/lib/api";
+import { after } from "next/server";
 import { HeadObjectCommand } from "@aws-sdk/client-s3";
 import { prisma } from "@/lib/prisma";
 import {
@@ -268,5 +269,21 @@ export async function removeUnusedMedia(urls: string[]): Promise<void> {
     }
   } catch (e) {
     console.error("[media] cleanup failed:", e);
+  }
+}
+
+/**
+ * removeUnusedMedia once the response has gone out. Deleting files from
+ * storage is a round trip per store (R2 took most of the ~0.7 s a post delete
+ * used to take), and nobody has to wait for it: the post is already gone.
+ * Outside a request (scripts, tests) there is no "after", so it runs now.
+ * A restart in between leaves a stray file, which is harmless (see above).
+ */
+export async function removeUnusedMediaAfterResponse(urls: string[]): Promise<void> {
+  if (!urls.length) return;
+  try {
+    after(() => removeUnusedMedia(urls));
+  } catch {
+    await removeUnusedMedia(urls);
   }
 }

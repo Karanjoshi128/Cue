@@ -1,7 +1,7 @@
 "use client";
 
 import { retryYoutubeThumbnail } from "@/lib/actions";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useOptimistic, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { format, isToday, isTomorrow } from "date-fns";
@@ -80,6 +80,53 @@ interface PostLite {
   clientColor: string | null;
   targets: TargetLite[];
   comments: CommentLite[];
+}
+
+/**
+ * A change shown before the server confirms it. The queue applies it at once,
+ * and drops it when the action settles: by then the page holds the server's
+ * data (each action revalidates /queue), or, if the action failed, the post
+ * as it was.
+ */
+type QueueChange =
+  | { kind: "delete"; id: string }
+  | { kind: "approval"; id: string; approval: ApprovalStatus }
+  | { kind: "retry"; id: string }
+  | { kind: "addComment"; id: string; comment: CommentLite }
+  | { kind: "deleteComment"; commentId: string };
+
+function applyChange(posts: PostLite[], change: QueueChange): PostLite[] {
+  switch (change.kind) {
+    case "delete":
+      return posts.filter((p) => p.id !== change.id);
+    case "approval":
+      return posts.map((p) => (p.id === change.id ? { ...p, approval: change.approval } : p));
+    case "retry":
+      // What retryPost does first: the post goes out now, and its failed
+      // accounts go back on standby.
+      return posts.map((p) =>
+        p.id === change.id
+          ? {
+              ...p,
+              status: "PUBLISHING",
+              scheduledAt: new Date().toISOString(),
+              targets: p.targets.map((t) =>
+                t.status === "FAILED" ? { ...t, status: "SCHEDULED", error: null } : t,
+              ),
+            }
+          : p,
+      );
+    case "addComment":
+      return posts.map((p) =>
+        p.id === change.id ? { ...p, comments: [...p.comments, change.comment] } : p,
+      );
+    case "deleteComment":
+      return posts.map((p) =>
+        p.comments.some((c) => c.id === change.commentId)
+          ? { ...p, comments: p.comments.filter((c) => c.id !== change.commentId) }
+          : p,
+      );
+  }
 }
 
 const FILTERS = POST_FILTERS;
@@ -208,17 +255,22 @@ const approvalMeta: Record<
 };
 
 export function QueueList({
-  posts,
+  posts: serverPosts,
   initialFilter = "ALL",
   currentUserId,
+  currentUserName,
   timeZone,
 }: {
   posts: PostLite[];
   initialFilter?: Filter;
   currentUserId: string;
+  /** Shown on a note while it's being saved. */
+  currentUserName: string;
   timeZone: string;
 }) {
   const router = useRouter();
+  // Every action below shows its result at once (see QueueChange).
+  const [posts, applyOptimistic] = useOptimistic(serverPosts, applyChange);
   const ctx = useMemo(() => ({ in: zoned(timeZone) }), [timeZone]);
   const [filter, setFilter] = useState<Filter>(initialFilter);
   const [query, setQuery] = useState("");
@@ -265,15 +317,16 @@ export function QueueList({
     });
   }
 
+  // The actions revalidate /queue, so their response carries the fresh list:
+  // no router.refresh() (a second round trip) after them.
   function onApproval(id: string, approval: ApprovalStatus, ok: string) {
-    const t = toast.loading("Updating…");
     startTransition(async () => {
+      applyOptimistic({ kind: "approval", id, approval });
       try {
         await setApproval(id, approval);
-        toast.success(ok, { id: t });
-        router.refresh();
+        toast.success(ok);
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Failed", { id: t });
+        toast.error(e instanceof Error ? e.message : "Failed");
       }
     });
   }
@@ -281,12 +334,24 @@ export function QueueList({
   function onAddComment(id: string) {
     const body = (drafts[id] ?? "").trim();
     if (!body) return;
+    setDrafts((d) => ({ ...d, [id]: "" }));
     startTransition(async () => {
+      applyOptimistic({
+        kind: "addComment",
+        id,
+        comment: {
+          id: `pending-${Date.now()}`,
+          body,
+          authorName: currentUserName,
+          authorId: currentUserId,
+          createdAt: new Date().toISOString(),
+        },
+      });
       try {
         await addComment(id, body);
-        setDrafts((d) => ({ ...d, [id]: "" }));
-        router.refresh();
       } catch (e) {
+        // Give the note back, unless they've started another.
+        setDrafts((d) => (d[id] ? d : { ...d, [id]: body }));
         toast.error(e instanceof Error ? e.message : "Failed to comment");
       }
     });
@@ -294,40 +359,41 @@ export function QueueList({
 
   function onDeleteComment(id: string) {
     startTransition(async () => {
+      applyOptimistic({ kind: "deleteComment", commentId: id });
       try {
         await deleteComment(id);
-        router.refresh();
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Failed");
       }
     });
   }
 
+  // A retry publishes inside the request, which can take a while: the row
+  // shows "Publishing" until it's done, then where it landed.
   function onRetry(id: string) {
-    const t = toast.loading("Retrying…");
+    const t = toast.loading("Retrying the failed accounts…");
     startTransition(async () => {
+      applyOptimistic({ kind: "retry", id });
       try {
         unwrap(await retryPost(id));
-        toast.success("Retrying…", { id: t });
+        toast.dismiss(t);
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Retry failed", { id: t });
+        toast.dismiss(t);
+        toast.error(e instanceof Error ? e.message : "Retry failed");
       }
     });
   }
   function onDelete() {
     if (!confirmId) return;
     const id = confirmId;
-    const t = toast.loading("Deleting…");
+    setConfirmId(null);
     startTransition(async () => {
+      applyOptimistic({ kind: "delete", id });
       try {
-        await deletePost(id);
-        toast.success("Deleted", { id: t });
-        setConfirmId(null);
-        router.refresh();
+        unwrap(await deletePost(id));
+        toast.success("Deleted");
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Delete failed", {
-          id: t,
-        });
+        toast.error(e instanceof Error ? e.message : "Delete failed");
       }
     });
   }
@@ -665,7 +731,8 @@ export function QueueList({
                                           ctx,
                                         )}
                                       </span>
-                                      {c.authorId === currentUserId && (
+                                      {/* Not while it's still being saved: it has no id yet. */}
+                                      {c.authorId === currentUserId && !c.id.startsWith("pending-") && (
                                         <button
                                           type="button"
                                           aria-label="Delete comment"

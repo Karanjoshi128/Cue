@@ -85,8 +85,12 @@ function Hero() {
       {/* The desk photo, composed for the screen's shape: the portrait one on
           upright phones and tablets, the wide one on landscape screens and
           from xl (pinned to its bottom edge, where it carries on below). */}
+      {/* The first source that matches wins: AVIF where the browser reads it
+          (about a sixth smaller), else WebP. */}
       <picture>
+        <source media="(min-width: 1280px), (min-aspect-ratio: 5/4)" type="image/avif" srcSet="/landing/hero.avif" />
         <source media="(min-width: 1280px), (min-aspect-ratio: 5/4)" srcSet="/landing/hero.webp" />
+        <source type="image/avif" srcSet="/landing/hero-portrait.avif" />
         <img
           src="/landing/hero-portrait.webp"
           alt=""

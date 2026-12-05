@@ -48,6 +48,6 @@ export const config = {
   matcher: [
     // Pages and the OAuth routes. Not static files, images, or the cron and
     // API-key endpoints, which don't use the browser session.
-    "/((?!_next/static|_next/image|api/cron|api/v1|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|webmanifest|mp4)$).*)",
+    "/((?!_next/static|_next/image|api/cron|api/v1|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|txt|xml|webmanifest|mp4)$).*)",
   ],
 };

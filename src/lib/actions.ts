@@ -3,6 +3,7 @@
 import { publishingOptions, instagramUserTagSchema } from "@/lib/publishing-options";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
+import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
@@ -16,7 +17,7 @@ import { encrypt } from "@/lib/crypto";
 import { limitProblem, SIGNUP_PLAN, workspaceHasFeature } from "@/lib/plans";
 import { isPublishingPaused, PAUSED_MESSAGE } from "@/lib/platform-settings";
 import { deleteObject, makeTarget, settingsFromConfig } from "@/lib/storage";
-import { removeUnusedMedia } from "@/lib/media";
+import { removeUnusedMediaAfterResponse } from "@/lib/media";
 import { removedVideoProblem } from "@/lib/media-retention";
 import { revokeGoogleGrant } from "@/lib/tokens";
 import { SCOPE_COOKIE } from "@/lib/scope";
@@ -708,8 +709,12 @@ export async function deleteClient(id: string) {
     select: { platform: true, externalId: true, accessToken: true, refreshToken: true },
   });
   await prisma.client.delete({ where: { id: owned.id } });
-  await removeUnusedMedia(media.map((m) => m.url));
-  for (const account of accounts) await revokeGoogleGrant(account);
+  // Both are best effort and can take seconds (storage, Google's servers), so
+  // they run once the page has its answer.
+  await removeUnusedMediaAfterResponse(media.map((m) => m.url));
+  after(async () => {
+    for (const account of accounts) await revokeGoogleGrant(account);
+  });
   revalidatePath("/clients");
 }
 
@@ -721,7 +726,8 @@ export async function disconnectAccount(accountId: string) {
   });
   if (!owned) throw new Error("Account not found.");
   await prisma.socialAccount.delete({ where: { id: owned.id } });
-  await revokeGoogleGrant(owned);
+  // YouTube only, best effort, and up to 10 s: after the page has its answer.
+  after(() => revokeGoogleGrant(owned));
   revalidatePath("/clients");
 }
 
@@ -819,20 +825,25 @@ export async function updatePost(
   });
 }
 
-export async function deletePost(id: string) {
-  const user = await requireUser();
-  const owned = await prisma.post.findFirst({
-    where: { id: idSchema.parse(id), client: { workspaceId: user.workspaceId } },
-    select: { id: true, media: { select: { url: true } } },
+// A result, not a throw: production hides a thrown error's message, and the
+// queue and calendar show this one.
+export async function deletePost(id: string): Promise<ActionResult> {
+  return toResult(async () => {
+    const user = await requireUser();
+    const owned = await prisma.post.findFirst({
+      where: { id: idSchema.parse(id), client: { workspaceId: user.workspaceId } },
+      select: { id: true, media: { select: { url: true } } },
+    });
+    if (!owned) throw new ApiError(404, "Post not found.");
+    if (await isBeingPublished(owned.id)) {
+      throw new ApiError(409, "This post is being published right now. Try again in a minute.");
+    }
+    await prisma.post.delete({ where: { id: owned.id } });
+    await removeUnusedMediaAfterResponse(owned.media.map((m) => m.url));
+    revalidatePath("/queue");
+    revalidatePath("/calendar");
+    revalidatePath("/dashboard");
   });
-  if (!owned) throw new Error("Post not found.");
-  if (await isBeingPublished(owned.id)) {
-    throw new Error("This post is being published right now. Try again in a minute.");
-  }
-  await prisma.post.delete({ where: { id: owned.id } });
-  await removeUnusedMedia(owned.media.map((m) => m.url));
-  revalidatePath("/queue");
-  revalidatePath("/calendar");
 }
 
 /**

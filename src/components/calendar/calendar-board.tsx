@@ -14,7 +14,7 @@ import {
   Rows2,
   Rows4,
 } from "lucide-react";
-import { duplicatePost, reschedulePost } from "@/lib/actions";
+import { deletePost, duplicatePost, reschedulePost, retryPost } from "@/lib/actions";
 import {
   CAL_COOKIE,
   calendarHref,
@@ -28,6 +28,7 @@ import {
   VIDEO_GONE_FROM_COPY,
 } from "@/lib/calendar-shared";
 import { SCOPE_COOKIE } from "@/lib/scope";
+import { unwrap } from "@/lib/action-result";
 import { PageHeader, Kbd } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -193,6 +194,55 @@ export function CalendarBoard(props: CalendarBoardProps) {
     dropRef.current = drop;
   }, [drop]);
 
+  // ---- delete and retry, shown at once like a drag. Not in a transition:
+  // React would hold the local change back until the action finished.
+  const remove = useCallback(
+    async (post: CalendarPost) => {
+      const snapshot = { posts, unscheduled };
+      setPeekId(null);
+      setPosts((ps) => ps.filter((p) => p.id !== post.id));
+      setUnscheduled((us) => us.filter((p) => p.id !== post.id));
+      try {
+        // Revalidates /calendar, so its response carries the fresh board.
+        unwrap(await deletePost(post.id));
+        toast.success("Post deleted");
+      } catch (e) {
+        setPosts(snapshot.posts);
+        setUnscheduled(snapshot.unscheduled);
+        toast.error(e instanceof Error ? e.message : "Couldn't delete the post.");
+      }
+    },
+    [posts, unscheduled],
+  );
+  const retry = useCallback(
+    async (post: CalendarPost) => {
+      const snapshot = { posts, unscheduled };
+      // What retryPost does first: failed accounts go back on standby.
+      const going = (p: CalendarPost): CalendarPost =>
+        p.id === post.id
+          ? {
+              ...p,
+              status: "PUBLISHING",
+              targets: p.targets.map((t) =>
+                t.status === "FAILED" ? { ...t, status: "SCHEDULED", error: null } : t,
+              ),
+            }
+          : p;
+      setPosts((ps) => ps.map(going));
+      setUnscheduled((us) => us.map(going));
+      // It publishes inside the request, which can take a while.
+      const t = toast.loading("Retrying the failed accounts…");
+      const res = await retryPost(post.id);
+      toast.dismiss(t);
+      if (!res.ok) {
+        setPosts(snapshot.posts);
+        setUnscheduled(snapshot.unscheduled);
+        return void toast.error(res.error);
+      }
+    },
+    [posts, unscheduled],
+  );
+
   const api: CalendarApi = {
     timeZone,
     ctx,
@@ -212,6 +262,8 @@ export function CalendarBoard(props: CalendarBoardProps) {
     drop: (p, when, copy) => void drop(p, when, copy),
     canLand,
     open: setPeekId,
+    remove: (p) => void remove(p),
+    retry: (p) => void retry(p),
   };
 
   // ---- keyboard: T today, ←/→ period, W/M/L views, U drawer, C density

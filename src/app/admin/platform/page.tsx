@@ -1,6 +1,6 @@
 import { getPlatformPage } from "@/lib/admin-data";
 import { AnnouncementControl, PauseControl } from "@/components/admin/admin-controls";
-import { AdminHeader, Ago, Mono, Panel, summaryWords } from "@/components/admin/admin-ui";
+import { AdminHeader, Ago, DiskMeter, Mono, Panel, summaryWords } from "@/components/admin/admin-ui";
 import { featureAvailableAnywhere, formatBytes } from "@/lib/plans";
 
 export const metadata = { title: "Platform" };
@@ -54,6 +54,16 @@ export default async function AdminPlatformPage() {
         title="Media storage"
         description="New uploads go to the disk on Cue's server (files.trycue.space). R2 takes them while the disk isn't responding or is nearly full. Checked every 30 seconds."
       >
+        {/* Only when the disk is on this server, so its size can be read. */}
+        {mediaStorage.disk?.totalBytes != null && mediaStorage.disk.freeBytes != null && (
+          <div className="mb-5">
+            <DiskMeter
+              freeBytes={mediaStorage.disk.freeBytes}
+              totalBytes={mediaStorage.disk.totalBytes}
+              minFreeBytes={mediaStorage.disk.minFreeBytes}
+            />
+          </div>
+        )}
         <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
           <dt className="text-muted-foreground">New uploads go to</dt>
           <dd>
@@ -65,15 +75,6 @@ export default async function AdminPlatformPage() {
               </span>
             )}
           </dd>
-          {mediaStorage.disk?.totalBytes != null && mediaStorage.disk.freeBytes != null && (
-            <>
-              <dt className="text-muted-foreground">Server disk</dt>
-              <dd>
-                {formatBytes(mediaStorage.disk.freeBytes)} free of {formatBytes(mediaStorage.disk.totalBytes)}. Uploads
-                switch to R2 below {formatBytes(mediaStorage.disk.minFreeBytes)} free.
-              </dd>
-            </>
-          )}
           <dt className="text-muted-foreground">Used by posts</dt>
           <dd>
             Server disk: {files(mediaStorage.onDisk.files)}, {formatBytes(mediaStorage.onDisk.bytes)}. R2:{" "}

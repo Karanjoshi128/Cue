@@ -19,6 +19,7 @@ import {
 import type { Prisma } from "@prisma/client";
 import { describeAudit } from "@/lib/admin-audit";
 import { cn } from "@/lib/utils";
+import { formatBytes } from "@/lib/plans";
 import { PAGE_SIZE, type AccountHealth, type TimelineEvent, type TimelineKind } from "@/lib/admin-data";
 import { getTimeZone } from "@/lib/timezone-server";
 import { zoned } from "@/lib/timezone";
@@ -154,6 +155,78 @@ export function Sparkline({ values, days, label }: { values: number[]; days: str
         </rect>
       ))}
     </svg>
+  );
+}
+
+/**
+ * How full the media disk is, as one bar. The fill is violet while there's
+ * room, amber once less than twice the switch-over margin is left, and red once
+ * new uploads have moved to R2. The upright line marks where that switch
+ * happens. The state is also written out with an icon, never shown by colour
+ * alone.
+ */
+export function DiskMeter({
+  freeBytes,
+  totalBytes,
+  minFreeBytes,
+}: {
+  freeBytes: number;
+  totalBytes: number;
+  minFreeBytes: number;
+}) {
+  const used = Math.max(0, totalBytes - freeBytes);
+  const share = totalBytes > 0 ? Math.min(1, used / totalBytes) : 0;
+  const percent = Math.round(share * 100);
+  // Where free space drops below the margin, as a share of the bar.
+  const switchAt = totalBytes > 0 ? Math.min(1, Math.max(0, (totalBytes - minFreeBytes) / totalBytes)) : 1;
+  const tone = freeBytes < minFreeBytes ? "bad" : freeBytes < minFreeBytes * 2 ? "warn" : "good";
+  const look = {
+    good: { fill: "bg-primary", track: "bg-primary/15", status: "Plenty of room" },
+    warn: { fill: "bg-standby", track: "bg-standby/20", status: "Getting full" },
+    bad: { fill: "bg-destructive", track: "bg-destructive/15", status: "Nearly full: new uploads go to R2" },
+  }[tone];
+  const summary = `${formatBytes(used)} used of ${formatBytes(totalBytes)} (${percent}%), ${formatBytes(freeBytes)} free`;
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p className="text-sm">
+          <span className="font-mono text-2xl font-semibold tracking-tight">{formatBytes(used)}</span>{" "}
+          <span className="text-muted-foreground">used of {formatBytes(totalBytes)}</span>
+        </p>
+        <p className="text-sm font-medium">{formatBytes(freeBytes)} free</p>
+      </div>
+      <div
+        role="meter"
+        aria-label="Server disk"
+        aria-valuemin={0}
+        aria-valuemax={totalBytes}
+        aria-valuenow={used}
+        aria-valuetext={summary}
+        title={summary}
+        className={cn("relative h-3 rounded-full", look.track)}
+      >
+        {/* At least a sliver, so a nearly empty disk still shows something used. */}
+        <div
+          className={cn("h-full rounded-full", look.fill)}
+          style={{ width: `${share * 100}%`, minWidth: used > 0 ? 6 : 0 }}
+        />
+        <div
+          aria-hidden
+          className="bg-foreground/70 ring-card absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full ring-2"
+          style={{ left: `${switchAt * 100}%` }}
+        />
+      </div>
+      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+        <span className="text-foreground flex items-center gap-1.5 font-medium">
+          <ToneIcon tone={tone} />
+          {look.status} · {percent}% full
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span aria-hidden className="bg-foreground/70 h-3 w-0.5 rounded-full" />
+          Uploads switch to R2 past this line ({formatBytes(minFreeBytes)} left)
+        </span>
+      </div>
+    </div>
   );
 }
 

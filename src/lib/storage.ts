@@ -7,6 +7,7 @@ import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
   HeadBucketCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -249,6 +250,60 @@ export async function uploadStorage(): Promise<StorageTarget> {
   const status = diskStatus();
   if (disk && status && (await status).ok) return disk;
   return r2Storage();
+}
+
+/** Cloudflare's free R2 storage (R2_FREE_TIER_GB, default 10). Past it, Cloudflare bills the extra. */
+const R2_FREE_TIER_BYTES = Number(process.env.R2_FREE_TIER_GB || 10) * 1024 ** 3;
+/** How long one count of the R2 bucket is trusted. Each count lists the bucket (Class A operations). */
+const R2_USAGE_MS = 10 * 60_000;
+/** After a failed count, try again sooner. */
+const R2_USAGE_RETRY_MS = 60_000;
+
+export type R2Usage =
+  | { ok: true; bucket: string; bytes: number; files: number; freeTierBytes: number }
+  | { ok: false };
+
+async function countR2(): Promise<R2Usage> {
+  const t = r2Storage();
+  const signal = AbortSignal.timeout(20_000);
+  let bytes = 0;
+  let files = 0;
+  let token: string | undefined;
+  try {
+    do {
+      const page = await t.client.send(
+        new ListObjectsV2Command({ Bucket: t.bucket, ContinuationToken: token }),
+        { abortSignal: signal },
+      );
+      for (const o of page.Contents ?? []) {
+        files++;
+        bytes += o.Size ?? 0;
+      }
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token);
+  } catch (e) {
+    console.error("[storage] can't list R2 to measure it:", e);
+    return { ok: false };
+  }
+  return { ok: true, bucket: t.bucket, bytes, files, freeTierBytes: R2_FREE_TIER_BYTES };
+}
+
+let _r2Usage: { until: number; result: Promise<R2Usage> } | null = null;
+
+/**
+ * Everything in Cue's R2 bucket (posts, email images, leftovers), counted at
+ * most every 10 minutes. Null when R2 isn't set up on this server.
+ */
+export function r2Usage(): Promise<R2Usage> | null {
+  if (!process.env.R2_ACCOUNT_ID || !process.env.R2_BUCKET) return null;
+  if (!_r2Usage || Date.now() > _r2Usage.until) {
+    const entry = { until: Date.now() + R2_USAGE_MS, result: countR2() };
+    void entry.result.then((u) => {
+      if (!u.ok) entry.until = Date.now() + R2_USAGE_RETRY_MS;
+    });
+    _r2Usage = entry;
+  }
+  return _r2Usage.result;
 }
 
 export function settingsFromConfig(cfg: StorageConfig): StorageSettings {

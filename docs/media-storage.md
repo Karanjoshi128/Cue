@@ -23,7 +23,7 @@ retention and plan usage all follow the URL (`cueMediaLocation` in
 1. The S3 API answers a bucket check within 3 seconds.
 2. With `MEDIA_DISK_PATH` set, the disk has at least `MEDIA_DISK_MIN_FREE_GB` (default 15) free.
 
-If both pass, the upload goes to the disk, otherwise to R2. The disk's own quota is 85 GiB, which leaves room for Garage's database. With 15 GB free required, uploads move to R2 at about 82 GiB used, before that quota is reached. **Admin → Platform → Media storage** shows where uploads are going now, how full the disk is, and how much each store holds.
+If both pass, the upload goes to the disk, otherwise to R2. The disk's own quota is 85 GiB, which leaves room for Garage's database. With 15 GB free required, uploads move to R2 at about 82 GiB used, before that quota is reached. **Admin → Platform → Media storage** shows where uploads are going now, how full the disk is, and how much each store holds. A second bar shows how much of Cloudflare's free R2 storage the R2 bucket takes (`R2_FREE_TIER_GB`, default 10). It lists the bucket at most every 10 minutes, so the count can be up to 10 minutes old.
 
 ## On the server
 

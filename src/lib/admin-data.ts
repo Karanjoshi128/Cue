@@ -7,7 +7,7 @@ import { getPlatformSettings } from "@/lib/platform-settings";
 import { platformAdminEmails } from "@/lib/platform-admin";
 import { AUDIT_GROUPS, type AuditGroup } from "@/lib/admin-audit";
 import { MAX_ATTEMPTS, staleProcessingWhere } from "@/lib/publish";
-import { diskStatus, storeBases, type CueStore } from "@/lib/storage";
+import { diskStatus, r2Usage, storeBases, type CueStore } from "@/lib/storage";
 
 // Read side of the platform admin panel. Every loader checks for a platform
 // admin itself (not just the layout), and selects fields explicitly so tokens
@@ -937,10 +937,10 @@ async function storeUsage(store: CueStore) {
   return { files: Number(row?.files ?? 0), bytes: Number(row?.bytes ?? 0) };
 }
 
-/** Where uploads go right now, how full the disk is, and what each store holds. */
+/** Where uploads go right now, how full the disk and R2 are, and what each store holds. */
 async function mediaStorageOverview() {
-  const [disk, onDisk, onR2] = await Promise.all([diskStatus(), storeUsage("disk"), storeUsage("r2")]);
-  return { disk, onDisk, onR2 };
+  const [disk, r2, onDisk, onR2] = await Promise.all([diskStatus(), r2Usage(), storeUsage("disk"), storeUsage("r2")]);
+  return { disk, r2, onDisk, onR2 };
 }
 
 export async function getPlatformPage() {

@@ -158,12 +158,111 @@ export function Sparkline({ values, days, label }: { values: number[]; days: str
   );
 }
 
+type MeterTone = "good" | "warn" | "bad";
+
+const METER_LOOK: Record<MeterTone, { fill: string; track: string }> = {
+  good: { fill: "bg-primary", track: "bg-primary/15" },
+  warn: { fill: "bg-standby", track: "bg-standby/20" },
+  bad: { fill: "bg-destructive", track: "bg-destructive/15" },
+};
+
 /**
- * How full the media disk is, as one bar. The fill is violet while there's
- * room, amber once less than twice the switch-over margin is left, and red once
- * new uploads have moved to R2. The upright line marks where that switch
- * happens. The state is also written out with an icon, never shown by colour
- * alone.
+ * One storage bar: a title, the amount used in large type, the bar, and the
+ * state written out with an icon, so it's never shown by colour alone. The
+ * fill is violet while there's room, amber when it's getting close and red
+ * past the limit. An optional upright line marks a point on the bar.
+ */
+function StorageMeter({
+  name,
+  place,
+  used,
+  share,
+  ofText,
+  aside,
+  tone,
+  status,
+  marker,
+  note,
+}: {
+  /** Also the bar's accessible name. */
+  name: string;
+  /** Where it lives, after the name. */
+  place?: string;
+  used: number;
+  /** How much of the bar to fill, 0 to 1. */
+  share: number;
+  /** After the amount used: "used of 98 GB". */
+  ofText: string;
+  /** Right of the amount used: "95 GB free". */
+  aside: string;
+  tone: MeterTone;
+  /** The state in words, with the percentage. */
+  status: string;
+  marker?: { at: number; label: React.ReactNode };
+  /** Bottom right, when there's no marker to explain. */
+  note?: React.ReactNode;
+}) {
+  const look = METER_LOOK[tone];
+  const fill = Math.min(1, Math.max(0, share));
+  const summary = `${formatBytes(used)} ${ofText}, ${aside}`;
+  return (
+    <div className="space-y-2.5">
+      <p className="text-sm font-medium">
+        {name}
+        {place && <span className="text-muted-foreground font-normal"> · {place}</span>}
+      </p>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p className="text-sm">
+          <span className="font-mono text-2xl font-semibold tracking-tight">{formatBytes(used)}</span>{" "}
+          <span className="text-muted-foreground">{ofText}</span>
+        </p>
+        <p className="text-sm font-medium">{aside}</p>
+      </div>
+      <div
+        role="meter"
+        aria-label={name}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(fill * 100)}
+        aria-valuetext={summary}
+        title={summary}
+        className={cn("relative h-3 rounded-full", look.track)}
+      >
+        {/* At least a sliver, so a nearly empty store still shows something used. */}
+        <div
+          className={cn("h-full rounded-full", look.fill)}
+          style={{ width: `${fill * 100}%`, minWidth: used > 0 ? 6 : 0 }}
+        />
+        {marker && (
+          <div
+            aria-hidden
+            className="bg-foreground/70 ring-card absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full ring-2"
+            style={{ left: `${Math.min(1, Math.max(0, marker.at)) * 100}%` }}
+          />
+        )}
+      </div>
+      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+        <span className="text-foreground flex items-center gap-1.5 font-medium">
+          <ToneIcon tone={tone} />
+          {status}
+        </span>
+        {marker ? (
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden className="bg-foreground/70 h-3 w-0.5 rounded-full" />
+            {marker.label}
+          </span>
+        ) : (
+          note && <span>{note}</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * How full the media disk is. Amber once less than twice the switch-over
+ * margin is left, red once new uploads have moved to R2. The upright line
+ * marks where that switch happens.
  */
 export function DiskMeter({
   freeBytes,
@@ -175,58 +274,68 @@ export function DiskMeter({
   minFreeBytes: number;
 }) {
   const used = Math.max(0, totalBytes - freeBytes);
-  const share = totalBytes > 0 ? Math.min(1, used / totalBytes) : 0;
-  const percent = Math.round(share * 100);
-  // Where free space drops below the margin, as a share of the bar.
-  const switchAt = totalBytes > 0 ? Math.min(1, Math.max(0, (totalBytes - minFreeBytes) / totalBytes)) : 1;
-  const tone = freeBytes < minFreeBytes ? "bad" : freeBytes < minFreeBytes * 2 ? "warn" : "good";
-  const look = {
-    good: { fill: "bg-primary", track: "bg-primary/15", status: "Plenty of room" },
-    warn: { fill: "bg-standby", track: "bg-standby/20", status: "Getting full" },
-    bad: { fill: "bg-destructive", track: "bg-destructive/15", status: "Nearly full: new uploads go to R2" },
+  const share = totalBytes > 0 ? used / totalBytes : 0;
+  const tone: MeterTone = freeBytes < minFreeBytes ? "bad" : freeBytes < minFreeBytes * 2 ? "warn" : "good";
+  const status = {
+    good: "Plenty of room",
+    warn: "Getting full",
+    bad: "Nearly full: new uploads go to R2",
   }[tone];
-  const summary = `${formatBytes(used)} used of ${formatBytes(totalBytes)} (${percent}%), ${formatBytes(freeBytes)} free`;
   return (
-    <div className="space-y-2.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <p className="text-sm">
-          <span className="font-mono text-2xl font-semibold tracking-tight">{formatBytes(used)}</span>{" "}
-          <span className="text-muted-foreground">used of {formatBytes(totalBytes)}</span>
-        </p>
-        <p className="text-sm font-medium">{formatBytes(freeBytes)} free</p>
-      </div>
-      <div
-        role="meter"
-        aria-label="Server disk"
-        aria-valuemin={0}
-        aria-valuemax={totalBytes}
-        aria-valuenow={used}
-        aria-valuetext={summary}
-        title={summary}
-        className={cn("relative h-3 rounded-full", look.track)}
-      >
-        {/* At least a sliver, so a nearly empty disk still shows something used. */}
-        <div
-          className={cn("h-full rounded-full", look.fill)}
-          style={{ width: `${share * 100}%`, minWidth: used > 0 ? 6 : 0 }}
-        />
-        <div
-          aria-hidden
-          className="bg-foreground/70 ring-card absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full ring-2"
-          style={{ left: `${switchAt * 100}%` }}
-        />
-      </div>
-      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
-        <span className="text-foreground flex items-center gap-1.5 font-medium">
-          <ToneIcon tone={tone} />
-          {look.status} · {percent}% full
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span aria-hidden className="bg-foreground/70 h-3 w-0.5 rounded-full" />
-          Uploads switch to R2 past this line ({formatBytes(minFreeBytes)} left)
-        </span>
-      </div>
-    </div>
+    <StorageMeter
+      name="Server disk"
+      place="files.trycue.space"
+      used={used}
+      share={share}
+      ofText={`used of ${formatBytes(totalBytes)}`}
+      aside={`${formatBytes(freeBytes)} free`}
+      tone={tone}
+      status={`${status} · ${Math.round(Math.min(1, share) * 100)}% full`}
+      marker={{
+        // Where free space drops below the margin, as a share of the bar.
+        at: totalBytes > 0 ? (totalBytes - minFreeBytes) / totalBytes : 1,
+        label: `Uploads switch to R2 past this line (${formatBytes(minFreeBytes)} left)`,
+      }}
+    />
+  );
+}
+
+/**
+ * How much of Cloudflare's free R2 storage Cue's bucket takes. R2 never fills
+ * up, it bills past the free tier, so the bar's end is the free limit: amber
+ * from 80% of it, red once over.
+ */
+export function R2Meter({
+  bucket,
+  bytes,
+  files,
+  freeTierBytes,
+}: {
+  bucket: string;
+  bytes: number;
+  files: number;
+  freeTierBytes: number;
+}) {
+  const share = freeTierBytes > 0 ? bytes / freeTierBytes : 1;
+  const tone: MeterTone = share >= 1 ? "bad" : share >= 0.8 ? "warn" : "good";
+  const limit = formatBytes(freeTierBytes);
+  const status = {
+    good: "Inside the free tier",
+    warn: `Close to the free ${limit}`,
+    bad: `Over the free ${limit}: Cloudflare bills the extra`,
+  }[tone];
+  return (
+    <StorageMeter
+      name="Cloudflare R2"
+      place={`${bucket} bucket`}
+      used={bytes}
+      share={share}
+      ofText={`used of the free ${limit}`}
+      aside={bytes > freeTierBytes ? `${formatBytes(bytes - freeTierBytes)} over` : `${formatBytes(freeTierBytes - bytes)} free left`}
+      tone={tone}
+      status={`${status} · ${Math.round(share * 100)}% of the free tier`}
+      note={`${files.toLocaleString("en-IN")} file${files === 1 ? "" : "s"} in the bucket`}
+    />
   );
 }
 

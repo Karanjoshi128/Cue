@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 // Operating entity: Karan Joshi (individual). Governing law: India.
 // Describes Cue's actual data practices for Meta / LinkedIn / Google review.
 // The YouTube API Services section is required for Google OAuth verification.
-const UPDATED = "December 4, 2026";
+const UPDATED = "December 7, 2026";
 const ENTITY = "Karan Joshi (“Cue”, “we”, “us”)";
 
 export default async function PrivacyPage() {
@@ -344,6 +344,20 @@ export default async function PrivacyPage() {
                 {CONTACT}
               </a>
               .
+            </p>
+          </Section>
+
+          <Section title="Billing and payments">
+            <p>
+              If you pay through a Razorpay payment link, Razorpay processes
+              your payment details. Cue uses the billing contact details,
+              payment reference, amount, and payment status available to us
+              to activate your plan, reconcile payments, and handle billing
+              questions and refunds. See{" "}
+              <a className="text-primary underline" href="https://razorpay.com/privacy/">
+                Razorpay&apos;s privacy policy
+              </a>{" "}
+              for how Razorpay handles your data.
             </p>
           </Section>
 

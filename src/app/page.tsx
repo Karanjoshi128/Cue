@@ -677,13 +677,13 @@ const PRICE_ROWS = [
   {
     key: "PRO" as const,
     name: "Pro",
-    price: <b className="text-[17px] font-bold">Priced on a call</b>,
+    price: <><b className="text-[17px] font-bold">₹1,499</b> / month</>,
     blurb: "For a growing agency desk.",
   },
   {
     key: "AGENCY" as const,
     name: "Agency",
-    price: <b className="text-foreground text-[17px] font-bold">Priced on a call</b>,
+    price: <><b className="text-foreground text-[17px] font-bold">₹4,999</b> / month</>,
     blurb: "For a full roster and a full team.",
   },
 ];
@@ -731,7 +731,7 @@ function Pricing() {
           </h2>
           <div className="flex flex-col items-start gap-[18px] lg:w-[380px] lg:pb-2.5">
             <p className="text-muted-foreground text-[19px] leading-[1.45]">
-              Plans differ only in size. Every feature is in every plan, from the first day.
+              Prices are per workspace. Plans differ only in size. Every feature is in every plan, from the first day.
             </p>
             <p className="bg-card flex items-center gap-2 rounded-full border border-[#e8dcd2] px-4 py-2.5 text-[15px] font-medium dark:border-border">
               <CheckDot className="size-5 bg-[#1e9e72] text-white" />
@@ -873,9 +873,11 @@ const FOOTER_COLUMNS: { title: string; links: { href: string; label: string }[] 
     title: "Company",
     links: [
       { href: "/help", label: "Help centre" },
-      { href: `mailto:${CONTACT_EMAIL}`, label: "Contact us" },
+      { href: "/contact", label: "Contact us" },
       { href: "/privacy", label: "Privacy" },
       { href: "/terms", label: "Terms" },
+      { href: "/refund-policy", label: "Refunds & cancellations" },
+      { href: "/shipping-policy", label: "Shipping & delivery" },
       { href: "/data-deletion", label: "Data deletion" },
     ],
   },
@@ -917,7 +919,7 @@ function Footer() {
                       <Link
                         href={l.href}
                         className={cn(
-                          "text-base font-medium whitespace-nowrap text-[#e4e0f0] transition-colors hover:text-white",
+                          "text-base font-medium text-[#e4e0f0] transition-colors hover:text-white",
                           UNDERLINE,
                         )}
                       >

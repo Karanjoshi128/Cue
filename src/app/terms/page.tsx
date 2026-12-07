@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   description: "The terms governing your use of Cue.",
 };
 
-const UPDATED = "October 13, 2026";
+const UPDATED = "December 7, 2026";
 const ENTITY = "Karan Joshi (“Cue”, “we”, “us”)";
 const GOVERNING = "India";
 
@@ -114,6 +114,20 @@ export default function TermsPage() {
                 {CONTACT}
               </a>
               .
+            </p>
+          </Section>
+
+          <Section title="11. Paid plans">
+            <p>
+              The{" "}
+              <Link className="text-primary underline" href="/#pricing">pricing section</Link>{" "}
+              lists our monthly paid plans in Indian rupees per workspace.
+              Check the total and any applicable taxes on your payment request
+              before paying. Our{" "}
+              <Link className="text-primary underline" href="/refund-policy">Refund and Cancellation Policy</Link>{" "}
+              and{" "}
+              <Link className="text-primary underline" href="/shipping-policy">Shipping and Delivery Policy</Link>{" "}
+              apply to paid plans.
             </p>
           </Section>
 

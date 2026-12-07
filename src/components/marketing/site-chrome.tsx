@@ -67,12 +67,17 @@ export function SiteFooter() {
           links={[
             { href: "/privacy", label: "Privacy Policy" },
             { href: "/terms", label: "Terms of Service" },
+            { href: "/refund-policy", label: "Refunds & cancellations" },
+            { href: "/shipping-policy", label: "Shipping & delivery" },
             { href: "/data-deletion", label: "Data deletion" },
           ]}
         />
         <FooterCol
           title="Contact"
-          links={[{ href: `mailto:${CONTACT_EMAIL}`, label: CONTACT_EMAIL }]}
+          links={[
+            { href: "/contact", label: "Contact us" },
+            { href: `mailto:${CONTACT_EMAIL}`, label: CONTACT_EMAIL },
+          ]}
         />
       </div>
       <div className="border-t">
@@ -107,7 +112,7 @@ function FooterCol({
           <li key={l.href}>
             <Link
               href={l.href}
-              className="text-foreground/80 hover:text-foreground inline-block py-1.5 break-all underline-offset-4 transition-colors hover:underline"
+              className="text-foreground/80 hover:text-foreground inline-block py-1.5 wrap-anywhere underline-offset-4 transition-colors hover:underline"
             >
               {l.label}
             </Link>
@@ -115,6 +120,21 @@ function FooterCol({
         ))}
       </ul>
     </div>
+  );
+}
+
+export function LegalSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="space-y-3">
+      <h2 className="headline text-foreground text-[1.75rem]">{title}</h2>
+      {children}
+    </section>
   );
 }
 

@@ -108,16 +108,19 @@ function FooterCol({
     <div>
       <div className="label-caps mb-4">{title}</div>
       <ul className="space-y-0.5 text-sm">
-        {links.map((l) => (
-          <li key={l.href}>
-            <Link
-              href={l.href}
-              className="text-foreground/80 hover:text-foreground inline-block py-1.5 wrap-anywhere underline-offset-4 transition-colors hover:underline"
-            >
-              {l.label}
-            </Link>
-          </li>
-        ))}
+        {links.map(({ href, label }) => {
+          const FooterLink = href === "/login" ? "a" : Link;
+          return (
+            <li key={href}>
+              <FooterLink
+                href={href}
+                className="text-foreground/80 hover:text-foreground inline-block py-1.5 wrap-anywhere underline-offset-4 transition-colors hover:underline"
+              >
+                {label}
+              </FooterLink>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

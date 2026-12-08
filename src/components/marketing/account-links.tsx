@@ -1,7 +1,6 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -31,15 +30,15 @@ export function HeaderAccount() {
   return (
     <>
       {!signedIn && (
-        <Link
+        <a
           href="/login"
           className="text-muted-foreground hover:text-foreground hidden px-3 text-sm transition-colors sm:block"
         >
           Sign in
-        </Link>
+        </a>
       )}
       <Button
-        render={<Link href={signedIn ? "/dashboard" : "/login"} />}
+        render={<a href={signedIn ? "/dashboard" : "/login"} />}
         variant="ink"
         className="group rounded-full px-4 sm:pr-3"
       >
@@ -64,9 +63,9 @@ export function AccountLink({
 }) {
   const signedIn = useSignedIn();
   return (
-    <Link href={signedIn ? "/dashboard" : "/login"} className={className}>
+    <a href={signedIn ? "/dashboard" : "/login"} className={className}>
       {children}
-    </Link>
+    </a>
   );
 }
 
@@ -75,7 +74,7 @@ export function AccountButton({ className }: { className?: string }) {
   const signedIn = useSignedIn();
   return (
     <Button
-      render={<Link href={signedIn ? "/dashboard" : "/login"} />}
+      render={<a href={signedIn ? "/dashboard" : "/login"} />}
       size="xl"
       className={cn("group rounded-full pr-5", className)}
     >

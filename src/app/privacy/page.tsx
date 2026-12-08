@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 // Operating entity: Karan Joshi (individual). Governing law: India.
 // Describes Cue's actual data practices for Meta / LinkedIn / Google review.
 // The YouTube API Services section is required for Google OAuth verification.
-const UPDATED = "December 7, 2026";
+const UPDATED = "December 8, 2026";
 const ENTITY = "Karan Joshi (“Cue”, “we”, “us”)";
 
 export default async function PrivacyPage() {
@@ -363,10 +363,8 @@ export default async function PrivacyPage() {
 
           <Section title="Cookies and analytics">
             <p>
-              Cue uses only cookies it needs to work: the ones that keep you signed
-              in, and a few that remember your choices, such as the client you
-              picked, your calendar view and your time zone. We do not use
-              advertising or tracking cookies.
+              Cue uses essential cookies to keep you signed in and remember
+              choices such as your selected client, calendar view, and time zone.
             </p>
             <p>
               To understand how the site is used, we count visits with
@@ -374,6 +372,21 @@ export default async function PrivacyPage() {
               fingerprint your device and does not build a profile of you; it
               records the page, the referring site, your browser and country,
               and how fast the page loaded.
+            </p>
+            <p>
+              Cue also uses Google Analytics on public website and help pages to
+              measure visits and interactions. Google Analytics may set analytics
+              cookies to distinguish visits. Cue disables Google Signals and ad
+              personalisation for this tag. You can block analytics cookies in
+              your browser or use the{" "}
+              <a className="text-primary underline" href="https://tools.google.com/dlpage/gaoptout">
+                Google Analytics opt-out add-on
+              </a>
+              . See{" "}
+              <a className="text-primary underline" href="https://policies.google.com/technologies/partner-sites">
+                how Google uses data from sites that use its services
+              </a>
+              .
             </p>
           </Section>
 

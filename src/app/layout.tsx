@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "@/components/theme-provider";
 import { TimezoneSync } from "@/components/timezone-sync";
 import { WebAnalytics } from "@/components/web-analytics";
+import { GoogleAnalytics } from "@/components/google-analytics";
 import { getSiteTheme } from "@/lib/site-theme-server";
 import { siteTheme } from "@/lib/site-themes";
 
@@ -27,8 +28,10 @@ const mono = JetBrains_Mono({
   subsets: ["latin"],
 });
 
+const metadataBase = new URL(process.env.APP_URL ?? "http://localhost:3000");
+
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.APP_URL ?? "http://localhost:3000"),
+  metadataBase,
   title: {
     default: "Cue - Social media scheduling for agencies",
     template: "%s · Cue",
@@ -73,6 +76,9 @@ export default async function RootLayout({
           <Toaster position="bottom-right" />
         </ThemeProvider>
         <WebAnalytics />
+        {process.env.NODE_ENV === "production" && metadataBase.origin === "https://trycue.space" && (
+          <GoogleAnalytics />
+        )}
       </body>
     </html>
   );

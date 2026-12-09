@@ -15,6 +15,7 @@ import { AccountCta, NavAccount } from "@/components/landing/landing-account";
 import { SeeItWorking } from "@/components/landing/see-it-working";
 import { CalendarScreen } from "@/components/landing/calendar-screen";
 import { FooterWordmark } from "@/components/landing/footer-wordmark";
+import { HeroLogo3D } from "@/components/landing/hero-logo-3d";
 import { LIFT, NUDGE, SPRING, UNDERLINE } from "@/components/landing/hover";
 import { CONTACT_EMAIL } from "@/components/marketing/site-chrome";
 import { PLANS } from "@/lib/plans";
@@ -123,6 +124,8 @@ function Hero() {
         </p>
         <h1 className={cn(DISPLAY, "text-[clamp(2.75rem,9vw,5.75rem)] leading-[0.96] tracking-[-0.035em] text-balance")}>
           <span className="sr-only">Cue, social media scheduling for agencies: </span>
+          {/* The Cue mark in 3D, leading the first line (a still on phones). */}
+          <HeroLogo3D className="mr-[0.14em] size-[1.12em] align-[-0.24em]" />
           Your clients&apos; social, <br className="hidden sm:block" />
           finally in one <span className="text-[#a397ff]">happy place.</span>
         </h1>

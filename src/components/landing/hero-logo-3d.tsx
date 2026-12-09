@@ -20,18 +20,21 @@ const orbit = (yaw: number, pitch: number) => `${yaw.toFixed(1)}deg ${pitch.toFi
 /** Smoothing: slow and soft for the idle motion, quicker under the visitor's hand. */
 const IDLE_DECAY = 160;
 const DRAG_DECAY = 60;
-/** After a drag, leave the logo where the visitor put it for this long. */
-const IDLE_AFTER_DRAG_MS = 3000;
+/** On letting go, it eases back to its resting pose at this pace... */
+const RETURN_DECAY = 90;
+/** ...and the idle motion waits this long, so the return isn't interrupted. */
+const RETURN_MS = 1100;
 
-type ViewerElement = HTMLElement & { cameraOrbit: string };
+type ViewerElement = HTMLElement & { cameraOrbit: string; getCameraOrbit(): { theta: number; phi: number } };
 
 /**
  * The Cue mark in 3D, set into the hero headline. Everyone first gets a still
  * render (part of the HTML, so nothing waits on it). On wide screens, once the
  * browser is idle, Google's model-viewer (bundled with Cue's own files, no
  * outside CDN) loads and the live model fades in over the still. Visitors can
- * drag it round in any direction; left alone, it turns to follow the pointer
- * and sways gently when the pointer rests. Phones, and visitors who ask for
+ * drag it round in any direction, and it eases back to its resting pose when
+ * let go; left alone, it turns to follow the pointer and sways gently when the
+ * pointer rests. Phones, and visitors who ask for
  * reduced motion, keep the still.
  */
 export function HeroLogo3D({ className }: { className?: string }) {
@@ -65,8 +68,7 @@ export function HeroLogo3D({ className }: { className?: string }) {
   }, []);
 
   // Fade in once the model has loaded. Left alone, it follows the pointer or
-  // sways; dragging turns it any way, and the idle motion waits until the
-  // visitor has let go for a few seconds.
+  // sways; dragging turns it any way, and letting go sends it back to rest.
   useEffect(() => {
     const el = viewer.current;
     if (!live || !el) return;
@@ -79,10 +81,14 @@ export function HeroLogo3D({ className }: { className?: string }) {
     el.addEventListener("load", onLoad);
 
     let dragging = false;
-    let lastDrag = -Infinity;
+    let releasedAt = -Infinity;
     let lastMove = 0;
     let swing = 1;
-    const resting = () => !dragging && performance.now() - lastDrag > IDLE_AFTER_DRAG_MS;
+    // Whole turns the visitor has spun it, so the way back (and the idle
+    // motion after it) takes the short way instead of unwinding every turn.
+    let turns = 0;
+    const restYaw = () => REST_YAW + 360 * turns;
+    const resting = () => !dragging && performance.now() - releasedAt > RETURN_MS;
     const setDecay = (v: number) => el.setAttribute("interpolation-decay", String(v));
     const onDown = () => {
       dragging = true;
@@ -91,7 +97,11 @@ export function HeroLogo3D({ className }: { className?: string }) {
     const onUp = () => {
       if (!dragging) return;
       dragging = false;
-      lastDrag = performance.now();
+      releasedAt = performance.now();
+      const yaw = (el.getCameraOrbit().theta * 180) / Math.PI;
+      turns = Math.round((yaw - REST_YAW) / 360);
+      setDecay(RETURN_DECAY);
+      el.cameraOrbit = orbit(restYaw(), REST_PITCH);
     };
     const onMove = (e: PointerEvent) => {
       if (e.pointerType !== "mouse" || !resting()) return;
@@ -100,7 +110,7 @@ export function HeroLogo3D({ className }: { className?: string }) {
       const box = el.getBoundingClientRect();
       const dx = (e.clientX - (box.left + box.width / 2)) / window.innerWidth;
       const dy = (e.clientY - (box.top + box.height / 2)) / window.innerHeight;
-      const yaw = REST_YAW + Math.max(-1, Math.min(1, dx * 1.6)) * 30;
+      const yaw = restYaw() + Math.max(-1, Math.min(1, dx * 1.6)) * 30;
       const pitch = REST_PITCH - Math.max(-1, Math.min(1, dy * 1.6)) * 12;
       el.cameraOrbit = orbit(yaw, pitch);
     };
@@ -108,7 +118,7 @@ export function HeroLogo3D({ className }: { className?: string }) {
       if (!resting() || performance.now() - lastMove < 2500) return;
       setDecay(IDLE_DECAY);
       swing = -swing;
-      el.cameraOrbit = orbit(REST_YAW + swing * 18, REST_PITCH);
+      el.cameraOrbit = orbit(restYaw() + swing * 18, REST_PITCH);
     }, 2600);
     el.addEventListener("pointerdown", onDown);
     window.addEventListener("pointerup", onUp);

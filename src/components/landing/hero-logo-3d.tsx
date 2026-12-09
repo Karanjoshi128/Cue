@@ -17,6 +17,11 @@ declare module "react" {
 const REST_YAW = -22;
 const REST_PITCH = 82;
 const orbit = (yaw: number, pitch: number) => `${yaw.toFixed(1)}deg ${pitch.toFixed(1)}deg auto`;
+/** Smoothing: slow and soft for the idle motion, quicker under the visitor's hand. */
+const IDLE_DECAY = 160;
+const DRAG_DECAY = 60;
+/** After a drag, leave the logo where the visitor put it for this long. */
+const IDLE_AFTER_DRAG_MS = 3000;
 
 type ViewerElement = HTMLElement & { cameraOrbit: string };
 
@@ -24,9 +29,10 @@ type ViewerElement = HTMLElement & { cameraOrbit: string };
  * The Cue mark in 3D, set into the hero headline. Everyone first gets a still
  * render (part of the HTML, so nothing waits on it). On wide screens, once the
  * browser is idle, Google's model-viewer (bundled with Cue's own files, no
- * outside CDN) loads and the live model fades in over the still: it turns to
- * follow the pointer and sways gently when the pointer rests. Phones, and
- * visitors who ask for reduced motion, keep the still.
+ * outside CDN) loads and the live model fades in over the still. Visitors can
+ * drag it round in any direction; left alone, it turns to follow the pointer
+ * and sways gently when the pointer rests. Phones, and visitors who ask for
+ * reduced motion, keep the still.
  */
 export function HeroLogo3D({ className }: { className?: string }) {
   const [live, setLive] = useState(false);
@@ -58,17 +64,38 @@ export function HeroLogo3D({ className }: { className?: string }) {
     };
   }, []);
 
-  // Fade in once the model has loaded; then follow the pointer, or sway.
+  // Fade in once the model has loaded. Left alone, it follows the pointer or
+  // sways; dragging turns it any way, and the idle motion waits until the
+  // visitor has let go for a few seconds.
   useEffect(() => {
     const el = viewer.current;
     if (!live || !el) return;
-    const onLoad = () => setShown(true);
+    const onLoad = () => {
+      setShown(true);
+      // The logo is decorative (inside the heading, hidden from screen
+      // readers), so keep its drag surface out of the keyboard's tab order.
+      el.shadowRoot?.querySelectorAll("[tabindex]").forEach((n) => n.setAttribute("tabindex", "-1"));
+    };
     el.addEventListener("load", onLoad);
 
+    let dragging = false;
+    let lastDrag = -Infinity;
     let lastMove = 0;
     let swing = 1;
+    const resting = () => !dragging && performance.now() - lastDrag > IDLE_AFTER_DRAG_MS;
+    const setDecay = (v: number) => el.setAttribute("interpolation-decay", String(v));
+    const onDown = () => {
+      dragging = true;
+      setDecay(DRAG_DECAY);
+    };
+    const onUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      lastDrag = performance.now();
+    };
     const onMove = (e: PointerEvent) => {
-      if (e.pointerType !== "mouse") return;
+      if (e.pointerType !== "mouse" || !resting()) return;
+      setDecay(IDLE_DECAY);
       lastMove = performance.now();
       const box = el.getBoundingClientRect();
       const dx = (e.clientX - (box.left + box.width / 2)) / window.innerWidth;
@@ -78,27 +105,34 @@ export function HeroLogo3D({ className }: { className?: string }) {
       el.cameraOrbit = orbit(yaw, pitch);
     };
     const sway = setInterval(() => {
-      if (performance.now() - lastMove < 2500) return;
+      if (!resting() || performance.now() - lastMove < 2500) return;
+      setDecay(IDLE_DECAY);
       swing = -swing;
       el.cameraOrbit = orbit(REST_YAW + swing * 18, REST_PITCH);
     }, 2600);
+    el.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
     window.addEventListener("pointermove", onMove, { passive: true });
     return () => {
       el.removeEventListener("load", onLoad);
+      el.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       window.removeEventListener("pointermove", onMove);
       clearInterval(sway);
     };
   }, [live]);
 
   return (
-    <span aria-hidden className={cn("pointer-events-none relative inline-block select-none", className)}>
+    <span aria-hidden className={cn("relative inline-block select-none", className)}>
       {/* eslint-disable-next-line @next/next/no-img-element -- a tiny inline still; next/image adds nothing here */}
       <img
         src="/brand/3d/cue-logo-poster.webp"
         alt=""
         width={320}
         height={320}
-        className={cn("size-full transition-opacity duration-500", shown && "opacity-0")}
+        className={cn("pointer-events-none size-full transition-opacity duration-500", shown && "opacity-0")}
       />
       {live && (
         <model-viewer
@@ -106,15 +140,22 @@ export function HeroLogo3D({ className }: { className?: string }) {
           src="/brand/3d/cue-logo.glb"
           camera-orbit={orbit(REST_YAW, REST_PITCH)}
           field-of-view="24deg"
-          interpolation-decay="160"
+          interpolation-decay={IDLE_DECAY}
           environment-image="neutral"
           exposure="1.15"
           shadow-intensity="0"
+          camera-controls=""
+          orbit-sensitivity="0.4"
+          min-camera-orbit="auto 0deg auto"
+          max-camera-orbit="auto 180deg auto"
           interaction-prompt="none"
           disable-zoom=""
+          disable-pan=""
+          disable-tap=""
+          touch-action="pan-y"
           loading="eager"
           className={cn(
-            "absolute inset-0 size-full bg-transparent opacity-0 transition-opacity duration-500 [--poster-color:transparent]",
+            "absolute inset-0 size-full cursor-grab bg-transparent opacity-0 transition-opacity duration-500 [--poster-color:transparent] active:cursor-grabbing",
             shown && "opacity-100",
           )}
         />

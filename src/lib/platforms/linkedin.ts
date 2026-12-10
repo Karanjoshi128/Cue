@@ -1,6 +1,7 @@
 import type { PlatformAdapter, PublishInput, PublishResult } from "./types";
 import { fetchMedia } from "./fetch-media";
 import { LINKEDIN_VIDEO_MIN_BYTES } from "@/lib/linkedin-media";
+import { toLittleText } from "./linkedin-text";
 import { validateByteRanges, uploadSidecars, type VideoSidecars } from "./linkedin-video";
 
 // YYYYMM LinkedIn-Version header. 202506 is sunset - keep this current.
@@ -110,7 +111,7 @@ export const linkedinAdapter: PlatformAdapter = {
 
     const postBody = {
       author: externalId,
-      commentary: body,
+      commentary: toLittleText(body),
       visibility: options?.visibility ?? "PUBLIC",
       distribution: {
         feedDistribution: "MAIN_FEED",

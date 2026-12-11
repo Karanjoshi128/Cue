@@ -1,15 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import Link from "next/link";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { LoginForm } from "@/components/login-form";
+import { Turnstile } from "@/components/turnstile";
 import { CONTACT_EMAIL } from "@/components/marketing/site-chrome";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { getCheckoutAccount } from "@/lib/checkout-account";
-import { confirmCheckout, startCheckout } from "@/lib/billing-actions";
+import {
+  confirmCheckout,
+  createCheckoutWorkspace,
+  startCheckout,
+  startGuestCheckout,
+  type CheckoutDone,
+  type CheckoutStart,
+} from "@/lib/billing-actions";
+import type { ActionResult } from "@/lib/action-result";
 import { BILLING_PERIODS, formatRupees, PRICING, type BillingPeriod, type PaidPricingPlan } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 
@@ -39,7 +48,11 @@ function loadRazorpay(): Promise<void> {
     const existing = document.querySelector<HTMLScriptElement>(`script[src="${CHECKOUT_JS}"]`);
     const script = existing ?? document.createElement("script");
     script.addEventListener("load", () => resolve(), { once: true });
-    script.addEventListener("error", () => reject(new Error("Razorpay didn't load.")), { once: true });
+    script.addEventListener("error", () => {
+      // Drop the failed tag so the next try fetches it again.
+      script.remove();
+      reject(new Error("Razorpay didn't load."));
+    }, { once: true });
     if (!existing) {
       script.src = CHECKOUT_JS;
       script.async = true;
@@ -47,6 +60,42 @@ function loadRazorpay(): Promise<void> {
     }
   });
 }
+// Who is signed in, fetched once per minute at most: hovering "Get Pro" starts
+// it, so by the click the checkout already knows whether it can open Razorpay.
+let accountRequest: Promise<Account> | null = null;
+let accountAt = 0;
+function loadAccount(fresh = false): Promise<Account> {
+  if (fresh || !accountRequest || Date.now() - accountAt > 60_000) {
+    accountAt = Date.now();
+    accountRequest = getCheckoutAccount().catch(() => ({ kind: "unavailable" }) as const);
+  }
+  return accountRequest;
+}
+
+/** Warms the checkout up before the click: the account, then Razorpay's script. */
+export function prefetchCheckout() {
+  void loadAccount().then((account) => {
+    if (account.kind !== "unavailable" && account.payments) loadRazorpay().catch(() => {});
+  });
+}
+
+/** Common misspellings of big mail domains, for a "Did you mean" hint. */
+const DOMAIN_TYPOS: Record<string, string> = {
+  "gmial.com": "gmail.com", "gmai.com": "gmail.com", "gamil.com": "gmail.com", "gnail.com": "gmail.com",
+  "gmail.co": "gmail.com", "gmail.con": "gmail.com", "gmail.cm": "gmail.com", "gmaill.com": "gmail.com",
+  "yahoo.co": "yahoo.com", "yaho.com": "yahoo.com", "yahooo.com": "yahoo.com", "yahoo.con": "yahoo.com",
+  "hotmial.com": "hotmail.com", "hotmai.com": "hotmail.com", "hotmail.co": "hotmail.com",
+  "outlok.com": "outlook.com", "outlook.co": "outlook.com", "iclod.com": "icloud.com", "icloud.co": "icloud.com",
+  "rediffmail.co": "rediffmail.com", "redifmail.com": "rediffmail.com",
+};
+
+function suggestEmail(email: string): string | null {
+  const at = email.lastIndexOf("@");
+  if (at < 1) return null;
+  const fixed = DOMAIN_TYPOS[email.slice(at + 1).toLowerCase()];
+  return fixed ? `${email.slice(0, at)}@${fixed}` : null;
+}
+
 type Step = "review" | "email" | "code" | "workspace" | "payment" | "confirming" | "complete";
 
 const DEMO_WORKSPACES = [
@@ -77,14 +126,31 @@ export function PricingCheckout({
   const [error, setError] = useState("");
   const [showLogin, setShowLogin] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ active: boolean; plan: string; workspace: string } | null>(null);
+  const [result, setResult] = useState<CheckoutDone | null>(null);
+  // Pay first (not signed in): their email and the bot check.
+  const [guestEmail, setGuestEmail] = useState("");
+  const [captcha, setCaptcha] = useState<string | null>(null);
+  const [captchaReset, setCaptchaReset] = useState(0);
+  // Razorpay opens by itself once per checkout; after that it's the Pay button.
+  const autoOpened = useRef(false);
+
+  // Someone with exactly one workspace they can pay for goes straight to
+  // Razorpay: the plan and period were picked on the pricing table already.
+  const openRazorpayOnce = useEffectEvent((loaded: Account) => {
+    if (autoOpened.current || step !== "review") return;
+    if (loaded.kind !== "signed-in" || !loaded.payments || loaded.workspaces.length !== 1) return;
+    autoOpened.current = true;
+    void pay(loaded.workspaces[0].id);
+  });
 
   useEffect(() => {
     if (preview) return;
     let current = true;
-    getCheckoutAccount()
-      .then((result) => { if (current) setAccount(result); })
-      .catch(() => { if (current) setAccount({ kind: "unavailable" }); });
+    loadAccount(accountVersion > 0).then((loaded) => {
+      if (!current) return;
+      setAccount(loaded);
+      openRazorpayOnce(loaded);
+    });
     return () => { current = false; };
   }, [preview, accountVersion]);
 
@@ -109,11 +175,28 @@ export function PricingCheckout({
   );
   const payments = account?.kind !== "unavailable" && !!account?.payments;
 
-  async function pay() {
-    if (!selectedWorkspace || busy) return;
+  async function pay(workspaceId = selectedWorkspace?.id) {
+    if (!workspaceId || busy) return;
     setError("");
     setBusy(true);
-    const started = await startCheckout({ workspaceId: selectedWorkspace.id, plan, period }).catch(() => null);
+    const started = await startCheckout({ workspaceId, plan, period }).catch(() => null);
+    await openCheckout(started);
+  }
+
+  /** Not signed in: pay first; the workspace is made for this email once it's paid. */
+  async function guestPay(workspaceName: string) {
+    if (busy) return;
+    if (turnstileSiteKey && !captcha) return setError("Wait a moment for the browser check, then try again.");
+    setError("");
+    setBusy(true);
+    const started = await startGuestCheckout({ email: guestEmail, workspaceName, plan, period, captcha }).catch(() => null);
+    // Each Turnstile token works once.
+    setCaptcha(null);
+    setCaptchaReset((value) => value + 1);
+    await openCheckout(started);
+  }
+
+  async function openCheckout(started: ActionResult<CheckoutStart> | null) {
     if (!started?.ok) {
       setBusy(false);
       return setError(started?.error ?? "We couldn't start the payment. Try again.");
@@ -156,6 +239,20 @@ export function PricingCheckout({
     });
     onPayingChange?.(true);
     rzp.open();
+  }
+
+  /** First-time buyer: make their workspace here, then pay for it. */
+  async function createWorkspaceAndPay(name: string) {
+    if (busy) return;
+    setError("");
+    setBusy(true);
+    const made = await createCheckoutWorkspace({ name }).catch(() => null);
+    setBusy(false);
+    if (!made?.ok) return setError(made?.error ?? "We couldn't create the workspace. Try again.");
+    autoOpened.current = true;
+    setWorkspaceId(made.data.id);
+    setAccount((current) => current?.kind === "signed-in" ? { ...current, workspaces: [made.data] } : current);
+    void pay(made.data.id);
   }
 
   return (
@@ -227,35 +324,111 @@ export function PricingCheckout({
           ) : (
             <div className="grid gap-3">
               {account?.kind === "signed-out" && showLogin ? (
-                <LoginForm
-                  turnstileSiteKey={turnstileSiteKey}
-                  onSignedIn={() => { setShowLogin(false); setAccount(null); setAccountVersion((value) => value + 1); }}
-                />
+                <>
+                  {payments && (
+                    <p className="text-sm text-muted-foreground">
+                      Sign in to pay for a workspace you already have.{" "}
+                      <button type="button" className="font-medium text-foreground underline underline-offset-2" onClick={() => setShowLogin(false)}>
+                        Pay for a new one instead
+                      </button>
+                    </p>
+                  )}
+                  <LoginForm
+                    turnstileSiteKey={turnstileSiteKey}
+                    onSignedIn={() => { setShowLogin(false); setAccount(null); setAccountVersion((value) => value + 1); }}
+                  />
+                </>
               ) : account === null ? (
                 <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Loader2 aria-hidden className="size-4 animate-spin" /> Checking your account…
                 </p>
               ) : payments && account.kind === "signed-out" ? (
-                <>
+                <form
+                  className="grid gap-3"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void guestPay(String(new FormData(event.currentTarget).get("workspace") ?? ""));
+                  }}
+                >
+                  <label className="grid gap-2 font-medium">
+                    Your email
+                    <Input
+                      type="email"
+                      name="email"
+                      autoComplete="email"
+                      placeholder="you@agency.com"
+                      required
+                      maxLength={254}
+                      value={guestEmail}
+                      onChange={(event) => { setGuestEmail(event.target.value.trim()); setError(""); }}
+                    />
+                  </label>
+                  {suggestEmail(guestEmail) && (
+                    <p className="text-sm">
+                      Did you mean{" "}
+                      <button type="button" className="font-semibold underline underline-offset-2" onClick={() => setGuestEmail(suggestEmail(guestEmail)!)}>
+                        {suggestEmail(guestEmail)}
+                      </button>
+                      ?
+                    </p>
+                  )}
+                  <label className="grid gap-2 font-medium">
+                    Workspace name
+                    <Input name="workspace" placeholder="Your agency" required maxLength={60} />
+                  </label>
                   <p className="text-sm text-muted-foreground">
-                    Sign in with your work email to choose the workspace this plan is for.
+                    Your Cue login will be {guestEmail.includes("@") ? <strong className="text-foreground">{guestEmail}</strong> : "this email"}:
+                    after paying, sign in with it to start. Renews automatically {annual ? "every year" : "every month"} until
+                    you cancel in Settings.
                   </p>
-                  <Button size="xl" onClick={() => setShowLogin(true)}>Sign in to continue</Button>
-                </>
+                  {turnstileSiteKey && (
+                    <Turnstile
+                      siteKey={turnstileSiteKey}
+                      resetKey={captchaReset}
+                      onToken={setCaptcha}
+                      onError={() => setError("The browser check didn't load. Refresh the page and try again.")}
+                    />
+                  )}
+                  <Button size="xl" type="submit" disabled={busy}>
+                    {busy && <Loader2 aria-hidden className="size-4 animate-spin" />}
+                    Continue to pay {formatRupees(total)}
+                  </Button>
+                  <p className="text-sm text-muted-foreground">
+                    Already use Cue?{" "}
+                    <button type="button" className="font-medium text-foreground underline underline-offset-2" onClick={() => { setError(""); setShowLogin(true); }}>
+                      Sign in
+                    </button>{" "}
+                    to pay for one of your workspaces.
+                  </p>
+                </form>
               ) : payments && account.kind === "signed-in" && !selectedWorkspace ? (
-                <>
+                <form
+                  className="grid gap-3"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void createWorkspaceAndPay(String(new FormData(event.currentTarget).get("workspace") ?? ""));
+                  }}
+                >
+                  <label className="grid gap-2 font-medium">
+                    Name your workspace
+                    <Input name="workspace" placeholder="Your agency" required maxLength={60} autoFocus />
+                  </label>
                   <p className="text-sm text-muted-foreground">
-                    Only a workspace admin can buy a plan. Set up your workspace first, then come back here.
+                    Cue {pricing.name} goes on this workspace. Renews automatically {annual ? "every year" : "every month"} until
+                    you cancel in Settings. To pay for a workspace someone else runs, ask its admin.
                   </p>
-                  <a href="/dashboard" className={buttonVariants({ size: "xl" })}>Open Cue</a>
-                </>
+                  <Button size="xl" type="submit" disabled={busy}>
+                    {busy && <Loader2 aria-hidden className="size-4 animate-spin" />}
+                    Continue to pay {formatRupees(total)}
+                  </Button>
+                </form>
               ) : payments && account.kind === "signed-in" ? (
                 <>
                   <p className="text-sm text-muted-foreground">
                     Renews automatically {annual ? "every year" : "every month"} until you cancel. Cancel any time
                     in Settings; you keep the plan until the end of the period you paid for.
                   </p>
-                  <Button size="xl" onClick={pay} disabled={busy}>
+                  <Button size="xl" onClick={() => void pay()} disabled={busy}>
                     {busy && <Loader2 aria-hidden className="size-4 animate-spin" />}
                     Pay {formatRupees(total)} with Razorpay
                   </Button>
@@ -360,11 +533,20 @@ export function PricingCheckout({
           <p className="text-muted-foreground">
             {preview
               ? `The preview applied Cue ${pricing.name} to ${selectedWorkspace?.name}.`
-              : result?.active
-                ? `${result.workspace} is on Cue ${result.plan}. A receipt is on its way from Razorpay.`
-                : "Payment received. Your plan switches on within a few minutes; we'll email you if anything needs a look."}
+              : result?.signInEmail !== undefined
+                ? result.workspace
+                  ? `${result.workspace} is on Cue ${result.plan}. Sign in with ${result.signInEmail} to start; we've emailed you the details.` +
+                    (result.existingAccount ? " It's in your workspace menu." : "")
+                  : `Payment received. We'll email ${result.signInEmail || "you"} as soon as your workspace is ready, usually within minutes.`
+                : result?.active
+                  ? `${result.workspace} is on Cue ${result.plan}. A receipt is on its way from Razorpay.`
+                  : "Payment received. Your plan switches on within a few minutes; we'll email you if anything needs a look."}
           </p>
-          <DialogClose render={<Button />}>Done</DialogClose>
+          {result?.signInEmail && result.workspace ? (
+            <a href="/login" className={buttonVariants({ size: "xl" })}>Sign in to Cue</a>
+          ) : (
+            <DialogClose render={<Button />}>Done</DialogClose>
+          )}
         </div>
       )}
     </DialogContent>

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyWebhookSignature } from "@/lib/razorpay";
 import { syncSubscription } from "@/lib/billing";
+import { completeGuestCheckout } from "@/lib/guest-checkout";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const synced = await syncSubscription(id);
-    return NextResponse.json({ ok: true, known: !!synced });
+    if (synced) return NextResponse.json({ ok: true, known: true });
+    // A pay-first checkout: its workspace is made once Razorpay says it's paid.
+    const guest = await completeGuestCheckout(id);
+    return NextResponse.json({ ok: true, known: !!guest, ...(guest ? { guest: guest.kind } : {}) });
   } catch (err) {
     console.error(`[billing] webhook ${event.event} for ${id} failed:`, err);
     return NextResponse.json({ error: "Sync failed" }, { status: 500 });

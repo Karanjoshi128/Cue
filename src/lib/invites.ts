@@ -24,7 +24,7 @@ export function inviteExpiry(from = new Date()): Date {
   return new Date(from.getTime() + INVITE_DAYS * 86_400_000);
 }
 
-function appUrl(): string {
+export function appUrl(): string {
   return (process.env.APP_URL ?? "https://trycue.space").replace(/\/$/, "");
 }
 
@@ -62,7 +62,7 @@ export async function pendingInvitesFor(email: string) {
   });
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
   );

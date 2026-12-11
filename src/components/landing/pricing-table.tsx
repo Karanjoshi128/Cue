@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
 import { AccountCta } from "@/components/landing/landing-account";
-import { PricingCheckout } from "@/components/landing/pricing-checkout";
+import { PricingCheckout, prefetchCheckout } from "@/components/landing/pricing-checkout";
 import { LIFT, NUDGE, SPRING } from "@/components/landing/hover";
 import { Dialog, DialogTrigger } from "@/components/ui/dialog";
 import { BILLING_PERIODS, formatRupees, PRICING, type BillingPeriod, type PaidPricingPlan, type PricingPlan } from "@/lib/pricing";
@@ -167,6 +167,8 @@ export function PricingTable({
                 ) : (
                   <DialogTrigger
                     onClick={() => setCheckout({ plan, period })}
+                    onPointerEnter={previewCheckout ? undefined : prefetchCheckout}
+                    onFocus={previewCheckout ? undefined : prefetchCheckout}
                     className={cn(
                       CTA,
                       LIFT,
@@ -185,7 +187,7 @@ export function PricingTable({
       </div>
 
       <p className="mt-6 text-center text-sm text-muted-foreground">
-        Prices are in INR. Your payment request shows the total and any applicable taxes before you pay.
+        Prices are in INR. Pro and Agency renew automatically each month or year until you cancel in Settings.
       </p>
     </div>
     {checkout && (

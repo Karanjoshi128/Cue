@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { z } from "zod";
 import { getAuth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -18,6 +19,8 @@ import {
   verifyCheckoutSignature,
 } from "@/lib/razorpay";
 import { currentSubscription, isGranting, syncSubscription } from "@/lib/billing";
+import { createWorkspaceForSignedInUser, workspaceNameSchema } from "@/lib/workspace-create";
+import { completeGuestCheckout, emailProblem, hashIp } from "@/lib/guest-checkout";
 
 // Checkout and auto-renew controls. Only a workspace admin can pay for or
 // cancel a workspace's plan. Failures are returned, not thrown, so the
@@ -28,6 +31,10 @@ const NOT_AVAILABLE =
 const SIGN_IN = "Sign in to continue.";
 /** Checkout attempts one workspace may start per hour (each makes a Razorpay subscription). */
 const STARTS_PER_HOUR = 10;
+
+/** Guest checkouts one IP address, and one email, may start per hour. */
+const GUEST_STARTS_PER_IP = 6;
+const GUEST_STARTS_PER_EMAIL = 4;
 
 const fail = (error: string) => ({ ok: false as const, error });
 
@@ -122,6 +129,128 @@ export async function startCheckout(input: unknown): Promise<ActionResult<Checko
   }
 }
 
+/**
+ * A first-time buyer who just signed in has no workspace to put the plan on:
+ * this makes one inside checkout, so they pay without leaving for onboarding.
+ * Only for people who admin no workspace yet; everyone else picks one.
+ */
+export async function createCheckoutWorkspace(input: unknown): Promise<ActionResult<{ id: string; name: string }>> {
+  const parsed = z.object({ name: workspaceNameSchema }).safeParse(input);
+  if (!parsed.success) return fail("Enter a workspace name (up to 60 characters).");
+  if (!paymentsConfigured()) return fail(NOT_AVAILABLE);
+  const auth = await getAuth();
+  if (!auth.email || auth.viewAs || auth.blocked) return fail(SIGN_IN);
+  if (auth.user) {
+    const adminOf = await prisma.membership.count({ where: { userId: auth.user.id, role: "ADMIN" } });
+    if (adminOf > 0) return fail("Choose one of your workspaces for this plan.");
+  }
+  try {
+    return { ok: true, data: await createWorkspaceForSignedInUser(parsed.data.name) };
+  } catch (e) {
+    console.error("[billing] checkout workspace failed:", e);
+    const message = e instanceof Error ? e.message : "";
+    return fail(message.startsWith("You're already an admin") ? message : "We couldn't create the workspace. Try again.");
+  }
+}
+
+const guestInput = z.object({
+  email: z.string().trim().toLowerCase().email().max(254),
+  workspaceName: workspaceNameSchema,
+  plan: z.enum(["PRO", "AGENCY"]),
+  period: z.enum(["monthly", "annual"]),
+  captcha: z.string().max(4096).nullish(),
+});
+
+/** Cloudflare Turnstile, checked only once TURNSTILE_SECRET_KEY is set. */
+async function captchaPasses(token: string | null | undefined, ip: string | null): Promise<boolean> {
+  const secret = process.env.TURNSTILE_SECRET_KEY;
+  if (!secret) return true;
+  if (!token) return false;
+  try {
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      body: new URLSearchParams({ secret, response: token, ...(ip ? { remoteip: ip } : {}) }),
+      signal: AbortSignal.timeout(5000),
+    });
+    return ((await res.json()) as { success?: boolean }).success === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pay first, sign in after (src/lib/guest-checkout.ts): someone who isn't
+ * signed in pays for a new workspace for their email. Nothing but the
+ * pending checkout exists until Razorpay confirms the payment.
+ */
+export async function startGuestCheckout(input: unknown): Promise<ActionResult<CheckoutStart>> {
+  const parsed = guestInput.safeParse(input);
+  if (!parsed.success) {
+    const field = parsed.error.issues[0]?.path[0];
+    return fail(field === "email" ? "Enter a valid email address." : field === "workspaceName"
+      ? "Enter a workspace name (up to 60 characters)." : "Choose a plan and billing period.");
+  }
+  const { email, workspaceName, captcha } = parsed.data;
+  const { plan, period } = parsed.data as { plan: PaidPricingPlan; period: BillingPeriod };
+  if (!paymentsConfigured()) return fail(NOT_AVAILABLE);
+
+  const auth = await getAuth();
+  if (auth.email) return fail("You're signed in. Reload the page to pay for one of your workspaces.");
+
+  const h = await headers();
+  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || null;
+  if (!(await captchaPasses(captcha, ip))) return fail("The browser check didn't pass. Wait a moment and try again.");
+
+  const banned = await prisma.user.findFirst({ where: { email, bannedAt: { not: null } }, select: { id: true } });
+  if (banned) return fail("This email can't be used to buy Cue. Email hello@trycue.space.");
+  const problem = await emailProblem(email);
+  if (problem) return fail(problem);
+
+  const ipHash = hashIp(ip);
+  const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+  const [byIp, byEmail] = await Promise.all([
+    ipHash ? prisma.pendingCheckout.count({ where: { ipHash, createdAt: { gt: hourAgo } } }) : 0,
+    prisma.pendingCheckout.count({ where: { email, createdAt: { gt: hourAgo } } }),
+  ]);
+  if (byIp >= GUEST_STARTS_PER_IP || byEmail >= GUEST_STARTS_PER_EMAIL) {
+    return fail("Too many checkout attempts. Try again in an hour.");
+  }
+
+  const planId = razorpayPlanId(plan, period)!;
+  try {
+    await assertPlanMatches(plan, period, planId);
+    const sub = await createSubscription({
+      planId,
+      totalCount: TOTAL_COUNT[period],
+      notes: { email, plan, period, guest: "1" },
+    });
+    await prisma.pendingCheckout.create({
+      data: { razorpaySubscriptionId: sub.id, razorpayPlanId: planId, email, workspaceName, plan, period, ipHash },
+    });
+    return {
+      ok: true,
+      data: {
+        keyId: razorpayKeyId(),
+        subscriptionId: sub.id,
+        email,
+        description: `Cue ${PRICING[plan].name}, ${period === "annual" ? "billed yearly" : "billed monthly"} · ${workspaceName}`,
+      },
+    };
+  } catch (e) {
+    console.error("[billing] guest checkout start failed:", e);
+    return fail("We couldn't start the payment. Try again in a minute, or email hello@trycue.space.");
+  }
+}
+
+export type CheckoutDone = {
+  active: boolean;
+  plan: string;
+  workspace: string;
+  /** Set for a pay-first checkout: the email to sign in with. */
+  signInEmail?: string;
+  existingAccount?: boolean;
+};
+
 const confirmInput = z.object({
   razorpay_payment_id: z.string().min(1).max(100),
   razorpay_subscription_id: z.string().min(1).max(100),
@@ -132,14 +261,36 @@ const confirmInput = z.object({
  * Checkout's success callback. The signature proves Razorpay sent it; the
  * plan itself is set from Razorpay's own record of the subscription.
  */
-export async function confirmCheckout(
-  input: unknown,
-): Promise<ActionResult<{ active: boolean; plan: string; workspace: string }>> {
+export async function confirmCheckout(input: unknown): Promise<ActionResult<CheckoutDone>> {
   const parsed = confirmInput.safeParse(input);
   if (!parsed.success) return fail("The payment response was incomplete.");
   const p = parsed.data;
   if (!verifyCheckoutSignature(p.razorpay_payment_id, p.razorpay_subscription_id, p.razorpay_signature)) {
     return fail("We couldn't verify this payment. If you were charged, email hello@trycue.space.");
+  }
+
+  // Pay-first checkout: the signature is the proof; nobody is signed in yet.
+  try {
+    const guest = await completeGuestCheckout(p.razorpay_subscription_id);
+    if (guest?.kind === "ready") {
+      return {
+        ok: true,
+        data: {
+          active: guest.active,
+          plan: guest.plan,
+          workspace: guest.workspace,
+          signInEmail: guest.email,
+          existingAccount: guest.existingAccount,
+        },
+      };
+    }
+    if (guest?.kind === "waiting") {
+      return { ok: true, data: { active: false, plan: "", workspace: "", signInEmail: guest.email } };
+    }
+  } catch (e) {
+    console.error("[billing] guest checkout confirm failed:", e);
+    // Paid: the webhook makes the workspace when Razorpay is reachable again.
+    return { ok: true, data: { active: false, plan: "", workspace: "", signInEmail: "" } };
   }
   const row = await prisma.subscription.findUnique({
     where: { razorpaySubscriptionId: p.razorpay_subscription_id },

@@ -84,6 +84,28 @@ model Subscription {
   @@index([workspaceId])
 }
 
+// A checkout started by someone who isn't signed in (src/lib/guest-checkout.ts).
+// Nothing else exists until Razorpay confirms the payment; then the workspace,
+// its admin and the Subscription are made for this email, and workspaceId and
+// fulfilledAt are set (once: fulfilledAt is the claim).
+model PendingCheckout {
+  id                     String    @id @default(cuid())
+  razorpaySubscriptionId String    @unique
+  razorpayPlanId         String
+  email                  String
+  workspaceName          String
+  plan                   Plan
+  period                 String // monthly | annual
+  // sha256 of the buyer's IP, only to rate-limit checkout starts.
+  ipHash                 String?
+  workspaceId            String?
+  fulfilledAt            DateTime?
+  createdAt              DateTime  @default(now())
+
+  @@index([email, createdAt])
+  @@index([ipHash, createdAt])
+}
+
 // A workspace's own bucket for media uploads ("bring your own storage"). One
 // per workspace; when there is none, uploads go to Cue's default R2 bucket
 // (the R2_* env vars). Saved only after a live test passes, so a broken

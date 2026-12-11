@@ -16,8 +16,10 @@ export default function RefundPolicyPage() {
             A workspace administrator can request cancellation by emailing{" "}
             <a className="text-primary underline" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>{" "}
             from the email address they use for Cue. Include your workspace name.
-            Send the request before your next renewal to stop future charges.
-            Paid access continues through the end of the period you already paid for.
+            If you enabled automatic renewal, send the request before your
+            renewal date to stop the next charge. We confirm cancellation by
+            email. Paid access continues through the end of the period you
+            already paid for.
           </p>
         </LegalSection>
         <LegalSection title="When we issue refunds">
@@ -33,7 +35,8 @@ export default function RefundPolicyPage() {
             Email{" "}
             <a className="text-primary underline" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>{" "}
             with your workspace name, payment reference, and the reason for the
-            request. We aim to review requests within three business days.
+            request. We aim to review the request and initiate approved
+            refunds within three business days of receiving those details.
             We send approved refunds to the original payment method. They
             typically appear within five to seven business days after we
             initiate the refund.

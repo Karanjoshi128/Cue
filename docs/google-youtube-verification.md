@@ -37,6 +37,7 @@ There are **two independent processes**. Do them in this order.
 | Branding verification | **Verified 13 Oct 2026** (app name Cue, wordmark logo `cue-app-icon-wordmark-1024.png` uploaded, trycue.space verified in Search Console under the project owner's account, developer contacts ytkaranbusiness006@gmail.com + karan@trycue.space). **Published** the same day: the consent screen now shows "Cue". |
 | OAuth clients in the project | Only `cue-web` since 14 Oct 2026. youtubechannel1's tools moved to their own project **yt-tools-511605** (number 796517867282, Desktop client `796517867282-gfveb…`, In production, unverified); old `Desktop client 1` deleted. |
 | Data access | **Verified 16 Oct 2026** (Google email "OAuth Verification Request Acknowledgement", approved for `.../auth/youtube.upload`). Submitted 14 Oct with justification §3.2 and demo https://youtu.be/dZuFv-WN87w. **Any change to the consent screen (branding, logo, links, scopes) needs a new verification**, so don't edit it casually; adding a scope (e.g. youtube.readonly for analytics) means a new review. |
+| Comment scope (`youtube.force-ssl`) | **Submitted 9 Dec 2026, under review.** Demo https://youtu.be/csvZWvk9Ppg (first comment, Reply Desk read + reply, disconnect). Until approved it stays opt-in (`&comments=1`). |
 | Quota extension | **Next step.** Not requested. 10,000 units/day is about 6 uploads/day across all clients (HiBeRNaTe alone uses 2). Apply via §4 once real usage approaches the ceiling. |
 
 ---

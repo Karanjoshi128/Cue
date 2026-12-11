@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { CONTACT_EMAIL as CONTACT, LegalShell } from "@/components/marketing/site-chrome";
+import { CONTACT_EMAIL as CONTACT, CUE_OPERATOR, LegalShell } from "@/components/marketing/site-chrome";
 import { featureInUse } from "@/lib/plans";
 import { aiEnabled } from "@/lib/ai";
 import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
@@ -13,8 +13,8 @@ export const metadata: Metadata = {
 // Operating entity: Karan Joshi (individual). Governing law: India.
 // Describes Cue's actual data practices for Meta / LinkedIn / Google review.
 // The YouTube API Services section is required for Google OAuth verification.
-const UPDATED = "December 8, 2026";
-const ENTITY = "Karan Joshi (“Cue”, “we”, “us”)";
+const UPDATED = "December 11, 2026";
+const ENTITY = `${CUE_OPERATOR} (“Cue”, “we”, “us”)`;
 
 export default async function PrivacyPage() {
   // Comment automations, the Reply Desk and AI helpers are described only once
@@ -349,10 +349,13 @@ export default async function PrivacyPage() {
 
           <Section title="Billing and payments">
             <p>
-              If you pay through a Razorpay payment link, Razorpay processes
-              your payment details. Cue uses the billing contact details,
-              payment reference, amount, and payment status available to us
-              to activate your plan, reconcile payments, and handle billing
+              If you pay through Razorpay, Razorpay processes your payment
+              details, including the card, UPI or bank mandate used for
+              automatic renewal. Cue never sees your full card or account
+              number. Cue keeps the subscription reference, plan, billing
+              period, status and renewal dates, and uses them with the billing
+              contact details and payment references available to us to
+              activate your plan, reconcile payments, and handle billing
               questions and refunds. See{" "}
               <a className="text-primary underline" href="https://razorpay.com/privacy/">
                 Razorpay&apos;s privacy policy

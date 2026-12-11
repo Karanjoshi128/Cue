@@ -25,6 +25,7 @@ export function LoginForm({
   initialEmail,
   next,
   turnstileSiteKey,
+  onSignedIn,
 }: {
   /** Prefilled from an invite link. */
   initialEmail?: string;
@@ -32,6 +33,8 @@ export function LoginForm({
   next?: string;
   /** Cloudflare Turnstile site key; unset (local dev) means no bot check. */
   turnstileSiteKey?: string;
+  /** Embedded sign-in may resume its flow without changing pages. */
+  onSignedIn?: () => void;
 } = {}) {
   const [email, setEmail] = useState(initialEmail ?? "");
   const [code, setCode] = useState("");
@@ -106,6 +109,10 @@ export function LoginForm({
       });
       if (error) throw error;
       toast.success("Signed in", { id: t });
+      if (onSignedIn) {
+        onSignedIn();
+        return;
+      }
       // Hard navigation: guarantees the server re-reads the freshly written
       // auth cookies instead of replaying a cached "/" → /login payload.
       window.location.href = next ?? "/dashboard";

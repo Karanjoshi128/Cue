@@ -44,6 +44,8 @@ model Workspace {
   clients     Client[]
   apiKeys     ApiKey[]
   storage     StorageConfig?
+  // Paid plans bought through Razorpay (src/lib/billing.ts).
+  subscriptions Subscription[]
 }
 
 // Limits for each plan live in src/lib/plans.ts. Customers are on FREE, PRO
@@ -53,6 +55,33 @@ enum Plan {
   PRO
   AGENCY
   UNLIMITED
+}
+
+// A Razorpay subscription that pays for a workspace's plan. One row per
+// checkout attempt; the one in a paying status (BILLING_GRANTING in
+// src/lib/billing.ts) sets Workspace.plan. Status is Razorpay's, copied from
+// its API on every webhook, so it is never guessed from an event's order.
+model Subscription {
+  id                     String    @id @default(cuid())
+  workspaceId            String
+  workspace              Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  razorpaySubscriptionId String    @unique
+  razorpayPlanId         String
+  plan                   Plan
+  period                 String // monthly | annual
+  // created, authenticated, active, pending, halted, cancelled, completed,
+  // expired or paused (Razorpay's subscription states).
+  status                 String
+  currentStart           DateTime?
+  currentEnd             DateTime?
+  // Set when the customer stops auto-renew: Razorpay ends it after the paid period.
+  cancelAtPeriodEnd      Boolean   @default(false)
+  // The workspace admin who started the checkout.
+  createdByEmail         String
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  @@index([workspaceId])
 }
 
 // A workspace's own bucket for media uploads ("bring your own storage"). One

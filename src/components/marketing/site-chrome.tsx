@@ -4,6 +4,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { HeaderAccount } from "@/components/marketing/account-links";
 
 export const CONTACT_EMAIL = "karan@trycue.space";
+export const CUE_OPERATOR = "Karan Joshi";
 
 const NAV = [
   { href: "/#how", label: "How it works" },
@@ -75,6 +76,7 @@ export function SiteFooter() {
         <FooterCol
           title="Contact"
           links={[
+            { href: "/about", label: "About Cue" },
             { href: "/contact", label: "Contact us" },
             { href: `mailto:${CONTACT_EMAIL}`, label: CONTACT_EMAIL },
           ]}
@@ -145,10 +147,12 @@ export function LegalSection({
 export function LegalShell({
   title,
   updated,
+  category = "Legal",
   children,
 }: {
   title: string;
   updated?: string;
+  category?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -161,7 +165,7 @@ export function LegalShell({
             className="bg-grid pointer-events-none absolute inset-0 mask-[linear-gradient(to_bottom,black,transparent)]"
           />
           <div className="relative mx-auto max-w-3xl px-5 pt-16 pb-12 sm:px-8 sm:pt-24">
-            <div className="label-caps">Legal</div>
+            <div className="label-caps">{category}</div>
             <h1 className="headline mt-3 text-5xl sm:text-6xl">{title}</h1>
             {updated && (
               <p className="text-muted-foreground mt-4 font-mono text-xs tracking-wider uppercase">

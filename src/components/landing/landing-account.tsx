@@ -32,12 +32,20 @@ export function NavAccount() {
   );
 }
 
-/** A call to action: `label` for visitors, "Open dashboard" once signed in. */
-export function AccountCta({ label, className }: { label: React.ReactNode; className?: string }) {
+/** A call to action that links to the visitor's next account step. */
+export function AccountCta({
+  label,
+  signedInLabel = "Open dashboard",
+  className,
+}: {
+  label: React.ReactNode;
+  signedInLabel?: React.ReactNode;
+  className?: string;
+}) {
   const signedIn = useSignedIn();
   return (
     <a href={signedIn ? "/dashboard" : "/login"} className={className}>
-      {signedIn ? "Open dashboard" : label}
+      {signedIn ? signedInLabel : label}
     </a>
   );
 }

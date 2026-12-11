@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { CONTACT_EMAIL as CONTACT, LegalShell } from "@/components/marketing/site-chrome";
+import { CONTACT_EMAIL as CONTACT, CUE_OPERATOR, LegalShell } from "@/components/marketing/site-chrome";
 
 export const metadata: Metadata = {
   title: "Terms of Service",
@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 };
 
 const UPDATED = "December 7, 2026";
-const ENTITY = "Karan Joshi (“Cue”, “we”, “us”)";
+const ENTITY = `${CUE_OPERATOR} (“Cue”, “we”, “us”)`;
 const GOVERNING = "India";
 
 export default function TermsPage() {
@@ -121,9 +121,11 @@ export default function TermsPage() {
             <p>
               The{" "}
               <Link className="text-primary underline" href="/#pricing">pricing section</Link>{" "}
-              lists our monthly paid plans in Indian rupees per workspace.
-              Check the total and any applicable taxes on your payment request
-              before paying. Our{" "}
+              lists our paid plans in Indian rupees per workspace. The payment
+              request confirms your workspace, the billing period, any
+              applicable taxes, and the total before you pay. If you opt in to
+              automatic renewal, we disclose the renewal amount and schedule
+              before you authorise it. Our{" "}
               <Link className="text-primary underline" href="/refund-policy">Refund and Cancellation Policy</Link>{" "}
               and{" "}
               <Link className="text-primary underline" href="/shipping-policy">Shipping and Delivery Policy</Link>{" "}

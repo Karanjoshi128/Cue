@@ -30,6 +30,9 @@ import { ConnectorSettings } from "@/components/connector-settings";
 import { connectedApps } from "@/lib/connector/oauth";
 import { requestOrigin } from "@/lib/connector/origin";
 import { MCP_PATH } from "@/lib/connector/config";
+import { BillingPanel, type BillingSummary } from "@/components/billing-panel";
+import { currentSubscription } from "@/lib/billing";
+import { paymentsConfigured } from "@/lib/razorpay";
 
 export const dynamic = "force-dynamic";
 
@@ -77,6 +80,16 @@ export default async function SettingsPage() {
   ]);
   // The tier belongs to the workspace in view, not to the person.
   const plan = workspace ? PLANS[workspace.plan] : null;
+  const sub = workspace ? await currentSubscription(workspace.id) : null;
+  const billing: BillingSummary | null = sub
+    ? {
+        plan: PLANS[sub.plan].label,
+        period: sub.period,
+        status: sub.status,
+        currentEnd: sub.currentEnd?.toISOString() ?? null,
+        cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
+      }
+    : null;
 
   const sections = [
     { id: "account", label: "Account" },
@@ -180,7 +193,9 @@ export default async function SettingsPage() {
             title="Plan and usage"
             description={
               plan
-                ? `Your workspace is on the ${plan.label} plan. To change it, contact Cue support.`
+                ? billing
+                  ? `Your workspace is on the ${plan.label} plan.`
+                  : `Your workspace is on the ${plan.label} plan. To change it, contact Cue support.`
                 : "Your workspace's plan and how much of it is used."
             }
           >
@@ -204,6 +219,11 @@ export default async function SettingsPage() {
                 })}
               </dl>
             )}
+            <BillingPanel
+              billing={billing}
+              canManage={isAdmin}
+              canUpgrade={workspace?.plan === "FREE" && paymentsConfigured()}
+            />
           </Section>
 
           <Section

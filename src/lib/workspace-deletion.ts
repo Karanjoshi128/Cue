@@ -3,6 +3,7 @@ import { audit } from "@/lib/admin-guard";
 import { isPlatformAdminEmail } from "@/lib/platform-admin";
 import { cueMediaKey } from "@/lib/storage";
 import { removeUnusedMedia } from "@/lib/media";
+import { cancelWorkspaceSubscriptions } from "@/lib/billing";
 
 // Deleting a workspace from /admin. "Delete" schedules it DELETE_AFTER_DAYS
 // out: it's suspended meanwhile (members locked out, API refused, nothing
@@ -26,6 +27,10 @@ export async function purgeWorkspace(workspaceId: string) {
     where: { id: workspaceId },
     select: { id: true, name: true },
   });
+  // Stop any paid plan first. If Razorpay refuses, this throws and the
+  // workspace stays (the hourly clean-up retries): never delete a workspace
+  // that is still being charged.
+  await cancelWorkspaceSubscriptions(ws.id);
   // Every object it kept in Cue's own bucket, whichever host it was served from.
   const media = await prisma.mediaAsset.findMany({
     where: { post: { client: { workspaceId: ws.id } } },

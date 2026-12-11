@@ -14,9 +14,10 @@ import {
 import { AccountCta, NavAccount } from "@/components/landing/landing-account";
 import { SeeItWorking } from "@/components/landing/see-it-working";
 import { CalendarScreen } from "@/components/landing/calendar-screen";
+import { PricingTable } from "@/components/landing/pricing-table";
 import { FooterWordmark } from "@/components/landing/footer-wordmark";
 import { HeroLogo3D } from "@/components/landing/hero-logo-3d";
-import { LIFT, NUDGE, SPRING, UNDERLINE } from "@/components/landing/hover";
+import { LIFT, SPRING, UNDERLINE } from "@/components/landing/hover";
 import { CONTACT_EMAIL } from "@/components/marketing/site-chrome";
 import { PLANS } from "@/lib/plans";
 import { cn } from "@/lib/utils";
@@ -654,78 +655,19 @@ function Demo() {
 /* ------------------------------------------------------------------ */
 
 const GB = 1024 * 1024 * 1024;
-const PRICE_COLUMNS = ["Clients", "Teammates", "Posts a month", "Media"] as const;
-
-function planNumbers(key: "FREE" | "PRO" | "AGENCY") {
-  const l = PLANS[key].limits;
-  return [
-    String(l.clients),
-    String(l.members),
-    (l.postsPerMonth ?? 0).toLocaleString("en-IN"),
-    `${Math.round((l.storageBytes ?? 0) / GB)} GB`,
-  ];
-}
-
-const PRICE_ROWS = [
-  {
-    key: "FREE" as const,
-    name: "Free",
-    price: (
-      <>
-        <b className="text-foreground text-[17px] font-bold">₹0</b> forever, no card
-      </>
-    ),
-    blurb: "For trying Cue with a couple of clients.",
-  },
-  {
-    key: "PRO" as const,
-    name: "Pro",
-    price: <><b className="text-[17px] font-bold">₹1,499</b> / month</>,
-    blurb: "For a growing agency desk.",
-  },
-  {
-    key: "AGENCY" as const,
-    name: "Agency",
-    price: <><b className="text-foreground text-[17px] font-bold">₹4,999</b> / month</>,
-    blurb: "For a full roster and a full team.",
-  },
-];
-
-/** Columns of the price list on wide screens. */
-const PRICE_GRID = "lg:grid lg:grid-cols-[300px_140px_150px_180px_180px_1fr] lg:items-center";
-
-function PlanButton({ plan }: { plan: "FREE" | "PRO" | "AGENCY" }) {
-  const base = cn("group/btn inline-flex items-center gap-2.5 rounded-full px-[22px] py-4 text-base font-bold whitespace-nowrap", LIFT);
-  if (plan === "FREE") {
-    return (
-      <AccountCta
-        className={cn(base, "bg-foreground text-background hover:shadow-[0_12px_28px_-12px_rgb(0_0_0/0.45)]")}
-        label={
-          <>
-            Start free <ArrowRight className={cn("inline size-[18px]", NUDGE)} />
-          </>
-        }
-      />
-    );
-  }
-  return (
-    <a
-      href={`mailto:${SALES_EMAIL}?subject=${encodeURIComponent(`Cue ${PLANS[plan].label}`)}`}
-      className={cn(
-        base,
-        plan === "PRO"
-          ? "bg-white text-[#5b4bdb] hover:shadow-[0_12px_28px_-10px_rgb(31_20_120/0.6)]"
-          : "border-foreground text-foreground hover:bg-foreground hover:text-background border-[1.5px]",
-      )}
-    >
-      Talk to us <ArrowRight className={cn("size-[18px]", NUDGE)} />
-    </a>
-  );
+function planLimits(plan: "FREE" | "PRO" | "AGENCY") {
+  const limits = PLANS[plan].limits;
+  return {
+    clients: limits.clients ?? 0,
+    members: limits.members ?? 0,
+    posts: (limits.postsPerMonth ?? 0).toLocaleString("en-IN"),
+    media: `${Math.round((limits.storageBytes ?? 0) / GB)} GB`,
+  };
 }
 
 function Pricing() {
   return (
-    <section id="pricing" className="bg-[#fff8f2] dark:bg-background scroll-mt-4 px-5 py-24 sm:px-8 sm:py-[120px]">
+    <section id="pricing" className="bg-[#fff8f2] dark:bg-[#0d0c13] scroll-mt-4 px-5 py-24 sm:px-8 sm:py-[120px]">
       <div className="mx-auto max-w-[1200px]">
         <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
           <h2 className={cn(DISPLAY, "text-[clamp(3rem,9vw,6.5rem)] leading-[0.96] tracking-[-0.04em]")}>
@@ -734,7 +676,7 @@ function Pricing() {
           </h2>
           <div className="flex flex-col items-start gap-[18px] lg:w-[380px] lg:pb-2.5">
             <p className="text-muted-foreground text-[19px] leading-[1.45]">
-              Prices are per workspace. Plans differ only in size. Every feature is in every plan, from the first day.
+              Prices are per workspace. Choose the plan that fits your client roster.
             </p>
             <p className="bg-card flex items-center gap-2 rounded-full border border-[#e8dcd2] px-4 py-2.5 text-[15px] font-medium dark:border-border">
               <CheckDot className="size-5 bg-[#1e9e72] text-white" />
@@ -743,72 +685,11 @@ function Pricing() {
           </div>
         </div>
 
-        <div className="mt-14">
-          <div className={cn("hidden px-8 pb-3.5", PRICE_GRID)}>
-            <span className="text-muted-foreground text-xs font-bold tracking-[0.1em] uppercase">Plan</span>
-            {PRICE_COLUMNS.map((c) => (
-              <span key={c} className="text-muted-foreground text-xs font-bold tracking-[0.1em] uppercase">
-                {c}
-              </span>
-            ))}
-          </div>
-          <div className="bg-foreground h-0.5" />
-          {PRICE_ROWS.map((row) => {
-            const pro = row.key === "PRO";
-            const numbers = planNumbers(row.key);
-            return (
-              <div
-                key={row.key}
-                className={cn(
-                  "relative px-6 py-8 sm:px-8 lg:py-[34px]",
-                  PRICE_GRID,
-                  // Pro lifts towards the visitor; the other two light up softly.
-                  pro
-                    ? "group/pro my-4 rounded-[28px] bg-[#6d5bff] text-white drop-shadow-[0_20px_24px_rgb(109_91_255/0.28)] transition-[translate,filter] duration-300 ease-out hover:drop-shadow-[0_28px_34px_rgb(109_91_255/0.42)] motion-safe:hover:-translate-y-1 lg:my-0"
-                    : "rounded-[28px] transition-colors duration-200 hover:bg-foreground/[0.035]",
-                )}
-              >
-                {pro && (
-                  // Tilts the other way while the Pro card is hovered or a
-                  // button in it has focus.
-                  <span
-                    className={cn(
-                      "absolute -top-[14px] left-5 rotate-6 rounded-full bg-[#ff9a76] px-4 py-2 text-sm font-bold text-[#4a1a10] transition-transform duration-500 motion-safe:group-hover/pro:-rotate-6 motion-safe:group-focus-within/pro:-rotate-6",
-                      SPRING,
-                    )}
-                  >
-                    Recommended
-                  </span>
-                )}
-                <div className="flex flex-col gap-1.5">
-                  <h3 className={cn(DISPLAY, "text-[4rem] leading-none tracking-[-0.03em]")}>{row.name}</h3>
-                  <p className={cn("text-[15px]", pro ? "text-white" : "text-muted-foreground")}>{row.price}</p>
-                  <p className={cn("text-[15px]", pro ? "text-white/80" : "text-muted-foreground")}>{row.blurb}</p>
-                </div>
-                {/* Phones: the four limits as a labelled grid. */}
-                <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 lg:contents">
-                  {numbers.map((n, i) => (
-                    <div key={PRICE_COLUMNS[i]} className="lg:contents">
-                      <dt
-                        className={cn(
-                          "text-xs font-bold tracking-[0.1em] uppercase lg:hidden",
-                          pro ? "text-white/75" : "text-muted-foreground",
-                        )}
-                      >
-                        {PRICE_COLUMNS[i]}
-                      </dt>
-                      <dd className="font-display text-[2rem] font-bold tracking-[-0.02em] lg:text-5xl">{n}</dd>
-                    </div>
-                  ))}
-                </dl>
-                <div className="mt-6 lg:mt-0 lg:flex lg:justify-end">
-                  <PlanButton plan={row.key} />
-                </div>
-              </div>
-            );
-          })}
-          <div className="bg-foreground h-0.5" />
-        </div>
+        <PricingTable
+          limits={{ FREE: planLimits("FREE"), PRO: planLimits("PRO"), AGENCY: planLimits("AGENCY") }}
+          previewCheckout={process.env.NODE_ENV === "development" && !process.env.RAZORPAY_KEY_ID}
+          turnstileSiteKey={process.env.TURNSTILE_SITE_KEY}
+        />
 
         <div className="mt-14 flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
           <p className="font-display text-muted-foreground max-w-[820px] text-[clamp(1.5rem,3.4vw,2.125rem)] leading-[1.25] font-bold tracking-[-0.01em]">
@@ -875,6 +756,7 @@ const FOOTER_COLUMNS: { title: string; links: { href: string; label: string }[] 
   {
     title: "Company",
     links: [
+      { href: "/about", label: "About Cue" },
       { href: "/help", label: "Help centre" },
       { href: "/contact", label: "Contact us" },
       { href: "/privacy", label: "Privacy" },

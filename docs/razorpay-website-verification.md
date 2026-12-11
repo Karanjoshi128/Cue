@@ -38,9 +38,11 @@ Pro and Agency are sold as Razorpay Subscriptions that renew every month or year
 | API client, signatures, price check | `src/lib/razorpay.ts` |
 | Plan follows the subscription | `src/lib/billing.ts` |
 | Checkout, confirm, cancel auto-renew | `src/lib/billing-actions.ts` |
+| Pay first, sign in after (not signed in) | `src/lib/guest-checkout.ts` |
+| Checkout popup | `src/components/landing/pricing-checkout.tsx` |
 | Webhook | `src/app/api/webhooks/razorpay/route.ts` |
 | Settings → Plan and usage | `src/components/billing-panel.tsx` |
-| Table | `prisma/manual/2026-12-11-razorpay-subscriptions.sql` |
+| Tables | `prisma/manual/2026-12-11-razorpay-subscriptions.sql`, `prisma/manual/2026-12-11-guest-checkout.sql` |
 | Plans | `scripts/razorpay-plans.mts` |
 | Checks | `scripts/e2e-billing.ts` |
 
@@ -54,6 +56,14 @@ Rules the code follows:
 - Deleting a workspace for good cancels its subscription first. If Razorpay refuses, the deletion waits for the next hourly run.
 - Checkout is hidden (the popup falls back to the email request) until the keys, the webhook secret and all four plan ids are set.
 
+How the popup gets people to Razorpay with the fewest steps:
+
+- **Signed in, admin of one workspace:** "Get Pro" opens Razorpay straight away. The period comes from the pricing table's Monthly/Annual switch.
+- **Signed in, admin of several:** the popup asks which workspace, then Pay.
+- **Signed in, admin of none:** they name a workspace in the popup; it's made, then Razorpay opens.
+- **Not signed in (pay first):** they give an email and a workspace name, then pay. Nothing is created until Razorpay confirms the payment (browser callback or webhook, whichever comes first, once). Then Cue makes the workspace on the paid plan, makes that email its admin and sends a welcome email. They sign in later with the usual code, which is where the inbox is proved theirs. An email that already has an account gets the new workspace added to it (shown in the workspace menu); checkout never says whether an email is registered.
+- Pay first checks the address can receive mail (DNS), refuses throwaway inboxes, suggests fixes for common typos (gmial.com), and limits starts to 6 per IP and 4 per email an hour. Set `TURNSTILE_SECRET_KEY` to also require the Turnstile check.
+
 ### Server environment
 
 All in `/srv/cue/shared/.env` on the VM. Live keys are IP-whitelisted to the VM.
@@ -66,6 +76,8 @@ RAZORPAY_PLAN_PRO_MONTHLY=
 RAZORPAY_PLAN_PRO_ANNUAL=
 RAZORPAY_PLAN_AGENCY_MONTHLY=
 RAZORPAY_PLAN_AGENCY_ANNUAL=
+# Optional: Turnstile check on pay-first checkout (Cloudflare secret key).
+TURNSTILE_SECRET_KEY=
 ```
 
 ### Go-live order

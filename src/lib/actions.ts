@@ -14,7 +14,12 @@ import { ApiError, generateApiKey } from "@/lib/api";
 import type { ActionResult } from "@/lib/action-result";
 import { toResult } from "@/lib/to-result";
 import { encrypt } from "@/lib/crypto";
-import { limitProblem, SIGNUP_PLAN, workspaceHasFeature } from "@/lib/plans";
+import { limitProblem, workspaceHasFeature } from "@/lib/plans";
+import {
+  BANNED_MESSAGE,
+  createWorkspaceForSignedInUser,
+  workspaceNameSchema,
+} from "@/lib/workspace-create";
 import { isPublishingPaused, PAUSED_MESSAGE } from "@/lib/platform-settings";
 import { deleteObject, makeTarget, settingsFromConfig } from "@/lib/storage";
 import { removeUnusedMediaAfterResponse } from "@/lib/media";
@@ -61,10 +66,6 @@ const roleSchema = z.enum(["ADMIN", "MANAGER"]);
 // Workspace
 // ---------------------------------------------------------------------------
 
-const workspaceNameSchema = z.string().trim().min(1).max(60);
-const MAX_ADMIN_WORKSPACES = 10;
-const BANNED_MESSAGE = "This account has been suspended. Contact Cue support.";
-
 /** A different workspace's client ids mean nothing here: drop the client scope. */
 async function resetClientScope() {
   (await cookies()).set(SCOPE_COOKIE, "all", {
@@ -80,37 +81,7 @@ async function resetClientScope() {
  * somewhere come from the workspace switcher's "Create a workspace".
  */
 export async function createWorkspace(name: string) {
-  const { email, viewAs, blocked } = await getAuth();
-  if (!email) throw new Error("UNAUTHENTICATED");
-  if (viewAs) throw new Error("Exit view mode first.");
-  if (blocked?.kind === "banned") throw new Error(BANNED_MESSAGE);
-  const wsName = workspaceNameSchema.parse(name);
-  // Each workspace comes with its own allowances (invite emails, storage,
-  // posts), so how many one person can run is capped.
-  const adminOf = await prisma.membership.count({ where: { user: { email }, role: "ADMIN" } });
-  if (adminOf >= MAX_ADMIN_WORKSPACES) {
-    throw new Error(
-      `You're already an admin of ${MAX_ADMIN_WORKSPACES} workspaces. Contact Cue support to add more.`,
-    );
-  }
-
-  await prisma.$transaction(async (tx) => {
-    // A new workspace is a new account: it starts on the sign-up tier.
-    const ws = await tx.workspace.create({ data: { name: wsName, plan: SIGNUP_PLAN } });
-    const existing = await tx.user.findUnique({ where: { email } });
-    const user = existing
-      ? await tx.user.update({
-          where: { id: existing.id },
-          data: { workspaceId: ws.id, role: "ADMIN" },
-        })
-      : await tx.user.create({
-          data: { email, name: email.split("@")[0], role: "ADMIN", workspaceId: ws.id },
-        });
-    await tx.membership.create({
-      data: { userId: user.id, workspaceId: ws.id, role: "ADMIN" },
-    });
-  });
-  await resetClientScope();
+  await createWorkspaceForSignedInUser(name);
   redirect("/dashboard");
 }
 

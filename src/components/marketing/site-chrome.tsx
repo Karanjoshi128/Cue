@@ -9,7 +9,7 @@ export const CUE_OPERATOR = "Karan Joshi";
 const NAV = [
   { href: "/#how", label: "How it works" },
   { href: "/#demo", label: "Demo" },
-  { href: "/#pricing", label: "Pricing" },
+  { href: "/pricing", label: "Pricing" },
   { href: "/help", label: "Help" },
 ];
 
@@ -58,7 +58,7 @@ export function SiteFooter() {
           links={[
             { href: "/#how", label: "How it works" },
             { href: "/#demo", label: "Demo" },
-            { href: "/#pricing", label: "Pricing" },
+            { href: "/pricing", label: "Pricing" },
             { href: "/help", label: "Help centre" },
             { href: "/login", label: "Sign in" },
           ]}

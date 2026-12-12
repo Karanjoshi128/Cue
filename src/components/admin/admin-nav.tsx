@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   Activity,
   Building2,
+  ChartLine,
   HardDrive,
   IndianRupee,
   KeyRound,
@@ -23,6 +24,7 @@ import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 
 export const ADMIN_NAV = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
+  { href: "/admin/analytics", label: "Analytics", icon: ChartLine },
   { href: "/admin/workspaces", label: "Workspaces", icon: Building2 },
   { href: "/admin/users", label: "Users", icon: Users },
   { href: "/admin/accounts", label: "Accounts", icon: Plug },

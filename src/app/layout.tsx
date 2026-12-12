@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { TimezoneSync } from "@/components/timezone-sync";
 import { WebAnalytics } from "@/components/web-analytics";
 import { GoogleAnalytics } from "@/components/google-analytics";
+import { SiteTracker } from "@/components/site-tracker";
 import { getSiteTheme } from "@/lib/site-theme-server";
 import { siteTheme } from "@/lib/site-themes";
 
@@ -76,6 +77,8 @@ export default async function RootLayout({
           <Toaster position="bottom-right" />
         </ThemeProvider>
         <WebAnalytics />
+        {/* Cue's own cookie-free page analytics (public pages only; /admin/analytics). */}
+        <SiteTracker />
         {process.env.NODE_ENV === "production" && metadataBase.origin === "https://trycue.space" && (
           <GoogleAnalytics />
         )}

@@ -1031,3 +1031,55 @@ model MailerSettings {
   updatedBy     String?
   updatedAt     DateTime @updatedAt
 }
+
+// ---------------------------------------------------------------------------
+// Site analytics (src/lib/site-analytics): visits to the public marketing
+// pages, from Cue's own cookie-free tracker. No IP address or user agent is
+// stored; visitorHash rotates daily, so nobody is followed across days.
+// ---------------------------------------------------------------------------
+
+// One visit: a browser tab's pages until it closes or sits idle for 30 minutes.
+model SiteVisit {
+  id             String         @id @default(cuid())
+  key            String         @unique // the tab's random visit id (sessionStorage)
+  // Hash of the day, IP and user agent, keyed with a server secret: counts
+  // unique visitors per day, and changes every day.
+  visitorHash    String
+  startedAt      DateTime       @default(now())
+  lastSeenAt     DateTime       @default(now())
+  pageviews      Int            @default(0)
+  engagedSeconds Int            @default(0)
+  landingPath    String
+  exitPath       String?
+  currentPath    String?
+  referrer       String? // host and path of the page before, never its query
+  source         String // google, instagram, chatgpt, direct, or utm_source
+  medium         String // search | social | ai | referral | email | paid | direct, or utm_medium
+  campaign       String?
+  deviceType     String? // mobile | tablet | desktop
+  os             String?
+  browser        String?
+  country        String? // ISO code, from Cloudflare or the browser's time zone
+  language       String?
+
+  pageViews SitePageView[]
+
+  @@index([startedAt])
+  @@index([lastSeenAt])
+  @@index([visitorHash, startedAt])
+}
+
+// One page seen in a visit. The id is made in the browser, so a message
+// delivered twice is stored once.
+model SitePageView {
+  id        String    @id
+  visitId   String
+  visit     SiteVisit @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  path      String
+  seconds   Int       @default(0) // engaged time: tab visible, with input in the last 30 s
+  createdAt DateTime  @default(now())
+
+  @@index([visitId, createdAt])
+  @@index([createdAt])
+  @@index([path, createdAt])
+}

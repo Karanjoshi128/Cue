@@ -296,7 +296,7 @@ export async function confirmCheckout(input: unknown): Promise<ActionResult<Chec
   });
   if (!row || !(await adminWorkspace(row.workspaceId))) return fail(SIGN_IN);
   try {
-    const synced = await syncSubscription(p.razorpay_subscription_id);
+    const synced = await syncSubscription(p.razorpay_subscription_id, undefined, "charge");
     if (!synced) return fail(SIGN_IN);
     const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: row.workspaceId }, select: { name: true } });
     revalidatePath("/settings");

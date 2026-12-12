@@ -141,7 +141,7 @@ export async function completeGuestCheckout(
   if (!pending.fulfilledAt && !isGranting(live.status)) return { kind: "waiting", email: pending.email };
 
   const { made, created } = await fulfil(pending.id);
-  const synced = await syncSubscription(razorpaySubscriptionId, live);
+  const synced = await syncSubscription(razorpaySubscriptionId, live, "charge");
   const plan = PLANS[pending.plan].label;
   if (created) {
     await sendWelcomeEmail({ to: made.email, workspaceName: made.workspaceName, plan, existingAccount: made.existingAccount })

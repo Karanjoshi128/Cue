@@ -102,6 +102,7 @@ export interface RazorpaySubscription {
   id: string;
   plan_id: string;
   status: string;
+  paid_count?: number;
   current_start: number | null;
   current_end: number | null;
   notes: Record<string, string> | unknown[];

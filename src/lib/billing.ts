@@ -1,6 +1,7 @@
 import type { Plan, Subscription } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { audit } from "@/lib/admin-guard";
+import { schedulePurchasePush, type PurchaseSignal } from "@/lib/notify/subscription-purchase";
 import {
   cancelRazorpaySubscription,
   fetchSubscription,
@@ -41,6 +42,7 @@ const fromUnix = (s: number | null | undefined) => (s ? new Date(s * 1000) : nul
 export async function syncSubscription(
   razorpaySubscriptionId: string,
   remote?: RazorpaySubscription,
+  purchaseSignal?: PurchaseSignal,
 ): Promise<Subscription | null> {
   const row = await prisma.subscription.findUnique({ where: { razorpaySubscriptionId } });
   if (!row) return null;
@@ -54,6 +56,7 @@ export async function syncSubscription(
     },
   });
   await applyBilledPlan(row.workspaceId, `Razorpay subscription ${row.razorpaySubscriptionId} is ${live.status}`);
+  if (purchaseSignal) schedulePurchasePush(row, live, purchaseSignal);
   return updated;
 }
 

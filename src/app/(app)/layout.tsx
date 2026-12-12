@@ -83,6 +83,7 @@ export default async function AppLayout({
     // Hidden while viewing a workspace: the shell is showing someone else.
     isPlatformAdmin: !viewAs && isPlatformAdminEmail(email),
     workspaceId: user.workspaceId,
+    workspacePlan: workspace?.plan,
     workspaces: viewAs ? undefined : workspaces,
   };
   const workspaceName = workspace?.name ?? "Workspace";

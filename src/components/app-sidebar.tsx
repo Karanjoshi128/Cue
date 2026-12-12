@@ -63,7 +63,25 @@ export interface ShellUser {
   isPlatformAdmin?: boolean;
   /** The workspace being worked in, and every one they belong to. */
   workspaceId?: string;
+  /** The current workspace's plan (FREE, PRO, AGENCY or UNLIMITED). */
+  workspacePlan?: string;
   workspaces?: { id: string; name: string; role: string; suspended: boolean }[];
+}
+
+/** The current workspace's plan, beside the name in the account menu. */
+function PlanBadge({ plan }: { plan: string }) {
+  const paid = plan === "PRO" || plan === "AGENCY" || plan === "UNLIMITED";
+  return (
+    <span
+      title={`This workspace is on the ${plan.charAt(0) + plan.slice(1).toLowerCase()} plan`}
+      className={cn(
+        "shrink-0 rounded-full px-2 py-0.5 font-mono text-[0.625rem] font-semibold tracking-wider",
+        paid ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
+      )}
+    >
+      {plan}
+    </span>
+  );
 }
 
 async function goToWorkspace(id: string) {
@@ -297,8 +315,11 @@ export function UserMenu({
       <DropdownMenuContent side="top" align="start" className="w-60">
         <DropdownMenuGroup>
           <DropdownMenuLabel className="font-normal">
-            <span className="text-foreground block truncate text-sm font-medium">
-              {user.name || "Signed in"}
+            <span className="flex items-center gap-2">
+              <span className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">
+                {user.name || "Signed in"}
+              </span>
+              {user.workspacePlan && <PlanBadge plan={user.workspacePlan} />}
             </span>
             <span className="block truncate">{user.email}</span>
           </DropdownMenuLabel>

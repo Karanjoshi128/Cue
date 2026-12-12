@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { requirePlatformAdmin } from "@/lib/admin-guard";
 import { getWorkspaceUsage } from "@/lib/plans";
 import { getPlatformSettings } from "@/lib/platform-settings";
+import { getPlanPricesFresh } from "@/lib/plan-prices";
+import { paymentsConfigured } from "@/lib/razorpay";
 import { platformAdminEmails } from "@/lib/platform-admin";
 import { AUDIT_GROUPS, type AuditGroup } from "@/lib/admin-audit";
 import { MAX_ATTEMPTS, staleProcessingWhere } from "@/lib/publish";
@@ -973,4 +975,15 @@ export async function getThemesPage() {
     prisma.adminAuditLog.findFirst({ where: { action: "platform.theme" }, orderBy: { createdAt: "desc" } }),
   ]);
   return { current: settings.siteTheme, lastChange };
+}
+
+export async function getPricingPage() {
+  await requirePlatformAdmin();
+  const [prices, rows, lastChange, refs] = await Promise.all([
+    getPlanPricesFresh(),
+    prisma.planPrice.findMany(),
+    prisma.adminAuditLog.findFirst({ where: { action: "platform.pricing" }, orderBy: { createdAt: "desc" } }),
+    prisma.razorpayPlanRef.findMany({ orderBy: [{ plan: "asc" }, { period: "asc" }, { amountPaise: "asc" }] }),
+  ]);
+  return { prices, rows, lastChange, refs, paymentsOn: paymentsConfigured() };
 }

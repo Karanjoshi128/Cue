@@ -62,6 +62,12 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!p) return json(400, { error: { description: "The id provided does not exist" } });
     return json(200, { id: m[1], period: p.period, interval: 1, item: { amount: p.amount, currency: "INR", name: "x" } });
   }
+  if (method === "POST" && path === "/plans") {
+    const body = JSON.parse(String(init?.body));
+    const id = `plan_made_${++seq}`;
+    plans[id] = { period: body.period, amount: body.item.amount };
+    return json(200, { id, period: body.period, interval: body.interval, item: { ...body.item } });
+  }
   if (method === "POST" && path === "/subscriptions") {
     const body = JSON.parse(String(init?.body));
     const s: FakeSub = { id: `sub_${RUN}_${++seq}`, plan_id: body.plan_id, status: "created", current_start: null, current_end: null, notes: body.notes };
@@ -123,10 +129,13 @@ async function main() {
   };
 
   // --- Prices and configuration ------------------------------------------
-  check("Pro monthly is ₹1,499 a cycle", rz.cycleAmountPaise("PRO", "monthly") === 149900);
-  check("Pro annual is ₹14,388 a cycle", rz.cycleAmountPaise("PRO", "annual") === 1438800);
-  check("Agency monthly is ₹4,999 a cycle", rz.cycleAmountPaise("AGENCY", "monthly") === 499900);
-  check("Agency annual is ₹47,988 a cycle", rz.cycleAmountPaise("AGENCY", "annual") === 4798800);
+  const { STANDARD_PRICES: STD, annualPerMonth } = await import("@/lib/pricing");
+  check("Pro monthly is ₹1,499 a cycle", rz.cycleAmountPaise(STD, "PRO", "monthly") === 149900);
+  check("Pro annual is ₹14,388 a cycle", rz.cycleAmountPaise(STD, "PRO", "annual") === 1438800);
+  check("Agency monthly is ₹4,999 a cycle", rz.cycleAmountPaise(STD, "AGENCY", "monthly") === 499900);
+  check("Agency annual is ₹47,988 a cycle", rz.cycleAmountPaise(STD, "AGENCY", "annual") === 4798800);
+  check("annual is 20% off, never below ₹1", annualPerMonth(1499) === 1199 && annualPerMonth(4999) === 3999 && annualPerMonth(1) === 1);
+  check("₹1 Pro: ₹1 a month, ₹12 a year", rz.cycleAmountPaise({ ...STD, PRO: 1 }, "PRO", "monthly") === 100 && rz.cycleAmountPaise({ ...STD, PRO: 1 }, "PRO", "annual") === 1200);
   check("payments off until all four plan ids are set", !rz.paymentsConfigured());
   Object.assign(process.env, {
     RAZORPAY_PLAN_PRO_MONTHLY: "plan_pro_m",
@@ -136,18 +145,43 @@ async function main() {
   });
   check("payments on with keys and four plan ids", rz.paymentsConfigured());
 
-  await rz.assertPlanMatches("PRO", "monthly", "plan_pro_m").then(
+  await rz.assertPlanMatches("PRO", "monthly", "plan_pro_m", 149900).then(
     () => check("matching plan accepted", true),
     (e) => check("matching plan accepted", false, String(e)),
   );
-  await rz.assertPlanMatches("PRO", "monthly", "plan_wrong").then(
+  await rz.assertPlanMatches("PRO", "monthly", "plan_wrong", 149900).then(
     () => check("plan with the wrong price refused", false),
     () => check("plan with the wrong price refused", true),
   );
-  await rz.assertPlanMatches("PRO", "monthly", "plan_pro_y").then(
+  await rz.assertPlanMatches("PRO", "monthly", "plan_pro_y", 149900).then(
     () => check("plan with the wrong cycle refused", false),
     () => check("plan with the wrong cycle refused", true),
   );
+
+  // --- Plans for prices set in the admin panel ----------------------------
+  await prisma.razorpayPlanRef.deleteMany({});
+  const posts = () => calls.filter((c) => c === "POST /plans").length;
+  check("standard price sells on the env plan", (await rz.checkoutPlanId(STD, "PRO", "monthly")) === "plan_pro_m");
+  check("standard annual sells on the env plan", (await rz.checkoutPlanId(STD, "PRO", "annual")) === "plan_pro_y");
+  check("no plan made for the standard price", posts() === 0);
+  const oneRupee = { ...STD, PRO: 1 };
+  const m1 = await rz.checkoutPlanId(oneRupee, "PRO", "monthly");
+  const y1 = await rz.checkoutPlanId(oneRupee, "PRO", "annual");
+  check("₹1 makes a new monthly plan at 100 paise", m1 !== "plan_pro_m" && plans[m1]?.amount === 100 && plans[m1]?.period === "monthly", plans[m1]);
+  check("₹1 makes a new yearly plan at 1200 paise", plans[y1]?.amount === 1200 && plans[y1]?.period === "yearly", plans[y1]);
+  check("two plans made", posts() === 2, posts());
+  check("₹1 again reuses its plan", (await rz.checkoutPlanId(oneRupee, "PRO", "monthly")) === m1 && posts() === 2);
+  check("back to standard reuses the env plan", (await rz.checkoutPlanId(STD, "PRO", "monthly")) === "plan_pro_m" && posts() === 2);
+  check("Agency untouched by Pro's price", (await rz.checkoutPlanId(oneRupee, "AGENCY", "monthly")) === "plan_agency_m");
+  check("plans remembered", (await prisma.razorpayPlanRef.count()) === 5, await prisma.razorpayPlanRef.count());
+  const both = await Promise.all([rz.checkoutPlanId({ ...STD, PRO: 7 }, "PRO", "monthly"), rz.checkoutPlanId({ ...STD, PRO: 7 }, "PRO", "monthly")]);
+  check("two checkouts at once agree on one plan", both[0] === both[1], both);
+  failNext = true;
+  await rz.checkoutPlanId({ ...STD, PRO: 9 }, "PRO", "monthly").then(
+    () => check("Razorpay down: no plan id", false),
+    () => check("Razorpay down: no plan id", true),
+  );
+  check("nothing remembered when Razorpay fails", !(await prisma.razorpayPlanRef.findFirst({ where: { amountPaise: 900 } })));
 
   // --- Signatures --------------------------------------------------------
   const sig = crypto.createHmac("sha256", SECRET).update("pay_1|sub_1").digest("hex");

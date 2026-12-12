@@ -131,6 +131,8 @@ export function describeAudit(a: AuditLike): { title: string; detail: string | n
       return { title: "Removed the banner", detail: null };
     case "platform.theme":
       return { title: "Changed the site theme", detail: themeName(d.theme) };
+    case "platform.pricing":
+      return { title: "Changed plan prices", detail: priceChanges(d) };
   }
   if (a.action.startsWith("export.")) {
     return { title: `Exported ${a.action.slice(7).replace(/_/g, " ")} as CSV`, detail: plural(d.rows, "row") };
@@ -141,4 +143,15 @@ export function describeAudit(a: AuditLike): { title: string; detail: string | n
     return { title: `Mailer: ${what}`, detail: str(d.name) ?? str(d.email) ?? str(d.to) };
   }
   return { title: a.action, detail: null };
+}
+
+/** "Pro ₹1,499 → ₹1" from a platform.pricing entry's details. */
+function priceChanges(d: Record<string, unknown>): string | null {
+  const names: Record<string, string> = { PRO: "Pro", AGENCY: "Agency" };
+  const parts = Object.entries(d).flatMap(([plan, v]) => {
+    const c = v as { from?: unknown; to?: unknown } | null;
+    if (!names[plan] || typeof c?.from !== "number" || typeof c?.to !== "number") return [];
+    return [`${names[plan]} ₹${c.from.toLocaleString("en-IN")} to ₹${c.to.toLocaleString("en-IN")}`];
+  });
+  return parts.length ? parts.join(", ") : null;
 }

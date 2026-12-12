@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   Building2,
   HardDrive,
+  IndianRupee,
   KeyRound,
   LayoutDashboard,
   Mail,
@@ -29,6 +30,7 @@ export const ADMIN_NAV = [
   ...(OWN_STORAGE_ENABLED ? [{ href: "/admin/storage", label: "Storage", icon: HardDrive }] : []),
   { href: "/admin/audit", label: "Audit log", icon: ScrollText },
   { href: "/admin/themes", label: "Themes", icon: Palette },
+  { href: "/admin/pricing", label: "Pricing", icon: IndianRupee },
   { href: "/admin/mailer", label: "Mailer", icon: Mail },
   { href: "/admin/platform", label: "Platform", icon: SlidersHorizontal },
 ];

@@ -20,6 +20,7 @@ import { HeroLogo3D } from "@/components/landing/hero-logo-3d";
 import { LIFT, SPRING, UNDERLINE } from "@/components/landing/hover";
 import { CONTACT_EMAIL } from "@/components/marketing/site-chrome";
 import { PLANS } from "@/lib/plans";
+import { getPlanPrices } from "@/lib/plan-prices";
 import { cn } from "@/lib/utils";
 
 // Public marketing home, from the Figma "Landing · Poster (full)" design.
@@ -665,7 +666,8 @@ function planLimits(plan: "FREE" | "PRO" | "AGENCY") {
   };
 }
 
-function Pricing() {
+async function Pricing() {
+  const prices = await getPlanPrices();
   return (
     <section id="pricing" className="bg-[#fff8f2] dark:bg-[#0d0c13] scroll-mt-4 px-5 py-24 sm:px-8 sm:py-[120px]">
       <div className="mx-auto max-w-[1200px]">
@@ -687,6 +689,7 @@ function Pricing() {
 
         <PricingTable
           limits={{ FREE: planLimits("FREE"), PRO: planLimits("PRO"), AGENCY: planLimits("AGENCY") }}
+          prices={prices}
           previewCheckout={process.env.NODE_ENV === "development" && !process.env.RAZORPAY_KEY_ID}
           turnstileSiteKey={process.env.TURNSTILE_SITE_KEY}
         />

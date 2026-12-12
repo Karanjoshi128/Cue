@@ -19,7 +19,16 @@ import {
   type CheckoutStart,
 } from "@/lib/billing-actions";
 import type { ActionResult } from "@/lib/action-result";
-import { BILLING_PERIODS, formatRupees, PRICING, type BillingPeriod, type PaidPricingPlan } from "@/lib/pricing";
+import {
+  BILLING_PERIODS,
+  cycleRupees,
+  formatRupees,
+  priceFor,
+  PRICING,
+  type BillingPeriod,
+  type PaidPricingPlan,
+  type PlanPrices,
+} from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 
 type Account = Awaited<ReturnType<typeof getCheckoutAccount>>;
@@ -105,12 +114,15 @@ const DEMO_WORKSPACES = [
 
 export function PricingCheckout({
   plan,
+  prices,
   initialPeriod,
   preview,
   turnstileSiteKey,
   onPayingChange,
 }: {
   plan: PaidPricingPlan;
+  /** Live monthly prices (set in the admin panel). */
+  prices: PlanPrices;
   initialPeriod: BillingPeriod;
   preview: boolean;
   turnstileSiteKey?: string;
@@ -162,7 +174,7 @@ export function PricingCheckout({
 
   const pricing = PRICING[plan];
   const annual = period === "annual";
-  const total = pricing[period] * (annual ? 12 : 1);
+  const total = cycleRupees(prices, plan, period);
   const workspaces = preview
     ? (demoWorkspace ? [{ id: "new", name: demoWorkspace }] : DEMO_WORKSPACES)
     : account?.kind === "signed-in" ? account.workspaces : [];
@@ -290,7 +302,7 @@ export function PricingCheckout({
             <p className="text-sm text-muted-foreground">{preview ? "Due today in preview" : "Plan price in INR"}</p>
             <p className="mt-1 font-display text-3xl font-extrabold tracking-tight">{formatRupees(total)}</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              {annual ? `${formatRupees(pricing.annual)} per month equivalent. Billed yearly.` : "Billed monthly."}
+              {annual ? `${formatRupees(priceFor(prices, plan, "annual"))} per month equivalent. Billed yearly.` : "Billed monthly."}
             </p>
           </div>
 

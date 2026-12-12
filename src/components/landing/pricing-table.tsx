@@ -6,7 +6,16 @@ import { AccountCta } from "@/components/landing/landing-account";
 import { PricingCheckout, prefetchCheckout } from "@/components/landing/pricing-checkout";
 import { LIFT, NUDGE, SPRING } from "@/components/landing/hover";
 import { Dialog, DialogTrigger } from "@/components/ui/dialog";
-import { BILLING_PERIODS, formatRupees, PRICING, type BillingPeriod, type PaidPricingPlan, type PricingPlan } from "@/lib/pricing";
+import {
+  BILLING_PERIODS,
+  formatRupees,
+  priceFor,
+  PRICING,
+  type BillingPeriod,
+  type PaidPricingPlan,
+  type PlanPrices,
+  type PricingPlan,
+} from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 
 const PLANS = ["FREE", "PRO", "AGENCY"] as const;
@@ -24,10 +33,13 @@ export type PricingLimits = {
 
 export function PricingTable({
   limits,
+  prices,
   previewCheckout,
   turnstileSiteKey,
 }: {
   limits: Record<PricingPlan, PricingLimits>;
+  /** Live monthly prices (set in the admin panel). */
+  prices: PlanPrices;
   previewCheckout: boolean;
   turnstileSiteKey?: string;
 }) {
@@ -85,7 +97,7 @@ export function PricingTable({
           const numbers = [capacity.clients, capacity.members, capacity.posts, capacity.media];
           const highlighted = plan === "PRO";
           const muted = highlighted ? "text-white/95" : "text-muted-foreground";
-          const price = row[period];
+          const price = priceFor(prices, plan, period);
           const perClient = Math.round(price / capacity.clients);
           const label = plan === "FREE" ? "Start for free" : `Get ${row.name}`;
           const button = <>{label}<ArrowRight aria-hidden className={cn("size-[18px]", NUDGE)} /></>;
@@ -193,6 +205,7 @@ export function PricingTable({
     {checkout && (
       <PricingCheckout
         plan={checkout.plan}
+        prices={prices}
         initialPeriod={checkout.period}
         preview={previewCheckout}
         onPayingChange={setPaying}

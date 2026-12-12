@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { PRICING, type BillingPeriod, type PaidPricingPlan } from "@/lib/pricing";
+import { prisma } from "@/lib/prisma";
+import { cycleRupees, PRICING, type BillingPeriod, type PaidPricingPlan, type PlanPrices } from "@/lib/pricing";
 
 // Server-only Razorpay API client for subscriptions. Keys live in the server
 // env (never NEXT_PUBLIC_*): the key id goes to the browser per checkout, the
@@ -9,6 +10,9 @@ import { PRICING, type BillingPeriod, type PaidPricingPlan } from "@/lib/pricing
 //   RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET   API key pair
 //   RAZORPAY_WEBHOOK_SECRET                 the secret set on the dashboard webhook
 //   RAZORPAY_PLAN_PRO_MONTHLY ...           plan ids from scripts/razorpay-plans.ts
+//                                           (the standard prices; a price set in
+//                                           the admin panel gets its own plan,
+//                                           see checkoutPlanId)
 
 const API = "https://api.razorpay.com/v1";
 const TIMEOUT_MS = 15_000;
@@ -21,10 +25,9 @@ const PLAN_ENV: Record<PaidPricingPlan, Record<BillingPeriod, string>> = {
 /** How many renewals a subscription allows before Razorpay ends it (10 years). */
 export const TOTAL_COUNT: Record<BillingPeriod, number> = { monthly: 120, annual: 10 };
 
-/** What a plan charges per billing cycle, in paise. */
-export function cycleAmountPaise(plan: PaidPricingPlan, period: BillingPeriod): number {
-  const perMonth = PRICING[plan][period];
-  return perMonth * (period === "annual" ? 12 : 1) * 100;
+/** What a plan charges per billing cycle at these prices, in paise. */
+export function cycleAmountPaise(prices: PlanPrices, plan: PaidPricingPlan, period: BillingPeriod): number {
+  return cycleRupees(prices, plan, period) * 100;
 }
 
 export function razorpayPlanId(plan: PaidPricingPlan, period: BillingPeriod): string | undefined {
@@ -107,18 +110,82 @@ export interface RazorpaySubscription {
 const checkedPlans = new Map<string, true>();
 
 /**
- * Refuses a plan id whose price or cycle doesn't match the published pricing,
- * so a wrong env value can never charge a customer the wrong amount.
- * Remembered per process once it matches.
+ * Refuses a plan id whose price or cycle isn't what Cue means to charge, so a
+ * wrong env value can never charge a customer the wrong amount. Remembered per
+ * process once it matches.
  */
-export async function assertPlanMatches(plan: PaidPricingPlan, period: BillingPeriod, planId: string) {
-  if (checkedPlans.has(planId)) return;
+export async function assertPlanMatches(plan: PaidPricingPlan, period: BillingPeriod, planId: string, amountPaise: number) {
+  const key = `${planId}:${amountPaise}`;
+  if (checkedPlans.has(key)) return;
   const p = await call<RazorpayPlan>("GET", `/plans/${encodeURIComponent(planId)}`);
-  const want = { period: period === "annual" ? "yearly" : "monthly", amount: cycleAmountPaise(plan, period) };
-  if (p.period !== want.period || p.interval !== 1 || p.item.amount !== want.amount || p.item.currency !== "INR") {
+  if (!planMatches(p, period, amountPaise)) {
     throw new Error(`Razorpay plan ${planId} doesn't match Cue ${PRICING[plan].name} ${period}.`);
   }
-  checkedPlans.set(planId, true);
+  checkedPlans.set(key, true);
+}
+
+function planMatches(p: RazorpayPlan, period: BillingPeriod, amountPaise: number): boolean {
+  return (
+    p.period === (period === "annual" ? "yearly" : "monthly") &&
+    p.interval === 1 &&
+    p.item.amount === amountPaise &&
+    p.item.currency === "INR"
+  );
+}
+
+function createPlan(plan: PaidPricingPlan, period: BillingPeriod, amountPaise: number) {
+  const name = PRICING[plan].name;
+  const cycle = period === "annual" ? "yearly" : "monthly";
+  return call<RazorpayPlan>("POST", "/plans", {
+    period: cycle,
+    interval: 1,
+    item: {
+      name: `Cue ${name} (${cycle})`,
+      amount: amountPaise,
+      currency: "INR",
+      description: `Cue ${name}, one workspace, billed ${cycle}`,
+    },
+    notes: { cue_plan: `${plan}_${period}`, cue_amount_paise: String(amountPaise) },
+  });
+}
+
+/**
+ * The Razorpay plan to sell a plan on at these prices. Razorpay plans can't
+ * change their amount, so each price has its own plan: the one in the env for
+ * the standard price, one Cue created earlier for that price, or a new one
+ * (made here and remembered in RazorpayPlanRef).
+ */
+export async function checkoutPlanId(prices: PlanPrices, plan: PaidPricingPlan, period: BillingPeriod): Promise<string> {
+  const amountPaise = cycleAmountPaise(prices, plan, period);
+  const where = { plan_period_amountPaise: { plan, period, amountPaise } };
+  const known = await prisma.razorpayPlanRef.findUnique({ where });
+  if (known) {
+    await assertPlanMatches(plan, period, known.razorpayPlanId, amountPaise);
+    return known.razorpayPlanId;
+  }
+
+  let planId: string | undefined;
+  const envId = razorpayPlanId(plan, period);
+  if (envId) {
+    const p = await call<RazorpayPlan>("GET", `/plans/${encodeURIComponent(envId)}`);
+    if (planMatches(p, period, amountPaise)) planId = envId;
+  }
+  if (!planId) {
+    const created = await createPlan(plan, period, amountPaise);
+    if (!planMatches(created, period, amountPaise)) {
+      throw new Error(`Razorpay made a plan that doesn't match Cue ${PRICING[plan].name} ${period}.`);
+    }
+    planId = created.id;
+  }
+  // Two checkouts at once may both make a plan for this price: the first one
+  // saved wins, and both use it.
+  await prisma.razorpayPlanRef.createMany({
+    data: [{ razorpayPlanId: planId, plan, period, amountPaise }],
+    skipDuplicates: true,
+  });
+  planId = (await prisma.razorpayPlanRef.findUniqueOrThrow({ where })).razorpayPlanId;
+  checkedPlans.set(`${planId}:${amountPaise}`, true);
+  return planId;
 }
 
 export function createSubscription(input: {

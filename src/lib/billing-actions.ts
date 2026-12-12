@@ -9,18 +9,18 @@ import type { ActionResult } from "@/lib/action-result";
 import { PRICING, type BillingPeriod, type PaidPricingPlan } from "@/lib/pricing";
 import { PLANS } from "@/lib/plans";
 import {
-  assertPlanMatches,
   cancelRazorpaySubscription,
+  checkoutPlanId,
   createSubscription,
   paymentsConfigured,
   razorpayKeyId,
-  razorpayPlanId,
   TOTAL_COUNT,
   verifyCheckoutSignature,
 } from "@/lib/razorpay";
 import { currentSubscription, isGranting, syncSubscription } from "@/lib/billing";
 import { createWorkspaceForSignedInUser, workspaceNameSchema } from "@/lib/workspace-create";
 import { completeGuestCheckout, emailProblem, hashIp } from "@/lib/guest-checkout";
+import { getPlanPricesFresh } from "@/lib/plan-prices";
 
 // Checkout and auto-renew controls. Only a workspace admin can pay for or
 // cancel a workspace's plan. Failures are returned, not thrown, so the
@@ -95,9 +95,8 @@ export async function startCheckout(input: unknown): Promise<ActionResult<Checko
   });
   if (recent >= STARTS_PER_HOUR) return fail("Too many checkout attempts. Try again in an hour.");
 
-  const planId = razorpayPlanId(plan, period)!;
   try {
-    await assertPlanMatches(plan, period, planId);
+    const planId = await checkoutPlanId(await getPlanPricesFresh(), plan, period);
     const sub = await createSubscription({
       planId,
       totalCount: TOTAL_COUNT[period],
@@ -216,9 +215,8 @@ export async function startGuestCheckout(input: unknown): Promise<ActionResult<C
     return fail("Too many checkout attempts. Try again in an hour.");
   }
 
-  const planId = razorpayPlanId(plan, period)!;
   try {
-    await assertPlanMatches(plan, period, planId);
+    const planId = await checkoutPlanId(await getPlanPricesFresh(), plan, period);
     const sub = await createSubscription({
       planId,
       totalCount: TOTAL_COUNT[period],

@@ -40,7 +40,7 @@ export function BillingPanel({
     return (
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-5 text-sm">
         <p className="text-muted-foreground">Need more clients, posts or teammates?</p>
-        <Link href="/#pricing" className={buttonVariants({ size: "sm" })}>See plans</Link>
+        <Link href="/pricing" className={buttonVariants({ size: "sm" })}>See plans</Link>
       </div>
     );
   }

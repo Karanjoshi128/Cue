@@ -14,16 +14,17 @@ import {
 import { AccountCta, NavAccount } from "@/components/landing/landing-account";
 import { SeeItWorking } from "@/components/landing/see-it-working";
 import { CalendarScreen } from "@/components/landing/calendar-screen";
-import { PricingTable } from "@/components/landing/pricing-table";
+import { PricingCards } from "@/components/landing/pricing-cards";
+import { PricingFaq } from "@/components/landing/pricing-faq";
+import { allPlanLimits, PricingGlow, PricingTrustLine } from "@/components/landing/pricing-notes";
 import { FooterWordmark } from "@/components/landing/footer-wordmark";
 import { HeroLogo3D } from "@/components/landing/hero-logo-3d";
 import { LIFT, SPRING, UNDERLINE } from "@/components/landing/hover";
 import { CONTACT_EMAIL } from "@/components/marketing/site-chrome";
-import { PLANS } from "@/lib/plans";
 import { getPlanPrices } from "@/lib/plan-prices";
 import { cn } from "@/lib/utils";
 
-// Public marketing home, from the Figma "Landing · Poster (full)" design.
+// Public marketing home, from the Figma "Landing Â· Poster (full)" design.
 // Kept outside the (app) group so it renders for signed-out visitors; the app
 // itself lives under /dashboard. It's static and served from the CDN; the
 // links that depend on being signed in decide that in the browser.
@@ -39,7 +40,7 @@ const SALES_EMAIL = "hello@trycue.space";
 const NAV = [
   { href: "#how", label: "How it works" },
   { href: "#demo", label: "Clients" },
-  { href: "#pricing", label: "Pricing" },
+  { href: "/pricing", label: "Pricing" },
   { href: "/help", label: "Help centre" },
 ];
 
@@ -163,12 +164,12 @@ function Hero() {
             <Image src="/landing/sourdough.webp" alt="" width={52} height={52} unoptimized className="size-[52px] rounded-[10px] object-cover" />
             <div className="flex flex-col gap-0.5">
               <span className="text-sm font-bold text-[#1f1b2d]">Bloom Bakery</span>
-              <span className="text-xs text-[#6b6680]">Instagram and YouTube · Fri 7:00</span>
+              <span className="text-xs text-[#6b6680]">Instagram and YouTube Â· Fri 7:00</span>
             </div>
           </div>
           <span className="flex items-center gap-1.5 rounded-full bg-[rgb(109_91_255/0.12)] px-[11px] py-[5px] text-xs font-bold text-[#6d5bff]">
             <span className="size-[7px] rounded-full bg-[#6d5bff]" />
-            Scheduled · goes out in 14 h
+            Scheduled Â· goes out in 14 h
           </span>
         </div>
         <div className="absolute right-0 bottom-[86px] flex items-center gap-2.5 rounded-xl bg-white px-3.5 py-2.5 drop-shadow-[0_14px_18px_rgb(20_15_36/0.3)]">
@@ -372,7 +373,7 @@ function LiveChip() {
   return (
     <PlateLabel className="relative">
       <span className="size-[8em] rounded-full bg-[#3ccb9a]" />
-      <PlateLabelText>Live on all three · 09:00</PlateLabelText>
+      <PlateLabelText>Live on all three Â· 09:00</PlateLabelText>
     </PlateLabel>
   );
 }
@@ -381,7 +382,7 @@ function AutoDmChip() {
   return (
     <PlateLabel className="relative">
       <span className="size-[8em] shrink-0 rounded-full bg-[#3ccb9a]" />
-      <PlateLabelText>Auto-DM sent by Cue · 2 seconds after the comment</PlateLabelText>
+      <PlateLabelText>Auto-DM sent by Cue Â· 2 seconds after the comment</PlateLabelText>
     </PlateLabel>
   );
 }
@@ -410,7 +411,7 @@ function CommentCard({ className, style }: { className?: string; style?: React.C
             <b>priya.s</b>
             {"  GUIDE"}
           </span>
-          <span className="text-[11em] text-[#6b6680]">2m · Reply</span>
+          <span className="text-[11em] text-[#6b6680]">2m Â· Reply</span>
         </div>
       </div>
       <div className="flex items-start gap-[10em] pl-[40em]">
@@ -443,8 +444,8 @@ function LeadCard({ className, style }: { className?: string; style?: React.CSSP
         <UserRound className="size-[16em]" strokeWidth={2.25} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col whitespace-nowrap">
-        <span className="text-[13em] font-bold">New lead · Priya S.</span>
-        <span className="truncate text-[12em] text-[#6b6680]">priya.s@… · tagged “7-day plan”</span>
+        <span className="text-[13em] font-bold">New lead Â· Priya S.</span>
+        <span className="truncate text-[12em] text-[#6b6680]">priya.s@â€¦ Â· tagged â€œ7-day planâ€</span>
       </div>
     </div>
   );
@@ -533,7 +534,7 @@ function Automations() {
           Instagram comment and DM automations
         </p>
         <h2 className={cn(DISPLAY, "text-[clamp(2.75rem,8vw,4.75rem)] leading-[0.92] tracking-[-0.04em]")}>
-          Comment “GUIDE”.
+          Comment â€œGUIDEâ€.
           <br />
           Get the guide.
         </h2>
@@ -563,7 +564,7 @@ function Automations() {
         ))}
       </div>
       <p className="mt-8 text-[13px] font-medium text-white/60 xl:absolute xl:top-[calc(var(--u)*880)] xl:mt-0">
-        Northwind Gym · last 30 days
+        Northwind Gym Â· last 30 days
       </p>
     </PhotoBand>
   );
@@ -611,7 +612,7 @@ function CalendarBand() {
             className="absolute top-[78.3%] left-[65%] hidden items-center gap-3 rounded-xl bg-[#1f1b2d] py-2.5 pr-2.5 pl-4 text-white shadow-[0_14px_30px_rgb(20_15_36/0.35)] md:flex"
           >
             <MoveHorizontal className="size-4 text-[#a397ff]" />
-            <span className="text-sm font-medium whitespace-nowrap">Moved to Thu 27 · 10:30</span>
+            <span className="text-sm font-medium whitespace-nowrap">Moved to Thu 27 Â· 10:30</span>
             <span className="rounded-md bg-white/12 px-2.5 py-1 text-[13px] font-bold text-[#a397ff]">Undo</span>
           </div>
         </div>
@@ -634,7 +635,7 @@ function Demo() {
             <span className="absolute inset-0 rounded-full bg-[#1e9e72] opacity-60 motion-safe:animate-ping dark:bg-[#3ccb9a]" />
             <span className="relative size-2 rounded-full bg-[#1e9e72] dark:bg-[#3ccb9a]" />
           </span>
-          Live demo · real app, demo clients
+          Live demo Â· real app, demo clients
         </p>
         <h2 className={cn(DISPLAY, "mt-9 text-[clamp(3rem,9vw,6.5rem)] leading-[1.05] tracking-[-0.045em]")}>
           See it working.
@@ -655,59 +656,49 @@ function Demo() {
 /* Pricing                                                             */
 /* ------------------------------------------------------------------ */
 
-const GB = 1024 * 1024 * 1024;
-function planLimits(plan: "FREE" | "PRO" | "AGENCY") {
-  const limits = PLANS[plan].limits;
-  return {
-    clients: limits.clients ?? 0,
-    members: limits.members ?? 0,
-    posts: (limits.postsPerMonth ?? 0).toLocaleString("en-IN"),
-    media: `${Math.round((limits.storageBytes ?? 0) / GB)} GB`,
-  };
-}
-
 async function Pricing() {
   const prices = await getPlanPrices();
+  const limits = allPlanLimits();
   return (
-    <section id="pricing" className="bg-[#fff8f2] dark:bg-[#0d0c13] scroll-mt-4 px-5 py-24 sm:px-8 sm:py-[120px]">
+    <section
+      id="pricing"
+      className="relative isolate scroll-mt-4 overflow-hidden bg-[#fff8f2] px-5 py-24 sm:px-8 sm:py-[120px] dark:bg-[#0d0c13]"
+    >
+      <PricingGlow />
       <div className="mx-auto max-w-[1200px]">
-        <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
-          <h2 className={cn(DISPLAY, "text-[clamp(3rem,9vw,6.5rem)] leading-[0.96] tracking-[-0.04em]")}>
+        <div className="mx-auto flex max-w-[760px] flex-col items-center text-center">
+          <h2 className={cn(DISPLAY, "text-[clamp(2.75rem,7.5vw,5.25rem)] leading-[0.98] tracking-[-0.04em]")}>
             <span className="block">Start free.</span>
             <span className="block text-[#6d5bff] dark:text-[#a397ff]">Grow into Pro.</span>
           </h2>
-          <div className="flex flex-col items-start gap-[18px] lg:w-[380px] lg:pb-2.5">
-            <p className="text-muted-foreground text-[19px] leading-[1.45]">
-              Prices are per workspace. Choose the plan that fits your client roster.
-            </p>
-            <p className="bg-card flex items-center gap-2 rounded-full border border-[#e8dcd2] px-4 py-2.5 text-[15px] font-medium dark:border-border">
-              <CheckDot className="size-5 bg-[#1e9e72] text-white" />
-              No card needed to start
-            </p>
-          </div>
+          <p className="text-muted-foreground mt-6 max-w-[560px] text-[19px] leading-[1.45] text-balance">
+            Prices are per workspace. Choose the plan that fits your client roster.
+          </p>
         </div>
 
-        <PricingTable
-          limits={{ FREE: planLimits("FREE"), PRO: planLimits("PRO"), AGENCY: planLimits("AGENCY") }}
+        <PricingCards
+          limits={limits}
           prices={prices}
           previewCheckout={process.env.NODE_ENV === "development" && !process.env.RAZORPAY_KEY_ID}
           turnstileSiteKey={process.env.TURNSTILE_SITE_KEY}
         />
 
-        <div className="mt-14 flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
-          <p className="font-display text-muted-foreground max-w-[820px] text-[clamp(1.5rem,3.4vw,2.125rem)] leading-[1.25] font-bold tracking-[-0.01em]">
-            Every plan includes <span className="text-foreground">LinkedIn</span>,{" "}
-            <span className="text-foreground">Instagram</span> and <span className="text-foreground">YouTube</span>, the{" "}
-            <span className="text-foreground">calendar</span>, <span className="text-foreground">approvals</span> and the{" "}
-            <span className="text-foreground">first comment</span>.
-          </p>
-          <div className="flex flex-col gap-1 pb-1.5 whitespace-nowrap">
-            <span className="text-muted-foreground text-[15px] font-medium">Running more than 50 clients?</span>
-            <a href={`mailto:${SALES_EMAIL}`} className={cn("text-base font-bold", UNDERLINE)}>
-              {SALES_EMAIL}
-            </a>
-          </div>
-        </div>
+        <PricingTrustLine />
+        <p className="mt-6 text-center">
+          <Link href="/pricing#compare-plans" className={cn("group/btn inline-flex items-center gap-1.5 text-base font-bold text-[#4a3bd6] dark:text-[#c7bfff]", UNDERLINE)}>
+            Compare all plans
+            <ArrowRight aria-hidden className="size-4" />
+          </Link>
+        </p>
+
+        <p className="font-display text-muted-foreground mx-auto mt-16 max-w-[860px] text-center text-[clamp(1.4rem,3vw,1.9rem)] leading-[1.3] font-bold tracking-[-0.01em]">
+          Every plan includes <span className="text-foreground">LinkedIn</span>,{" "}
+          <span className="text-foreground">Instagram</span> and <span className="text-foreground">YouTube</span>, the{" "}
+          <span className="text-foreground">calendar</span>, <span className="text-foreground">approvals</span> and the{" "}
+          <span className="text-foreground">first comment</span>.
+        </p>
+
+        <PricingFaq salesEmail={SALES_EMAIL} free={limits.FREE} />
       </div>
     </section>
   );
@@ -821,11 +812,11 @@ function Footer() {
           </div>
         </div>
         <div className="flex flex-col gap-3 border-t border-[#2c2740] py-6 text-sm sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-[#8e88a6]">© 2026 Cue · Made in India · Hosted in Mumbai</p>
+          <p className="text-[#8e88a6]">Â© 2026 Cue Â· Made in India Â· Hosted in Mumbai</p>
           <p className="flex flex-wrap items-center gap-2.5 font-medium text-[#b7b1cc]">
             <span className="size-2 rounded-full bg-[#3ccb9a]" />
             Official Meta, LinkedIn and Google APIs
-            <span className="text-[#4a4460]">·</span>
+            <span className="text-[#4a4460]">Â·</span>
             <a href={`mailto:${CONTACT_EMAIL}`} className={cn("transition-colors hover:text-white", UNDERLINE)}>
               {CONTACT_EMAIL}
             </a>

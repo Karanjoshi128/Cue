@@ -960,6 +960,7 @@ export async function setPlanPrices(input: { PRO: number; AGENCY: number }): Pro
     // Expire the cached prices now, then re-render the static pages that show them.
     revalidateTag(PLAN_PRICES_TAG, { expire: 0 });
     revalidatePath("/");
+    revalidatePath("/pricing");
     const words = changed.map((plan) => `${PRICING[plan].name} ${formatRupees(next[plan])}`).join(", ");
     return done(`Live now: ${words} a month.`);
   } catch (e) {

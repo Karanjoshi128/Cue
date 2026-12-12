@@ -50,6 +50,36 @@ declare global {
 
 const CHECKOUT_JS = "https://checkout.razorpay.com/v1/checkout.js";
 
+/** Whether Razorpay's own window is showing (its container is on <body>). */
+export function razorpayShowing(): boolean {
+  return [...document.querySelectorAll<HTMLElement>(".razorpay-container")].some(
+    (el) => el.isConnected && getComputedStyle(el).display !== "none",
+  );
+}
+
+type PageScroll = Record<"html" | "body", Pick<CSSStyleDeclaration, "overflow" | "overflowX" | "overflowY" | "contain" | "position" | "height">>;
+
+/** The page's own scroll styles, before any dialog locks them. */
+export function readPageScroll(): PageScroll {
+  const pick = (el: HTMLElement) => {
+    const { overflow, overflowX, overflowY, contain, position, height } = el.style;
+    return { overflow, overflowX, overflowY, contain, position, height };
+  };
+  return { html: pick(document.documentElement), body: pick(document.body) };
+}
+
+/**
+ * Puts the page's scroll styles back. Razorpay saves <html>/<body> overflow
+ * when it opens and restores it when it closes; if our dialog's scroll lock
+ * was on at that moment, Razorpay brings the lock back after the dialog has
+ * let go, and the page can't scroll or be clicked. Run once nothing is open.
+ */
+export function restorePageScroll(saved: PageScroll) {
+  if (razorpayShowing() || document.querySelector("[role=dialog]")) return;
+  Object.assign(document.documentElement.style, saved.html);
+  Object.assign(document.body.style, saved.body);
+}
+
 /** Razorpay's checkout script, loaded once, only when someone pays. */
 function loadRazorpay(): Promise<void> {
   if (window.Razorpay) return Promise.resolve();
@@ -145,6 +175,9 @@ export function PricingCheckout({
   const [captchaReset, setCaptchaReset] = useState(0);
   // Razorpay opens by itself once per checkout; after that it's the Pay button.
   const autoOpened = useRef(false);
+  // The watch on Razorpay's window (see openCheckout); stopped on unmount.
+  const watchRef = useRef(0);
+  useEffect(() => () => window.clearInterval(watchRef.current), []);
 
   // Someone with exactly one workspace they can pay for goes straight to
   // Razorpay: the plan and period were picked on the pricing table already.
@@ -220,6 +253,16 @@ export function PricingCheckout({
       return setError("Razorpay's checkout didn't load. Check your connection and try again.");
     }
     const { keyId, subscriptionId, email, description } = started.data;
+    // Razorpay can close without calling back (a failed load, a payment page
+    // it opened elsewhere). Watch its window, so this dialog never stays
+    // locked behind one that's gone.
+    let settled = false;
+    let watch = 0;
+    const finish = () => {
+      settled = true;
+      window.clearInterval(watch);
+      onPayingChange?.(false);
+    };
     const rzp = new window.Razorpay!({
       key: keyId,
       subscription_id: subscriptionId,
@@ -229,12 +272,13 @@ export function PricingCheckout({
       theme: { color: "#5b3fd6" },
       modal: {
         ondismiss: () => {
+          if (settled) return;
+          finish();
           setBusy(false);
-          onPayingChange?.(false);
         },
       },
       handler: async (response: RazorpayResponse) => {
-        onPayingChange?.(false);
+        finish();
         setStep("confirming");
         const confirmed = await confirmCheckout(response).catch(() => null);
         setBusy(false);
@@ -251,6 +295,19 @@ export function PricingCheckout({
     });
     onPayingChange?.(true);
     rzp.open();
+    const openedAt = Date.now();
+    let seen = false;
+    window.clearInterval(watchRef.current);
+    watch = watchRef.current = window.setInterval(() => {
+      const showing = razorpayShowing();
+      if (showing) seen = true;
+      // Gone after it was seen, or never appeared within 20 s.
+      if ((seen && !showing) || (!seen && Date.now() - openedAt > 20_000)) {
+        if (settled) return;
+        finish();
+        setBusy(false);
+      }
+    }, 500);
   }
 
   /** First-time buyer: make their workspace here, then pay for it. */

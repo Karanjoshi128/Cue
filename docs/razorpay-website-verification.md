@@ -43,7 +43,8 @@ Pro and Agency are sold as Razorpay Subscriptions that renew every month or year
 | Webhook | `src/app/api/webhooks/razorpay/route.ts` |
 | Settings → Plan and usage | `src/components/billing-panel.tsx` |
 | Tables | `prisma/manual/2026-12-11-razorpay-subscriptions.sql`, `prisma/manual/2026-12-11-guest-checkout.sql` |
-| Plans | `scripts/razorpay-plans.mts` |
+| Plans | `scripts/razorpay-plans.mts` (standard prices) |
+| Prices set in the admin panel | `src/lib/plan-prices.ts`, `checkoutPlanId` in `src/lib/razorpay.ts`, `/admin/pricing` |
 | Checks | `scripts/e2e-billing.ts` |
 
 Rules the code follows:
@@ -63,6 +64,10 @@ How the popup gets people to Razorpay with the fewest steps:
 - **Signed in, admin of none:** they name a workspace in the popup; it's made, then Razorpay opens.
 - **Not signed in (pay first):** they give an email and a workspace name, then pay. Nothing is created until Razorpay confirms the payment (browser callback or webhook, whichever comes first, once). Then Cue makes the workspace on the paid plan, makes that email its admin and sends a welcome email. They sign in later with the usual code, which is where the inbox is proved theirs. An email that already has an account gets the new workspace added to it (shown in the workspace menu); checkout never says whether an email is registered.
 - Pay first checks the address can receive mail (DNS), refuses throwaway inboxes, suggests fixes for common typos (gmial.com), and limits starts to 6 per IP and 4 per email an hour. Set `TURNSTILE_SECRET_KEY` to also require the Turnstile check.
+
+### Changing prices (admin panel → Pricing)
+
+Type a new monthly price for Pro or Agency; the annual price follows (20% off, `annualPerMonth` in `src/lib/pricing.ts`). On save, Cue makes the Razorpay plans for the new price first (Razorpay plans can't change their amount), remembers them in `RazorpayPlanRef`, then shows the price on the site at once. The standard price keeps the plans in the env. Customers already subscribed keep the price they signed up at. "Back to standard prices" removes the override. Table SQL: `prisma/manual/2026-12-12-plan-prices.sql`.
 
 ### Server environment
 
@@ -89,6 +94,6 @@ TURNSTILE_SECRET_KEY=
 5. Merge and deploy. The deploy reads the env at start.
 6. Buy Pro monthly for a staff workspace, check Settings shows the renewal date, then cancel auto-renew and refund the payment from the dashboard.
 
-Prices come from `src/lib/pricing.ts`. Checkout refuses a plan id whose amount or cycle doesn't match it, so after a price change run step 3 again and update the env.
+Standard prices come from `src/lib/pricing.ts`; live prices from the admin panel (see above). Checkout refuses a plan whose amount or cycle doesn't match the live price. To change a *standard* price in code, run step 3 again and update the env.
 
 [Razorpay website submission guide](https://razorpay.com/docs/payments/dashboard/account-settings/business-website-details) · [Razorpay Test and Live API keys](https://razorpay.com/docs/payments/dashboard/account-settings/api-keys)

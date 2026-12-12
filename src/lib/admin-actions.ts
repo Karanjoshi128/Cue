@@ -28,6 +28,9 @@ import {
 import { updatePlatformSettings } from "@/lib/platform-settings";
 import { SITE_THEME_KEYS, siteTheme } from "@/lib/site-themes";
 import { SITE_THEME_TAG } from "@/lib/site-theme-server";
+import { getPlanPricesFresh, PLAN_PRICES_TAG } from "@/lib/plan-prices";
+import { formatRupees, MAX_MONTHLY_PRICE, PRICING, STANDARD_PRICES, type PaidPricingPlan } from "@/lib/pricing";
+import { checkoutPlanId, paymentsConfigured } from "@/lib/razorpay";
 import { MAX_ATTEMPTS, rollUpPostStatus, staleProcessingWhere } from "@/lib/publish";
 import { STUCK_AFTER_MS } from "@/lib/admin-data";
 import { settingsFromConfig } from "@/lib/storage";
@@ -895,6 +898,70 @@ export async function setSiteTheme(key: string): Promise<AdminResult> {
     revalidatePath("/", "layout");
     const name = siteTheme(theme).name;
     return done(theme === "default" ? "Back to the everyday look." : `The ${name} theme is live on every page.`);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pricing
+// ---------------------------------------------------------------------------
+
+const monthlyPrice = z
+  .number({ message: "Enter a price in whole rupees." })
+  .int("Enter a price in whole rupees.")
+  .min(1, "The lowest price is ₹1.")
+  .max(MAX_MONTHLY_PRICE, `The highest price is ${formatRupees(MAX_MONTHLY_PRICE)}.`);
+
+/**
+ * Sets the monthly price of Pro and Agency (the annual price follows). The
+ * Razorpay plans for a new price are made first, so a Razorpay problem changes
+ * nothing. New checkouts pay the new price; existing subscriptions keep theirs.
+ */
+export async function setPlanPrices(input: { PRO: number; AGENCY: number }): Promise<AdminResult> {
+  const actor = await getPlatformAdminEmail();
+  if (!actor) return NOT_ALLOWED;
+  try {
+    const next = z.object({ PRO: monthlyPrice, AGENCY: monthlyPrice }).parse(input);
+    const before = await getPlanPricesFresh();
+    const changed = (["PRO", "AGENCY"] as PaidPricingPlan[]).filter((plan) => next[plan] !== before[plan]);
+    if (changed.length === 0) return { ok: true, message: "Nothing changed." };
+
+    if (paymentsConfigured()) {
+      for (const plan of changed) {
+        for (const period of ["monthly", "annual"] as const) await checkoutPlanId(next, plan, period);
+      }
+    }
+
+    await prisma.$transaction(async (tx) => {
+      for (const plan of changed) {
+        // The standard price needs no row: deleting it is "back to standard".
+        if (next[plan] === STANDARD_PRICES[plan]) {
+          await tx.planPrice.deleteMany({ where: { plan } });
+        } else {
+          await tx.planPrice.upsert({
+            where: { plan },
+            create: { plan, monthly: next[plan], updatedBy: actor },
+            update: { monthly: next[plan], updatedBy: actor },
+          });
+        }
+      }
+      await audit(
+        {
+          actor,
+          action: "platform.pricing",
+          targetType: "platform",
+          details: Object.fromEntries(changed.map((plan) => [plan, { from: before[plan], to: next[plan] }])),
+        },
+        tx,
+      );
+    });
+
+    // Expire the cached prices now, then re-render the static pages that show them.
+    revalidateTag(PLAN_PRICES_TAG, { expire: 0 });
+    revalidatePath("/");
+    const words = changed.map((plan) => `${PRICING[plan].name} ${formatRupees(next[plan])}`).join(", ");
+    return done(`Live now: ${words} a month.`);
   } catch (e) {
     return fail(e);
   }

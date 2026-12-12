@@ -106,6 +106,30 @@ model PendingCheckout {
   @@index([ipHash, createdAt])
 }
 
+// The monthly price of a paid plan, set in the admin panel (Pricing). No row
+// means the standard price in src/lib/pricing.ts. The annual price is worked
+// out from the monthly one, never stored. Changing it never touches existing
+// subscriptions: each keeps the Razorpay plan it was bought on.
+model PlanPrice {
+  plan      Plan     @id
+  monthly   Int // whole rupees
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+// A Razorpay plan Cue created for a price. Razorpay plans can't change their
+// amount, so each new price gets its own plan, and going back to a price
+// reuses the plan made for it before.
+model RazorpayPlanRef {
+  razorpayPlanId String   @id
+  plan           Plan
+  period         String // monthly | annual
+  amountPaise    Int // charged per billing cycle
+  createdAt      DateTime @default(now())
+
+  @@unique([plan, period, amountPaise])
+}
+
 // A workspace's own bucket for media uploads ("bring your own storage"). One
 // per workspace; when there is none, uploads go to Cue's default R2 bucket
 // (the R2_* env vars). Saved only after a live test passes, so a broken

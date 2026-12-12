@@ -12,7 +12,7 @@
 
 // Plain Node (24+ strips the types), so no tsx or path aliases needed on the VM.
 // @ts-expect-error TS5097: the explicit .ts extension is what Node needs.
-import { PRICING } from "../src/lib/pricing.ts";
+import { cycleRupees, PRICING, STANDARD_PRICES } from "../src/lib/pricing.ts";
 
 const API = "https://api.razorpay.com/v1";
 const id = process.env.RAZORPAY_KEY_ID;
@@ -49,7 +49,8 @@ const lines: string[] = [];
 for (const plan of ["PRO", "AGENCY"] as const) {
   for (const period of ["monthly", "annual"] as const) {
     const key = `${plan}_${period}`;
-    const amount = PRICING[plan][period] * (period === "annual" ? 12 : 1) * 100;
+    // The standard prices; a price set in the admin panel gets its plan from the app.
+    const amount = cycleRupees(STANDARD_PRICES, plan, period) * 100;
     const rzPeriod = period === "annual" ? "yearly" : "monthly";
     const found = existing.find(
       (p) =>

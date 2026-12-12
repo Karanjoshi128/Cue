@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Activity,
   Building2,
   HardDrive,
   IndianRupee,
@@ -15,6 +16,7 @@ import {
   Send,
   SlidersHorizontal,
   Users,
+  Wallet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
@@ -31,8 +33,10 @@ export const ADMIN_NAV = [
   { href: "/admin/audit", label: "Audit log", icon: ScrollText },
   { href: "/admin/themes", label: "Themes", icon: Palette },
   { href: "/admin/pricing", label: "Pricing", icon: IndianRupee },
+  { href: "/admin/billing", label: "Billing", icon: Wallet },
   { href: "/admin/mailer", label: "Mailer", icon: Mail },
   { href: "/admin/platform", label: "Platform", icon: SlidersHorizontal },
+  { href: "/admin/system", label: "System", icon: Activity },
 ];
 
 function isActive(pathname: string, href: string) {

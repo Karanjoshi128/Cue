@@ -4,6 +4,7 @@ import { audit, getPlatformAdminEmail } from "@/lib/admin-guard";
 import { listAudit, listUsers, listWorkspaces, WORKSPACE_SORTS, type WorkspaceSort } from "@/lib/admin-data";
 import { AUDIT_GROUPS, describeAudit, type AuditGroup } from "@/lib/admin-audit";
 import { PLAN_ORDER, PLANS } from "@/lib/plans";
+import { isSubscriptionGroup, listSubscriptions, subscriptionStatus } from "@/lib/admin-billing";
 
 // CSV downloads of the admin lists, with the same filters as the page they're
 // on. Platform admins only (everyone else gets a plain 404), and each export
@@ -107,6 +108,50 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/admin/export/[ki
           a.details ? JSON.stringify(a.details) : "",
         ];
       }),
+    );
+  } else if (kind === "subscriptions") {
+    const tab = sp.get("tab");
+    const data = await listSubscriptions({ group: isSubscriptionGroup(tab) ? tab : "all", q, all: true });
+    rows = data.rows.length;
+    // Rupees with paise, so the monthly value of a yearly plan sums exactly.
+    const inr = (paise: number | null) => (paise === null ? null : (paise / 100).toFixed(2));
+    body = csv(
+      [
+        "id",
+        "workspace_id",
+        "workspace",
+        "plan",
+        "period",
+        "amount_per_cycle_inr",
+        "monthly_value_inr",
+        "status",
+        "status_words",
+        "auto_renew",
+        "current_start",
+        "current_end",
+        "created_by",
+        "created",
+        "razorpay_subscription_id",
+        "razorpay_plan_id",
+      ],
+      data.rows.map((s) => [
+        s.id,
+        s.workspace.id,
+        s.workspace.name,
+        PLANS[s.plan].label,
+        s.period,
+        inr(s.cyclePaise),
+        inr(s.monthlyPaise),
+        s.status,
+        subscriptionStatus(s.status).label,
+        !s.cancelAtPeriodEnd,
+        s.currentStart,
+        s.currentEnd,
+        s.createdByEmail,
+        s.createdAt,
+        s.razorpaySubscriptionId,
+        s.razorpayPlanId,
+      ]),
     );
   } else {
     return new Response("Not found", { status: 404 });

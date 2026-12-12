@@ -1,9 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
 import { AccountCta } from "@/components/landing/landing-account";
-import { PricingCheckout, prefetchCheckout } from "@/components/landing/pricing-checkout";
+import {
+  PricingCheckout,
+  prefetchCheckout,
+  razorpayShowing,
+  readPageScroll,
+  restorePageScroll,
+} from "@/components/landing/pricing-checkout";
 import { LIFT, NUDGE, SPRING } from "@/components/landing/hover";
 import { Dialog, DialogTrigger } from "@/components/ui/dialog";
 import {
@@ -48,14 +54,29 @@ export function PricingTable({
   // While Razorpay's own window is open on top, this dialog steps back: no
   // focus trap or outside-click close, which would fight Razorpay's frame.
   const [paying, setPaying] = useState(false);
+  // The page's scroll styles before the dialog opened, put back once it and
+  // Razorpay are both closed (see restorePageScroll).
+  const pageScroll = useRef<ReturnType<typeof readPageScroll> | null>(null);
 
   return (
     <Dialog
       modal={!paying}
       disablePointerDismissal={paying}
       onOpenChange={(open, details) => {
-        if (!open && paying) return details.cancel();
-        if (!open) setCheckout(null);
+        if (open) {
+          pageScroll.current ??= readPageScroll();
+          return;
+        }
+        // Only while Razorpay's window is actually up: if it has gone, the
+        // dialog always closes.
+        if (paying && razorpayShowing()) return details.cancel();
+        setPaying(false);
+        setCheckout(null);
+        const saved = pageScroll.current;
+        pageScroll.current = null;
+        // Once the dialog's own scroll lock has let go (its content unmounts
+        // on close, so there's no "close finished" event to wait for).
+        if (saved) for (const ms of [0, 250]) window.setTimeout(() => restorePageScroll(saved), ms);
       }}
     >
     <div className="mt-12">

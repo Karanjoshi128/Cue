@@ -434,3 +434,26 @@
     display: none;
   }
 }
+
+/* ─── Theme switch animation (admin) ──────────────────────────────────────
+ * The admin's theme toggle reveals the new theme with a blob clip-path on the
+ * new snapshot (components/theme-toggle.tsx), so the default cross-fade is
+ * off and the new snapshot sits on top of the old one.
+ */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(root) {
+  z-index: 1;
+}
+::view-transition-new(root) {
+  z-index: 2;
+}
+/* While the theme switches, nothing eases its colours: the blob shows the new theme as it is. */
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+  transition: none !important;
+}

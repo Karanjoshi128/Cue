@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getAdminOverview } from "@/lib/admin-data";
+import { countAtRiskSubscriptions } from "@/lib/admin-billing";
 import { PlatformIcon } from "@/components/post-bits";
 import { ChevronRight } from "lucide-react";
 import {
@@ -21,7 +22,7 @@ export const metadata = { title: "Overview" };
 const PLATFORM_LABELS = { LINKEDIN: "LinkedIn", INSTAGRAM: "Instagram", YOUTUBE: "YouTube" } as const;
 
 export default async function AdminOverviewPage() {
-  const o = await getAdminOverview();
+  const [o, atRiskSubscriptions] = await Promise.all([getAdminOverview(), countAtRiskSubscriptions()]);
   const hb = o.publisher.heartbeat;
   const stale = o.publisher.stale;
   const backlog = o.publisher.stuck > 0 || o.publisher.overdue > 0;
@@ -47,6 +48,9 @@ export default async function AdminOverviewPage() {
     attention.push({ tone: "warn", text: `${plural(o.attention.accounts, "connected account")} expired, expiring or needing a reconnect`, href: "/admin/accounts?filter=attention" });
   if (o.attention.retentionFailing)
     attention.push({ tone: "warn", text: `${plural(o.attention.retentionFailing, "video")} the clean-up couldn't delete`, href: "/admin/platform" });
+  // Paying customers whose renewal is being retried or has failed: worth a nudge before they drop to Free.
+  if (atRiskSubscriptions)
+    attention.push({ tone: "warn", text: `${plural(atRiskSubscriptions, "subscription")} with a failing renewal`, href: "/admin/billing?tab=at-risk" });
 
   return (
     <>

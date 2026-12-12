@@ -260,18 +260,26 @@ function StorageMeter({
 }
 
 /**
- * How full the media disk is. Amber once less than twice the switch-over
- * margin is left, red once new uploads have moved to R2. The upright line
- * marks where that switch happens.
+ * How full a disk is. Amber once less than twice the minimum free space is
+ * left, red below it. For the media disk (the default) red means new uploads
+ * have moved to R2, and an upright line marks where that switch happens; any
+ * other disk (`name` given, `media={false}`) just reports how full it is.
  */
 export function DiskMeter({
   freeBytes,
   totalBytes,
   minFreeBytes,
+  name = "Server disk",
+  place = "files.trycue.space",
+  media = true,
 }: {
   freeBytes: number;
   totalBytes: number;
   minFreeBytes: number;
+  name?: string;
+  place?: string;
+  /** False for a disk that doesn't hold uploads: no R2 switch-over line or wording. */
+  media?: boolean;
 }) {
   const used = Math.max(0, totalBytes - freeBytes);
   const share = totalBytes > 0 ? used / totalBytes : 0;
@@ -279,23 +287,27 @@ export function DiskMeter({
   const status = {
     good: "Plenty of room",
     warn: "Getting full",
-    bad: "Nearly full: new uploads go to R2",
+    bad: media ? "Nearly full: new uploads go to R2" : `Nearly full: under ${formatBytes(minFreeBytes)} free`,
   }[tone];
   return (
     <StorageMeter
-      name="Server disk"
-      place="files.trycue.space"
+      name={name}
+      place={place}
       used={used}
       share={share}
       ofText={`used of ${formatBytes(totalBytes)}`}
       aside={`${formatBytes(freeBytes)} free`}
       tone={tone}
       status={`${status} · ${Math.round(Math.min(1, share) * 100)}% full`}
-      marker={{
-        // Where free space drops below the margin, as a share of the bar.
-        at: totalBytes > 0 ? (totalBytes - minFreeBytes) / totalBytes : 1,
-        label: `Uploads switch to R2 past this line (${formatBytes(minFreeBytes)} left)`,
-      }}
+      marker={
+        media
+          ? {
+              // Where free space drops below the margin, as a share of the bar.
+              at: totalBytes > 0 ? (totalBytes - minFreeBytes) / totalBytes : 1,
+              label: `Uploads switch to R2 past this line (${formatBytes(minFreeBytes)} left)`,
+            }
+          : undefined
+      }
     />
   );
 }

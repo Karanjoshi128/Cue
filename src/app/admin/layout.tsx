@@ -38,7 +38,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <div className="ml-auto flex items-center gap-1.5">
             <AdminCommand />
             <span className="text-muted-foreground mx-1 hidden max-w-56 truncate text-xs xl:block">{email}</span>
-            <ThemeToggle />
+            <ThemeToggle blob />
             <Link
               href="/dashboard"
               className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm transition-colors"

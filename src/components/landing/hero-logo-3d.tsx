@@ -168,7 +168,11 @@ export function HeroLogo3D({ className }: { className?: string }) {
             "absolute inset-0 size-full cursor-grab bg-transparent opacity-0 transition-opacity duration-500 [--poster-color:transparent] active:cursor-grabbing",
             shown && "opacity-100",
           )}
-        />
+        >
+          {/* An empty slot replaces model-viewer's default loading bar, a thin
+              line across the top of the logo while the model downloads. */}
+          <div slot="progress-bar" />
+        </model-viewer>
       )}
     </span>
   );

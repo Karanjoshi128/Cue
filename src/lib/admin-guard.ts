@@ -4,11 +4,14 @@ import { prisma } from "@/lib/prisma";
 import { getAuth } from "@/lib/auth";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { isPlatformAdminEmail } from "@/lib/platform-admin";
+import { mobileAdminPrincipal } from "@/lib/mobile/principal";
 
 // Gatekeeping and the audit trail for the platform admin panel.
 
 /** The signed-in platform admin's email, or null for everyone else. */
 export async function getPlatformAdminEmail(): Promise<string | null> {
+  const mobile = mobileAdminPrincipal.getStore();
+  if (mobile) return isPlatformAdminEmail(mobile.email) ? mobile.email : null;
   const { email } = await getAuth();
   return isPlatformAdminEmail(email) ? email : null;
 }
@@ -36,6 +39,11 @@ export const FRESH_SIGN_IN_MINUTES = 15;
  * refreshes. Missing or unreadable counts as not recent.
  */
 export async function signedInRecently(): Promise<boolean> {
+  const mobile = mobileAdminPrincipal.getStore();
+  if (mobile) {
+    const age = Date.now() - mobile.verifiedAt.getTime();
+    return age >= 0 && age <= FRESH_SIGN_IN_MINUTES * 60_000;
+  }
   if (!isSupabaseConfigured()) {
     // Local dev has no sign-in at all. CUE_DEV_STALE_SIGN_IN=1 shows the
     // "sign in again" path; production never gets here (getAuth fails closed).

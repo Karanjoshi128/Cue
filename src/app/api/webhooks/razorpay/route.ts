@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { verifyWebhookSignature } from "@/lib/razorpay";
 import { syncSubscription } from "@/lib/billing";
 import { completeGuestCheckout } from "@/lib/guest-checkout";
 
 export const dynamic = "force-dynamic";
+
+const subscriptionEvent = z.object({
+  event: z.string().startsWith("subscription."),
+  payload: z.object({
+    subscription: z.object({ entity: z.object({ id: z.string().min(1).max(200) }) }),
+  }),
+});
 
 /**
  * Razorpay's subscription events (dashboard → Webhooks, secret in
@@ -18,26 +26,29 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Bad signature" }, { status: 401 });
   }
 
-  let event: { event?: unknown; payload?: { subscription?: { entity?: { id?: unknown } } } };
+  let body: unknown;
   try {
-    event = JSON.parse(raw);
+    body = JSON.parse(raw);
   } catch {
     return NextResponse.json({ error: "Bad JSON" }, { status: 400 });
   }
 
-  const id = event.payload?.subscription?.entity?.id;
-  if (typeof event.event !== "string" || !event.event.startsWith("subscription.") || typeof id !== "string") {
+  const parsed = subscriptionEvent.safeParse(body);
+  if (!parsed.success) {
     return NextResponse.json({ ok: true, ignored: true });
   }
+  const { event, payload: { subscription: { entity: { id } } } } = parsed.data;
+  const purchaseSignal = event === "subscription.charged" ? "charge"
+    : event === "subscription.authenticated" || event === "subscription.activated" ? "transition" : undefined;
 
   try {
-    const synced = await syncSubscription(id);
+    const synced = await syncSubscription(id, undefined, purchaseSignal);
     if (synced) return NextResponse.json({ ok: true, known: true });
     // A pay-first checkout: its workspace is made once Razorpay says it's paid.
     const guest = await completeGuestCheckout(id);
     return NextResponse.json({ ok: true, known: !!guest, ...(guest ? { guest: guest.kind } : {}) });
   } catch (err) {
-    console.error(`[billing] webhook ${event.event} for ${id} failed:`, err);
+    console.error(`[billing] webhook ${event} for ${id} failed:`, err);
     return NextResponse.json({ error: "Sync failed" }, { status: 500 });
   }
 }

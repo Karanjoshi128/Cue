@@ -74,6 +74,7 @@ model Subscription {
   status                 String
   currentStart           DateTime?
   currentEnd             DateTime?
+  purchaseNotifiedAt     DateTime?
   // Set when the customer stops auto-renew: Razorpay ends it after the paid period.
   cancelAtPeriodEnd      Boolean   @default(false)
   // The workspace admin who started the checkout.
@@ -82,6 +83,37 @@ model Subscription {
   updatedAt              DateTime  @updatedAt
 
   @@index([workspaceId])
+}
+
+model MobileSession {
+  id         String        @id @default(cuid())
+  tokenHash  String        @unique
+  email      String
+  deviceName String
+  userAgent  String?
+  createdAt  DateTime      @default(now())
+  lastUsedAt DateTime      @default(now())
+  expiresAt  DateTime
+  verifiedAt DateTime
+  devices    AdminDevice[]
+
+  @@index([email, expiresAt])
+}
+
+model AdminDevice {
+  id                  String        @id @default(cuid())
+  token               String        @unique
+  sessionId           String
+  session             MobileSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  email               String
+  platform            String
+  deviceName          String
+  notifySubscriptions Boolean       @default(true)
+  lastSeenAt          DateTime      @default(now())
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@index([sessionId])
 }
 
 // A checkout started by someone who isn't signed in (src/lib/guest-checkout.ts).

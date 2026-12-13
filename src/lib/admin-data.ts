@@ -323,6 +323,7 @@ export async function getWorkspaceDetail(id: string) {
       suspendedReason: true,
       deleteAt: true,
       disabledFeatures: true,
+      earlyFeatures: true,
       memberships: {
         orderBy: [{ role: "asc" }, { createdAt: "asc" }],
         select: {

@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { audit, FRESH_SIGN_IN_MINUTES, getPlatformAdminEmail, signedInRecently } from "@/lib/admin-guard";
+import { mobileAdminPrincipal } from "@/lib/mobile/principal";
 import {
   isPlatformAdminEmail,
   readViewAsCookie,
@@ -57,6 +58,10 @@ const requiredReason = z
 
 function fail(e: unknown): AdminResult {
   if (e instanceof z.ZodError) return { ok: false, error: e.issues[0]?.message ?? "Invalid input." };
+  if (mobileAdminPrincipal.getStore()) {
+    console.error("[admin] Mobile action failed.");
+    return { ok: false, error: "Something went wrong. Try again." };
+  }
   console.error("[admin] action failed:", e);
   return { ok: false, error: e instanceof Error ? e.message : "Something went wrong." };
 }

@@ -229,6 +229,7 @@ export async function getAnalytics({ range, page = 1 }: { range: RangeKey; page?
     days,
     now: summarize(now),
     before: summarize(before),
+    avgPageSeconds: now.pageviews ? Math.round(now.engaged / now.pageviews) : null,
     trend: { visits: series("visits"), visitors: series("visitors"), pageviews: series("pageviews") },
     funnel: { visits: funnel.visits, pricing: funnel.pricing, login: funnel.login, signups, paid },
     sources,

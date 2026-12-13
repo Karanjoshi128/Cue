@@ -1,5 +1,5 @@
 /*
- * Run against the local schema after applying prisma/manual/2026-12-13-mobile-admin.sql:
+ * Run against the local schema after prisma db push:
  * DATABASE_URL=postgresql://postgres@127.0.0.1:55434/cue_t_mobile npx tsx scripts/e2e-mobile.ts
  * Starts a loopback-only Next dev server on 3491, with fake Razorpay and Firebase.
  */
@@ -29,6 +29,11 @@ const outsider = `buyer-${run}@test.local`;
 const scratch = mkdtempSync(join(tmpdir(), "cue-mobile-"));
 const hookSecret = randomUUID();
 const devices = { live: `live-${run}`, dead: `dead-${run}`, muted: `muted-${run}` };
+const visitId = `visit-${run}`;
+const visitorHash = `test-visitor-hash-${run}`;
+const rawIp = "203.0.113.42";
+const rawAgent = "Mozilla/5.0 (test agent)";
+const iso = (value: unknown) => typeof value === "string" && /^\d{4}-\d\d-\d\dT.*Z$/.test(value) && Number.isFinite(Date.parse(value));
 
 const MOCK_PROVIDERS = String.raw`
 import { appendFileSync, readFileSync } from "node:fs";
@@ -269,6 +274,72 @@ async function main() {
     for (const path of ["search?q=Mobile", "users", "accounts", "api-keys", "audit", "platform", "pricing"]) {
       check(`GET ${path} returns data`, (await request(path, auth)).status === 200);
     }
+
+    const reportSub = await subscription(ws.id, "PRO", "pending");
+    const startedAt = new Date(Date.now() - 30_000);
+    await prisma.siteVisit.create({ data: {
+      id: visitId, key: `tab-${run}`, visitorHash, startedAt, lastSeenAt: new Date(),
+      landingPath: "/", exitPath: "/pricing", currentPath: "/pricing", pageviews: 2, engagedSeconds: 27,
+      source: rawIp, medium: "referral", referrer: `${rawIp}/story`, campaign: rawAgent,
+      country: "IN", deviceType: "mobile", os: "Android", browser: "Chrome",
+      pageViews: { create: [
+        { id: `page-1-${run}`, path: "/", seconds: 10, createdAt: startedAt },
+        { id: `page-2-${run}`, path: "/pricing", seconds: 17, createdAt: new Date(+startedAt + 10_000) },
+      ] },
+    } });
+    const outsiderToken = randomUUID();
+    await prisma.mobileSession.create({ data: {
+      tokenHash: createHash("sha256").update(outsiderToken).digest("hex"), email: outsider, deviceName: "Non-admin QA",
+      verifiedAt: new Date(), expiresAt: new Date(Date.now() + 60_000),
+    } });
+    const visitPath = `analytics/visits/${visitId}`;
+    const subscriptionPath = "billing/subscriptions?group=at-risk&page=1";
+    const analyticsPath = "analytics?range=7d&page=1";
+    for (const path of ["billing", subscriptionPath, analyticsPath, "analytics/live", visitPath, "system"]) {
+      check(`GET ${path.replace(visitId, ":id")} requires an admin bearer`,
+        (await request(path)).status === 401 && (await request(path, { token: outsiderToken })).status === 401);
+    }
+    const billing = await request("billing", auth);
+    check("Billing returns financial totals and attention lists", billing.status === 200 && iso(billing.body.monthStart)
+      && typeof billing.body.mrrPaise === "number" && billing.body.arrPaise === 12 * billing.body.mrrPaise
+      && Array.isArray(billing.body.abandoned) && billing.body.mix.length === 4
+      && billing.body.atRisk.some((row: { id: string }) => row.id === reportSub.id));
+    const subscriptions = await request(subscriptionPath, auth);
+    check("Billing subscriptions return paged rows, group counts, and web status tones", subscriptions.status === 200
+      && subscriptions.body.page === 1 && subscriptions.body.groups.length === 4 && subscriptions.body.counts["at-risk"] > 0
+      && subscriptions.body.rows.some((row: { id: string; statusDisplay: { tone: string }; createdAt: string }) =>
+        row.id === reportSub.id && row.statusDisplay.tone === "warn" && iso(row.createdAt)));
+    const analytics = await request(analyticsPath, auth);
+    check("Analytics returns range totals, trends, breakdowns and ISO-dated visits", analytics.status === 200
+      && analytics.body.days.length === 7 && analytics.body.trend.visits.length === 7 && analytics.body.now.visitors > 0
+      && typeof analytics.body.avgPageSeconds === "number" && analytics.body.topPages.length > 0
+      && analytics.body.recent.rows.some((row: { id: string; startedAt: string }) => row.id === visitId && iso(row.startedAt)));
+    const live = await request("analytics/live", auth);
+    check("Live analytics includes the fixture's active visit", live.status === 200
+      && live.body.visits.some((row: { id: string; lastSeenAt: string }) => row.id === visitId && iso(row.lastSeenAt)));
+    const visit = await request(visitPath, auth);
+    check("Visit detail returns the ordered timeline and coarse device labels", visit.status === 200 && iso(visit.body.startedAt)
+      && visit.body.browser === "Chrome" && visit.body.pageViews.length === 2
+      && visit.body.pageViews[1].seconds === 17 && visit.body.pageViews[1].path === "/pricing" && iso(visit.body.pageViews[1].createdAt));
+    const analyticsPayload = JSON.stringify([analytics.body, live.body, visit.body]);
+    check("Analytics responses omit visitor identity and redact IPs and user agents in attribution", ![
+      "visitorHash", visitorHash, '"userAgent"', rawAgent, rawIp, `tab-${run}`,
+    ].some((value) => analyticsPayload.includes(value)));
+    const systemReport = await request("system", auth);
+    check("System returns job, disk, release, database and failure data", systemReport.status === 200
+      && iso(systemReport.body.now) && systemReport.body.jobs.length >= 5
+      && "commit" in systemReport.body.server.release && "mediaDisk" in systemReport.body
+      && typeof systemReport.body.rootDisk.totalBytes === "number" && typeof systemReport.body.database.sizeBytes === "number"
+      && typeof systemReport.body.failures.failedTargets === "number");
+    for (const [path, status] of [
+      ["billing/subscriptions?group=bogus", 400], ["billing/subscriptions?page=0", 400],
+      ["analytics?range=bogus", 400], ["analytics?range=constructor", 400], ["analytics?page=1.5", 400],
+      [`analytics/visits/${"a".repeat(101)}`, 400], ["analytics/visits/missing", 404],
+    ] as const) {
+      check(`Invalid report input returns ${status} (${path.replace(/a{101}/, ":oversize-id")})`,
+        (await request(path, auth)).status === status);
+    }
+
     const note = await request(`workspaces/${ws.id}/notes`, { ...auth, method: "POST", body: { text: "Mobile QA note" } });
     check("mobile action runs with the admin's audit identity", note.status === 200
       && await prisma.adminAuditLog.count({ where: { actorEmail: admin, workspaceId: ws.id, action: "workspace.note" } }) === 1);
@@ -365,7 +436,8 @@ async function main() {
       try { process.kill(pid); } catch { /* already stopped */ }
     }
     if (server.exitCode === null) server.kill();
-    await prisma.mobileSession.deleteMany({ where: { email: admin } });
+    await prisma.mobileSession.deleteMany({ where: { email: { in: [admin, outsider] } } });
+    await prisma.siteVisit.deleteMany({ where: { id: visitId } });
     await prisma.adminAuditLog.deleteMany({ where: { workspaceId: { in: workspaces } } });
     await prisma.subscription.deleteMany({ where: { id: { in: subscriptionIds } } });
     await prisma.razorpayPlanRef.deleteMany({ where: { razorpayPlanId: { in: planRefs } } });

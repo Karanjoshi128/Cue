@@ -1,12 +1,16 @@
+import { isIP } from "node:net";
 import { Plan } from "@prisma/client";
 import { z } from "zod";
 import * as actions from "@/lib/admin-actions";
 import { AUDIT_GROUPS, describeAudit } from "@/lib/admin-audit";
+import { getBillingPage, isSubscriptionGroup, listSubscriptions, SUBSCRIPTION_GROUPS, subscriptionStatus } from "@/lib/admin-billing";
 import * as data from "@/lib/admin-data";
 import { FRESH_SIGN_IN_MINUTES, signedInRecently } from "@/lib/admin-guard";
+import { getSystemPage } from "@/lib/admin-health";
 import { currentSubscription } from "@/lib/billing";
 import { EARLY_FEATURES, FEATURE_KEYS, PLANS } from "@/lib/plans";
 import { MAX_MONTHLY_PRICE } from "@/lib/pricing";
+import { getAnalytics, getLiveVisits, getSiteVisit, rangeKeyOf, RANGES } from "@/lib/site-analytics/reports";
 import { authenticate, listSessions, logout, reverifyAuth, signOutOthers, startAuth, verifyAuth, type MobileSession } from "./auth";
 import { deleteDevice, registerDevice, testDevice, updateDevice } from "./devices";
 import { errorResponse, json, MobileError, notFound, readJson, unauthorized } from "./http";
@@ -14,7 +18,13 @@ import { mobileAdminPrincipal } from "./principal";
 
 type Context = { request: Request; query: URLSearchParams; id: string; session: MobileSession };
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
-type Route = { method: Method; path: string; handler: (ctx: Context) => Promise<unknown>; sudo?: boolean };
+type Route = {
+  method: Method;
+  path: string;
+  handler: (ctx: Context) => Promise<unknown>;
+  sudo?: boolean;
+  badInputStatus?: 400;
+};
 
 const idField = z.string().min(1).max(100);
 const q = z.string().trim().max(160).optional();
@@ -24,12 +34,37 @@ const requiredReason = z.string().trim().min(3, "Add a short reason for the audi
 const optionalReasonBody = z.object({ reason });
 const requiredReasonBody = z.object({ reason: requiredReason });
 
-function get<T>(path: string, schema: z.ZodType<T>, handler: (input: T) => Promise<unknown>): Route {
+function get<T>(path: string, schema: z.ZodType<T>, handler: (input: T) => Promise<unknown>, badInputStatus?: 400): Route {
   return {
     method: "GET",
     path,
+    badInputStatus,
     handler: ({ query }) => handler(schema.parse(Object.fromEntries(query))),
   };
+}
+
+const group = z.custom<(typeof SUBSCRIPTION_GROUPS)[number]["key"]>(
+  (value) => typeof value === "string" && isSubscriptionGroup(value), "Unknown subscription group.",
+).default("all");
+const range = z.enum(Object.keys(RANGES) as [keyof typeof RANGES, ...(keyof typeof RANGES)[]])
+  .optional().transform(rangeKeyOf);
+
+function withStatus<S extends { status: string }>(row: S) {
+  return { ...row, statusDisplay: subscriptionStatus(row.status) };
+}
+
+/** Referrer hosts and UTM tags can contain values supplied by a visitor. */
+function attributionLabel<T extends string | null>(value: T): T | "Redacted" {
+  if (!value) return value;
+  const decoded = value.replaceAll(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  const ipParts = decoded.match(/[\da-f:.]+/gi) ?? [];
+  const hasIp = ipParts.some((part) => isIP(part) || part.split(":").some((piece) => isIP(piece)));
+  const hasAgent = /\b(?:mozilla|applewebkit|chrome|crios|firefox|safari|curl|wget|okhttp|dalvik|python-requests)\/\d/i.test(decoded);
+  return hasIp || hasAgent ? "Redacted" : value;
+}
+
+function withAttribution<S extends { source: string; medium: string }>(row: S) {
+  return { ...row, source: attributionLabel(row.source), medium: attributionLabel(row.medium) };
 }
 
 function write<T>(
@@ -117,6 +152,31 @@ const routes: Route[] = [
   write("pricing", z.object({ PRO: monthlyPrice, AGENCY: monthlyPrice }), (_, input) => actions.setPlanPrices(input),
     { method: "PATCH", sudo: true }),
 
+  { method: "GET", path: "billing", handler: async () => {
+    const billing = await getBillingPage();
+    return { ...billing, atRisk: billing.atRisk.map(withStatus), ending: billing.ending.map(withStatus) };
+  } },
+  get("billing/subscriptions", z.object({ group, page }), async (input) => {
+    const subscriptions = await listSubscriptions(input);
+    return { ...subscriptions, groups: SUBSCRIPTION_GROUPS, rows: subscriptions.rows.map(withStatus) };
+  }, 400),
+  get("analytics", z.object({ range, page }), async (input) => {
+    const analytics = await getAnalytics(input);
+    return {
+      ...analytics,
+      sources: analytics.sources.map((row) => ({ ...row, label: attributionLabel(row.label), medium: attributionLabel(row.medium) })),
+      campaigns: analytics.campaigns.map((row) => ({ ...withAttribution(row), label: attributionLabel(row.label) })),
+      referrers: analytics.referrers.map((row) => ({ ...row, label: attributionLabel(row.label) })),
+      recent: { ...analytics.recent, rows: analytics.recent.rows.map(withAttribution) },
+    };
+  }, 400),
+  { method: "GET", path: "analytics/live", handler: async () => ({ visits: (await getLiveVisits()).map(withAttribution) }) },
+  { method: "GET", path: "analytics/visits/:id", badInputStatus: 400, handler: async ({ id }) => {
+    const visit = await getSiteVisit(id);
+    return { ...withAttribution(visit), campaign: attributionLabel(visit.campaign), referrer: attributionLabel(visit.referrer) };
+  } },
+  { method: "GET", path: "system", handler: getSystemPage },
+
   { method: "POST", path: "devices", handler: ({ request, session }) => registerDevice(request, session) },
   { method: "PATCH", path: "devices", handler: ({ request, session }) => updateDevice(request, session) },
   { method: "DELETE", path: "devices", handler: ({ request, session }) => deleteDevice(request, session) },
@@ -152,8 +212,15 @@ export async function dispatch(request: Request, segments: string[]) {
         throw new MobileError(403, "reverify_required", `Enter a fresh email code. Verification lasts ${FRESH_SIGN_IN_MINUTES} minutes.`);
       }
       const index = route.path.split("/").indexOf(":id");
-      const id = index < 0 ? "" : idField.parse(segments[index]);
-      return json(await route.handler({ request, id, session, query: new URL(request.url).searchParams }));
+      try {
+        const id = index < 0 ? "" : idField.parse(segments[index]);
+        return json(await route.handler({ request, id, session, query: new URL(request.url).searchParams }));
+      } catch (error) {
+        if (route.badInputStatus && error instanceof z.ZodError) {
+          throw new MobileError(route.badInputStatus, "invalid", error.issues[0]?.message ?? "Invalid input.");
+        }
+        throw error;
+      }
     });
   } catch (error) {
     return errorResponse(error);

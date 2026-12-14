@@ -64,6 +64,11 @@ export function PricingFaq({ salesEmail, free }: { salesEmail: string; free: Pri
         </>
       ),
     },
+    {
+      // Also our public statement for YouTube's API Services review: keep it true.
+      q: "Can an AI assistant or the API post for me?",
+      a: "Yes, on LinkedIn and Instagram. Connect Claude or ChatGPT to Cue, or use Cue's API, to draft and schedule posts. YouTube is different. AI assistants and Cue's API never upload, publish or reply on YouTube, and they never receive YouTube data. They can only draft a YouTube post, and a person approves it in Cue, or through an approval link, before it goes up.",
+    },
   ];
 
   return (

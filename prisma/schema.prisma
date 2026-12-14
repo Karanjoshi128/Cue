@@ -364,6 +364,16 @@ model Post {
   scheduledAt       DateTime?
   status            PostStatus     @default(DRAFT)
   approval          ApprovalStatus @default(APPROVED)
+  // "app" (the composer), "api" (an API key) or "connector" (an AI assistant).
+  createdVia        String         @default("app")
+  // When true the post can't publish until someone approves this exact
+  // content. Always true for YouTube posts made by the API or the connector.
+  requiresApproval  Boolean        @default(false)
+  // The approved content's fingerprint (approvals.ts contentHash). An edit
+  // that changes the fingerprint sends the post back to PENDING.
+  approvedHash      String?
+  approvedAt        DateTime?
+  approvedBy        String?
   // LinkedIn-only content types (null = a normal text/media post):
   link              Json? // { url, title, description } - link-preview post
   poll              Json? // { question, options: string[], duration } - poll post
@@ -374,6 +384,8 @@ model Post {
   targets         PostTarget[]
   comments        Comment[]
   automationRules AutomationRule[]
+  approvalLinks   ApprovalLink[]
+  approvalEvents  ApprovalEvent[]
 
   // Postgres treats NULLs as distinct, so posts made without a key never clash.
   @@unique([clientId, idempotencyKey])
@@ -394,6 +406,51 @@ enum ApprovalStatus {
   PENDING
   APPROVED
   CHANGES_REQUESTED
+}
+
+// A private link that lets one person (by email) review a post and approve it
+// or ask for changes. They confirm the email with a 6-digit code first.
+model ApprovalLink {
+  id             String    @id @default(cuid())
+  post           Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId         String
+  workspaceId    String
+  tokenHash      String    @unique
+  tokenEnc       String // encrypted, so the queue can show the link again
+  email          String // the only address that may approve through this link
+  createdByEmail String
+  createdByName  String?
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  viewedAt       DateTime?
+  codeHash       String?
+  codeExpiresAt  DateTime?
+  codeAttempts   Int       @default(0)
+  codeSentAt     DateTime?
+  // Codes sent in the current hour (reset when codeWindowAt is over an hour old).
+  codesInWindow  Int       @default(0)
+  codeWindowAt   DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([postId])
+}
+
+// Every approval decision, in the app or through a link: who, when, and the
+// fingerprint of the content they saw.
+model ApprovalEvent {
+  id          String         @id @default(cuid())
+  post        Post           @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId      String
+  linkId      String?
+  decision    ApprovalStatus
+  actorEmail  String
+  actorName   String?
+  via         String // "app" | "link"
+  contentHash String
+  note        String?
+  createdAt   DateTime       @default(now())
+
+  @@index([postId, createdAt])
 }
 
 model PostTarget {

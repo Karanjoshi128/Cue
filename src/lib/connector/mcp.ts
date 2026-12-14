@@ -24,7 +24,9 @@ const INSTRUCTIONS =
   "Call list_clients first for client and account ids and the current time. Give times as ISO 8601 " +
   "with a UTC offset. Instagram and YouTube need a photo or video, which can't be attached here, so " +
   "save those as drafts and point the person to openInCue. Publishing (action now, or a reply to a " +
-  "comment) is public: confirm with the person first.";
+  "comment) is public: confirm with the person first. Nothing reaches YouTube from here: YouTube " +
+  "posts wait for a person to approve them in Cue, YouTube comments aren't available, and YouTube " +
+  "channel details aren't shared.";
 
 const SUPPORTED = [MODERN_VERSION, ...LEGACY_VERSIONS];
 

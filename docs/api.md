@@ -1,8 +1,8 @@
 # Cue API (v1)
 
 A token-authenticated API for creating, scheduling and publishing posts from a
-script, without a browser. Built for the YouTube Shorts pipeline, but it covers
-every platform Cue supports.
+script, without a browser. It covers every platform Cue supports, with one rule
+for YouTube: see [YouTube posts wait for approval](#youtube-posts-wait-for-approval).
 
 **Base URL:** `https://trycue.space/api/v1`
 
@@ -101,7 +101,7 @@ curl -s "$CUE/clients" -H "Authorization: Bearer $CUE_KEY"
   {
     "id": "cmg...",
     "name": "Shorts Channel",
-    "accounts": [{ "id": "cmh...", "platform": "YOUTUBE", "displayName": "My Channel" }]
+    "accounts": [{ "id": "cmh...", "platform": "YOUTUBE", "displayName": "YouTube channel" }]
   }
 ]
 ```
@@ -331,6 +331,24 @@ curl -s -X DELETE "$CUE/posts/$POST_ID" -H "Authorization: Bearer $CUE_KEY"
 upload has already started. **404** if it doesn't exist.
 
 ---
+
+## YouTube posts wait for approval
+
+YouTube's API Services policy doesn't allow an API service over YouTube data
+or actions, and it requires the user's prior consent and final control over
+what's published. So, through this API:
+
+- A post that includes a YouTube account is created with `"approval": "PENDING"`.
+  It publishes only after a person approves it in Cue (Queue → Approve) or through an approval link sent from Cue (Queue →
+  Share for approval). `action: "now"` makes it due immediately; it goes out on
+  the first publishing run after the approval.
+- The approval covers the exact content. If the post is edited afterwards, it
+  goes back to `PENDING`.
+- YouTube channel names aren't returned (`displayName` is `"YouTube channel"`),
+  and a YouTube target's `permalink`, `externalPostId`, `commentId` and YouTube
+  error text are left out of `GET /posts/:id`.
+- Send `"approvalMode": "approve"` to hold a LinkedIn or Instagram post for
+  approval too.
 
 ## YouTube tags
 

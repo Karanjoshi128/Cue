@@ -1,4 +1,5 @@
 import { getPosts } from "@/lib/data";
+import { approvalActivity } from "@/lib/approvals";
 import { getScopeClientId } from "@/lib/client-scope";
 import { getCurrentUser } from "@/lib/auth";
 import { POST_FILTERS, type PostFilter } from "@/lib/post-filters";
@@ -28,11 +29,32 @@ export default async function QueuePage({
     getCurrentUser(),
     getTimeZone(),
   ]);
+  const activity = user
+    ? await approvalActivity(user.workspaceId, posts.map((p) => p.id))
+    : { links: [], events: [] };
   const plain = posts.map((p) => ({
     id: p.id,
     body: p.body,
     status: p.status,
     approval: p.approval,
+    createdVia: p.createdVia,
+    requiresApproval: p.requiresApproval,
+    approvalLinks: activity.links
+      .filter((l) => l.postId === p.id)
+      .map((l) => ({
+        id: l.id,
+        email: l.email,
+        state: l.state,
+        url: l.url,
+        viewedAt: l.viewedAt?.toISOString() ?? null,
+        expiresAt: l.expiresAt.toISOString(),
+      })),
+    lastDecision: (() => {
+      const e = activity.events.find((x) => x.postId === p.id);
+      return e
+        ? { decision: e.decision, actor: e.actorName || e.actorEmail, via: e.via, note: e.note, at: e.createdAt.toISOString() }
+        : null;
+    })(),
     scheduledAt: p.scheduledAt?.toISOString() ?? null,
     clientName: p.client.name,
     clientColor: p.client.color,

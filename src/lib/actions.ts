@@ -1,6 +1,7 @@
 "use server";
 
 import { publishingOptions, instagramUserTagSchema } from "@/lib/publishing-options";
+import { approvalLocked, createApprovalLink, decideInApp, resetApprovalIfChanged, revokeApprovalLink, type PostOrigin } from "@/lib/approvals";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { after } from "next/server";
@@ -759,6 +760,13 @@ export async function updatePost(
     throw new ApiError(503, PAUSED_MESSAGE);
   }
   const measured = await withMeasuredMedia(user.workspaceId, data);
+  const platforms = accounts.map((a) => a.platform);
+  // Approval stays on when the API or the connector made a YouTube post, or
+  // when the editor leaves the mode as it was.
+  const requiresApproval =
+    approvalLocked(existing.createdVia, platforms) ||
+    (data.approvalMode ? data.approvalMode === "approve" : existing.requiresApproval);
+  const held = requiresApproval && (existing.approval !== "APPROVED" || existing.approvedHash === null);
 
   // Replace media + targets wholesale - safe because nothing has published yet.
   await prisma.$transaction([
@@ -775,7 +783,13 @@ export async function updatePost(
         // Written on every edit, so dropping YouTube also clears its title,
         // visibility, tags and category.
         ...youtubeColumns(data),
-        status: statusFor(data.action),
+        requiresApproval,
+        ...(held ? { approval: existing.approval === "APPROVED" ? ("PENDING" as const) : existing.approval } : {}),
+        // Switched to "Publish directly": nothing to wait for any more.
+        ...(!requiresApproval && data.approvalMode === "direct"
+          ? { approval: "APPROVED" as const, approvedHash: null, approvedAt: null, approvedBy: null }
+          : {}),
+        status: held && data.action === "now" ? ("SCHEDULED" as const) : statusFor(data.action),
         // Provided on every edit, so DbNull clears a removed link/poll.
         link: data.link ?? Prisma.DbNull,
         poll: data.poll ?? Prisma.DbNull,
@@ -786,7 +800,14 @@ export async function updatePost(
     }),
   ]);
 
-  if (data.action === "now") {
+  // An approved post whose content changed goes back for approval.
+  const reset = await resetApprovalIfChanged(existing.id);
+  if (reset && data.action === "now") {
+    // Due now, but it waits for the new approval instead of publishing.
+    await prisma.post.update({ where: { id: existing.id }, data: { status: "SCHEDULED" } });
+  }
+
+  if (data.action === "now" && !held && !reset) {
     await publishPostNow(existing.id);
   }
 
@@ -915,8 +936,11 @@ export async function duplicatePost(
         .filter((t) => t.bodyOverride)
         .map((t) => ({ accountId: t.accountId, body: t.bodyOverride as string })),
       action: "draft",
+      approvalMode: src.requiresApproval ? "approve" : undefined,
     } satisfies PostInput);
-    const { post } = await createPostForUser(user, data);
+    // A copy of an API or connector post keeps its origin, so its YouTube
+    // approval rule carries over.
+    const { post } = await createPostForUser(user, data, { via: originOf(src.createdVia) });
     const when = iso ? new Date(isoSchema.parse(iso)) : null;
     if (when && !Number.isNaN(when.getTime())) {
       await prisma.post.update({ where: { id: post.id }, data: { scheduledAt: when } });
@@ -937,12 +961,39 @@ export async function setApproval(
   approval: "PENDING" | "APPROVED" | "CHANGES_REQUESTED",
 ) {
   const user = await requireUser();
-  // updateMany with a workspace guard = no cross-tenant writes.
-  await prisma.post.updateMany({
-    where: { id: idSchema.parse(postId), client: { workspaceId: user.workspaceId } },
-    data: { approval: z.enum(["PENDING", "APPROVED", "CHANGES_REQUESTED"]).parse(approval) },
-  });
+  // Recorded with who decided and the exact content they approved; the
+  // lookup inside is workspace-scoped, so no cross-tenant writes.
+  await decideInApp(
+    user,
+    idSchema.parse(postId),
+    z.enum(["PENDING", "APPROVED", "CHANGES_REQUESTED"]).parse(approval),
+  );
   revalidatePath("/queue");
+  revalidatePath("/calendar");
+}
+
+const approverEmailSchema = z.string().trim().toLowerCase().email("Enter a valid email address.").max(254);
+
+/** Creates a private approval link for one person and emails it to them. */
+export async function shareForApproval(
+  postId: string,
+  email: string,
+): Promise<ActionResult<{ link: string; emailed: boolean }>> {
+  return toResult(async () => {
+    const user = await requireUser();
+    const result = await createApprovalLink(user, idSchema.parse(postId), approverEmailSchema.parse(email));
+    revalidatePath("/queue");
+    revalidatePath("/calendar");
+    return result;
+  });
+}
+
+export async function revokeApprovalShare(linkId: string): Promise<ActionResult> {
+  return toResult(async () => {
+    const user = await requireUser();
+    await revokeApprovalLink(user, idSchema.parse(linkId));
+    revalidatePath("/queue");
+  });
 }
 
 const commentSchema = z.string().trim().min(1).max(2000);
@@ -1006,4 +1057,8 @@ export async function retryYoutubeThumbnail(id: string) {
     if (!result.count) throw new ApiError(409, "Thumbnail is already applied, still being processed, or unavailable.");
     revalidatePath("/queue");
   });
+}
+
+function originOf(v: string): PostOrigin {
+  return v === "api" || v === "connector" ? v : "app";
 }

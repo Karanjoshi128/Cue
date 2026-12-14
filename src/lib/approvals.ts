@@ -1,0 +1,598 @@
+import crypto from "crypto";
+import type { ApprovalStatus, Platform, Prisma, User } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { decrypt, encrypt } from "@/lib/crypto";
+import { ApiError } from "@/lib/api";
+import { appUrl, escapeHtml } from "@/lib/invites";
+
+// Post approvals.
+//
+// A post that needs approval can't publish until someone approves the exact
+// content it will publish: an approval stores the content's fingerprint
+// (contentHash), and any later change sends the post back to PENDING. People
+// approve in Cue, or through a private link sent to one email address, which
+// they confirm with a 6-digit code before deciding.
+//
+// YouTube posts made by the API or the AI connector always need approval
+// (YouTube API Services policy: users keep final control over what's
+// published, and actions need their prior, express consent).
+
+export type PostOrigin = "app" | "api" | "connector";
+export type ApprovalMode = "direct" | "approve";
+
+export const APPROVAL_LINK_DAYS = 7;
+const CODE_MINUTES = 10;
+const CODE_ATTEMPTS = 5;
+const CODES_PER_HOUR = 5;
+const CODE_COOLDOWN_MS = 60_000;
+const LINKS_PER_POST = 10;
+const LINK_EMAILS_PER_DAY = 40;
+const FROM = process.env.APPROVALS_FROM ?? process.env.INVITE_FROM ?? "Cue <invites@trycue.space>";
+
+/** Whether a post must be approved before it publishes. */
+export function mustApprove(
+  via: PostOrigin,
+  platforms: readonly Platform[],
+  mode?: ApprovalMode,
+): boolean {
+  return mode === "approve" || (via !== "app" && platforms.includes("YOUTUBE"));
+}
+
+/** True when the API or the connector made this post and it targets YouTube: approval can't be switched off. */
+export function approvalLocked(via: string, platforms: readonly Platform[]): boolean {
+  return via !== "app" && platforms.includes("YOUTUBE");
+}
+
+// ---------------------------------------------------------------------------
+// Content fingerprint
+// ---------------------------------------------------------------------------
+
+function stable(value: unknown): string {
+  if (value === null || value === undefined) return "null";
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value instanceof Date) return JSON.stringify(value.toISOString());
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stable(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+const hashSelect = {
+  clientId: true,
+  body: true,
+  firstComment: true,
+  title: true,
+  youtubePrivacy: true,
+  youtubeTags: true,
+  youtubeCategoryId: true,
+  publishOptions: true,
+  link: true,
+  poll: true,
+  media: {
+    orderBy: { sortOrder: "asc" },
+    select: { type: true, url: true, storageKey: true, title: true, role: true, altText: true, userTags: true },
+  },
+  targets: { orderBy: { accountId: "asc" }, select: { accountId: true, bodyOverride: true } },
+} satisfies Prisma.PostSelect;
+
+type HashablePost = Prisma.PostGetPayload<{ select: typeof hashSelect }>;
+
+/** A fingerprint of everything a post will publish. The time it goes out isn't part of it. */
+export function hashPostContent(post: HashablePost): string {
+  return crypto.createHash("sha256").update(stable(post)).digest("hex");
+}
+
+export async function contentHash(postId: string): Promise<string | null> {
+  const post = await prisma.post.findUnique({ where: { id: postId }, select: hashSelect });
+  return post ? hashPostContent(post) : null;
+}
+
+/**
+ * After an edit: if the post was approved and its content changed, send it
+ * back to PENDING so the new version gets approved too.
+ */
+export async function resetApprovalIfChanged(postId: string): Promise<boolean> {
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { approval: true, approvedHash: true, requiresApproval: true },
+  });
+  if (!post) return false;
+  const hash = await contentHash(postId);
+  const stale = post.approvedHash !== null && post.approvedHash !== hash;
+  const neverApproved = post.requiresApproval && post.approval === "APPROVED" && post.approvedHash === null;
+  if (!stale && !neverApproved) return false;
+  await prisma.post.update({
+    where: { id: postId },
+    data: { approval: "PENDING", approvedHash: null, approvedAt: null, approvedBy: null },
+  });
+  return true;
+}
+
+/**
+ * The publish-time check. Of these posts, the ones that need approval but
+ * whose current content isn't the approved content are sent back to PENDING
+ * and returned, so the publisher skips them.
+ */
+export async function postsHeldForApproval(postIds: string[]): Promise<Set<string>> {
+  const held = new Set<string>();
+  if (postIds.length === 0) return held;
+  const posts = await prisma.post.findMany({
+    where: { id: { in: postIds }, requiresApproval: true },
+    select: { id: true, approvedHash: true, ...hashSelect },
+  });
+  for (const p of posts) {
+    const { id, approvedHash, ...content } = p;
+    if (approvedHash && approvedHash === hashPostContent(content)) continue;
+    held.add(id);
+    await prisma.post.update({
+      where: { id },
+      data: { approval: "PENDING", approvedHash: null, approvedAt: null, approvedBy: null },
+    });
+  }
+  return held;
+}
+
+// ---------------------------------------------------------------------------
+// Decisions
+// ---------------------------------------------------------------------------
+
+const EDITABLE = ["DRAFT", "SCHEDULED"] as const;
+
+/** Records a decision and applies it to the post. `expectedHash` guards against approving content the person didn't see. */
+export async function applyDecision(args: {
+  postId: string;
+  decision: ApprovalStatus;
+  actorEmail: string;
+  actorName?: string | null;
+  via: "app" | "link";
+  linkId?: string;
+  note?: string | null;
+  expectedHash?: string;
+}): Promise<void> {
+  const hash = await contentHash(args.postId);
+  if (!hash) throw new ApiError(404, "Post not found.");
+  if (args.expectedHash && args.expectedHash !== hash) {
+    throw new ApiError(409, "This post changed while you were looking at it. Reload to see the latest version.");
+  }
+  const approved = args.decision === "APPROVED";
+  await prisma.$transaction([
+    prisma.approvalEvent.create({
+      data: {
+        postId: args.postId,
+        linkId: args.linkId,
+        decision: args.decision,
+        actorEmail: args.actorEmail,
+        actorName: args.actorName ?? null,
+        via: args.via,
+        contentHash: hash,
+        note: args.note?.trim() || null,
+      },
+    }),
+    prisma.post.update({
+      where: { id: args.postId },
+      data: {
+        approval: args.decision,
+        approvedHash: approved ? hash : null,
+        approvedAt: approved ? new Date() : null,
+        approvedBy: approved ? args.actorName || args.actorEmail : null,
+      },
+    }),
+  ]);
+}
+
+/** A member's decision in Cue. */
+export async function decideInApp(user: User, postId: string, decision: ApprovalStatus): Promise<void> {
+  const post = await prisma.post.findFirst({
+    where: { id: postId, client: { workspaceId: user.workspaceId } },
+    select: { id: true, status: true },
+  });
+  if (!post) throw new ApiError(404, "Post not found.");
+  await applyDecision({
+    postId: post.id,
+    decision,
+    actorEmail: user.email,
+    actorName: user.name,
+    via: "app",
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Links
+// ---------------------------------------------------------------------------
+
+export function hashApprovalToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+export function approvalUrl(tokenEnc: string): string {
+  return `${appUrl()}/approve/${decrypt(tokenEnc)}`;
+}
+
+export type LinkState = "open" | "expired" | "revoked";
+
+export function linkState(l: { expiresAt: Date; revokedAt: Date | null }): LinkState {
+  if (l.revokedAt) return "revoked";
+  if (l.expiresAt.getTime() <= Date.now()) return "expired";
+  return "open";
+}
+
+/** Creates a link for one approver and emails it to them. The post goes to PENDING if it was approved. */
+export async function createApprovalLink(
+  user: User,
+  postId: string,
+  email: string,
+): Promise<{ link: string; emailed: boolean }> {
+  const post = await prisma.post.findFirst({
+    where: { id: postId, client: { workspaceId: user.workspaceId } },
+    select: { id: true, status: true, approval: true, title: true, body: true, client: { select: { name: true } } },
+  });
+  if (!post) throw new ApiError(404, "Post not found.");
+  if (!(EDITABLE as readonly string[]).includes(post.status)) {
+    throw new ApiError(409, "Only drafts and scheduled posts can be sent for approval.");
+  }
+  const open = await prisma.approvalLink.count({
+    where: { postId, revokedAt: null, expiresAt: { gt: new Date() } },
+  });
+  if (open >= LINKS_PER_POST) {
+    throw new ApiError(429, "This post already has 10 open approval links. Revoke one first.");
+  }
+
+  const token = crypto.randomBytes(24).toString("base64url");
+  const row = await prisma.approvalLink.create({
+    data: {
+      postId,
+      workspaceId: user.workspaceId,
+      tokenHash: hashApprovalToken(token),
+      tokenEnc: encrypt(token),
+      email: email.toLowerCase(),
+      createdByEmail: user.email,
+      createdByName: user.name,
+      expiresAt: new Date(Date.now() + APPROVAL_LINK_DAYS * 86_400_000),
+    },
+  });
+  if (post.approval === "APPROVED") {
+    await prisma.post.update({
+      where: { id: postId },
+      data: { approval: "PENDING", approvedHash: null, approvedAt: null, approvedBy: null },
+    });
+  }
+
+  const link = `${appUrl()}/approve/${token}`;
+  const sentToday = await prisma.approvalLink.count({
+    where: { workspaceId: user.workspaceId, createdAt: { gte: new Date(Date.now() - 86_400_000) } },
+  });
+  const emailed =
+    sentToday <= LINK_EMAILS_PER_DAY &&
+    (await sendMail({
+      to: row.email,
+      replyTo: user.email,
+      // Fixed wording: names are user-chosen, and a subject is where phishing goes.
+      subject: "A post is waiting for your approval on Cue",
+      ...requestEmail({
+        who: user.name || user.email.split("@")[0],
+        client: post.client.name,
+        what: post.title || post.body.slice(0, 120),
+        link,
+        to: row.email,
+      }),
+    }).catch((e) => {
+      console.error("[approvals] request email failed:", e);
+      return false;
+    }));
+  return { link, emailed };
+}
+
+export async function revokeApprovalLink(user: User, linkId: string): Promise<void> {
+  await prisma.approvalLink.updateMany({
+    where: { id: linkId, workspaceId: user.workspaceId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+}
+
+/** The post's links and decisions, for the queue. */
+export async function approvalActivity(workspaceId: string, postIds: string[]) {
+  if (postIds.length === 0) return { links: [], events: [] };
+  const [links, events] = await Promise.all([
+    prisma.approvalLink.findMany({
+      where: { workspaceId, postId: { in: postIds } },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, postId: true, email: true, expiresAt: true, revokedAt: true, viewedAt: true, tokenEnc: true, createdAt: true },
+    }),
+    prisma.approvalEvent.findMany({
+      where: { postId: { in: postIds }, post: { client: { workspaceId } } },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, postId: true, decision: true, actorEmail: true, actorName: true, via: true, note: true, createdAt: true },
+    }),
+  ]);
+  return {
+    links: links.map(({ tokenEnc, ...l }) => ({
+      ...l,
+      state: linkState(l),
+      url: linkState(l) === "open" ? approvalUrl(tokenEnc) : null,
+    })),
+    events,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The public review page
+// ---------------------------------------------------------------------------
+
+const TOKEN_RE = /^[A-Za-z0-9_-]{24,64}$/;
+
+async function linkFor(token: string) {
+  if (!TOKEN_RE.test(token)) return null;
+  return prisma.approvalLink.findUnique({ where: { tokenHash: hashApprovalToken(token) } });
+}
+
+/** Everything the review page shows, or why it can't. */
+export async function loadReview(token: string) {
+  const link = await linkFor(token);
+  if (!link) return { state: "invalid" as const };
+  const state = linkState(link);
+  if (state !== "open") return { state, expiresAt: link.expiresAt };
+
+  const post = await prisma.post.findUnique({
+    where: { id: link.postId },
+    select: {
+      ...hashSelect,
+      id: true,
+      status: true,
+      approval: true,
+      scheduledAt: true,
+      approvedAt: true,
+      approvedBy: true,
+      client: { select: { name: true, color: true, workspace: { select: { suspendedAt: true } } } },
+      targets: {
+        orderBy: { accountId: "asc" },
+        select: { accountId: true, bodyOverride: true, platform: true, account: { select: { displayName: true } } },
+      },
+    },
+  });
+  if (!post || post.client.workspace.suspendedAt) return { state: "invalid" as const };
+  if (!link.viewedAt) {
+    await prisma.approvalLink.update({ where: { id: link.id }, data: { viewedAt: new Date() } });
+  }
+  const lastEvent = await prisma.approvalEvent.findFirst({
+    where: { postId: post.id },
+    orderBy: { createdAt: "desc" },
+    select: { decision: true, actorEmail: true, actorName: true, note: true, createdAt: true },
+  });
+  const { client, targets } = post;
+  const hash = (await contentHash(post.id)) as string;
+  const decided = !(EDITABLE as readonly string[]).includes(post.status);
+  return {
+    state: "open" as const,
+    hash,
+    email: link.email,
+    from: link.createdByName || link.createdByEmail,
+    expiresAt: link.expiresAt,
+    closed: decided,
+    post: {
+      status: post.status,
+      approval: post.approval,
+      scheduledAt: post.scheduledAt,
+      approvedBy: post.approvedBy,
+      approvedAt: post.approvedAt,
+      title: post.title,
+      body: post.body,
+      youtubePrivacy: post.youtubePrivacy,
+      link: post.link as { url: string; title?: string; description?: string } | null,
+      poll: post.poll as { question: string; options: string[]; duration?: string } | null,
+      firstComment: post.firstComment,
+      client: { name: client.name, color: client.color },
+      media: post.media.map((m) => ({ type: m.type, url: m.url, title: m.title, role: m.role })),
+      targets: targets.map((t) => ({
+        platform: t.platform,
+        handle: t.account.displayName,
+        body: t.bodyOverride ?? post.body,
+      })),
+    },
+    lastEvent,
+  };
+}
+
+function maskEmail(email: string): string {
+  const [user, domain] = email.split("@");
+  if (!domain) return email;
+  const shown = user.length <= 2 ? user[0] : `${user.slice(0, 2)}`;
+  return `${shown}${"•".repeat(Math.max(1, Math.min(6, user.length - shown.length)))}@${domain}`;
+}
+
+/** Emails a 6-digit code to the link's address. */
+export async function sendReviewCode(token: string): Promise<{ sentTo: string }> {
+  const link = await linkFor(token);
+  if (!link || linkState(link) !== "open") throw new ApiError(410, "This approval link no longer works.");
+  const now = Date.now();
+  if (link.codeSentAt && now - link.codeSentAt.getTime() < CODE_COOLDOWN_MS) {
+    throw new ApiError(429, "A code was just sent. Wait a minute before asking for another.");
+  }
+  const windowOpen = link.codeWindowAt && now - link.codeWindowAt.getTime() < 3_600_000;
+  const inWindow = windowOpen ? link.codesInWindow : 0;
+  if (inWindow >= CODES_PER_HOUR) {
+    throw new ApiError(429, "Too many codes for this link. Try again in an hour.");
+  }
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
+  await prisma.approvalLink.update({
+    where: { id: link.id },
+    data: {
+      codeHash: codeHash(link.id, code),
+      codeExpiresAt: new Date(now + CODE_MINUTES * 60_000),
+      codeAttempts: 0,
+      codeSentAt: new Date(now),
+      codesInWindow: inWindow + 1,
+      codeWindowAt: windowOpen ? link.codeWindowAt : new Date(now),
+    },
+  });
+  const sent = await sendMail({
+    to: link.email,
+    subject: "Your Cue approval code",
+    ...codeEmail(code),
+  }).catch((e) => {
+    console.error("[approvals] code email failed:", e);
+    return false;
+  });
+  if (!sent) {
+    if (process.env.NODE_ENV !== "production") {
+      console.info(`[approvals] dev: code for ${link.email} is ${code}`);
+    } else {
+      throw new ApiError(503, "We couldn't send the code. Try again in a few minutes.");
+    }
+  }
+  return { sentTo: maskEmail(link.email) };
+}
+
+function codeHash(linkId: string, code: string): string {
+  return crypto.createHash("sha256").update(`${linkId}:${code}`).digest("hex");
+}
+
+/** Checks the code, then approves or asks for changes. */
+export async function decideWithCode(args: {
+  token: string;
+  code: string;
+  decision: "APPROVED" | "CHANGES_REQUESTED";
+  note?: string;
+  expectedHash: string;
+}): Promise<void> {
+  const link = await linkFor(args.token);
+  if (!link || linkState(link) !== "open") throw new ApiError(410, "This approval link no longer works.");
+  if (!link.codeHash || !link.codeExpiresAt || link.codeExpiresAt.getTime() < Date.now()) {
+    throw new ApiError(400, "That code has expired. Ask for a new one.");
+  }
+  if (link.codeAttempts >= CODE_ATTEMPTS) {
+    throw new ApiError(429, "Too many wrong codes. Ask for a new one.");
+  }
+  const given = Buffer.from(codeHash(link.id, args.code.trim()));
+  const want = Buffer.from(link.codeHash);
+  if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
+    await prisma.approvalLink.update({ where: { id: link.id }, data: { codeAttempts: { increment: 1 } } });
+    throw new ApiError(400, "That code isn't right. Check the email and try again.");
+  }
+
+  const post = await prisma.post.findUnique({
+    where: { id: link.postId },
+    select: {
+      id: true,
+      status: true,
+      title: true,
+      body: true,
+      client: { select: { name: true } },
+      author: { select: { email: true, name: true } },
+    },
+  });
+  if (!post) throw new ApiError(404, "This post was deleted.");
+  if (!(EDITABLE as readonly string[]).includes(post.status)) {
+    throw new ApiError(409, "This post is already publishing or published, so it can't be changed here.");
+  }
+  if (args.decision === "CHANGES_REQUESTED" && !args.note?.trim()) {
+    throw new ApiError(400, "Say what should change.");
+  }
+
+  await applyDecision({
+    postId: post.id,
+    decision: args.decision,
+    actorEmail: link.email,
+    via: "link",
+    linkId: link.id,
+    note: args.note,
+    expectedHash: args.expectedHash,
+  });
+  // One code, one decision.
+  await prisma.approvalLink.update({
+    where: { id: link.id },
+    data: { codeHash: null, codeExpiresAt: null, codeAttempts: 0 },
+  });
+
+  await sendMail({
+    to: post.author.email,
+    subject: args.decision === "APPROVED" ? "A post was approved on Cue" : "Changes were requested on a post in Cue",
+    ...decisionEmail({
+      approved: args.decision === "APPROVED",
+      who: link.email,
+      client: post.client.name,
+      what: post.title || post.body.slice(0, 120),
+      note: args.note?.trim() || null,
+      link: `${appUrl()}/queue`,
+    }),
+  }).catch((e) => console.error("[approvals] decision email failed:", e));
+}
+
+// ---------------------------------------------------------------------------
+// Email
+// ---------------------------------------------------------------------------
+
+async function sendMail(m: { to: string; subject: string; html: string; text: string; replyTo?: string }): Promise<boolean> {
+  const key = process.env.RESEND_API_KEY;
+  if (!key) return false;
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: FROM,
+      to: [m.to],
+      ...(m.replyTo ? { reply_to: m.replyTo } : {}),
+      subject: m.subject,
+      html: m.html,
+      text: m.text,
+    }),
+  });
+  if (!res.ok) {
+    console.error("[approvals] Resend refused the email:", res.status, await res.text().catch(() => ""));
+    return false;
+  }
+  return true;
+}
+
+function shell(inner: string): string {
+  return `<!doctype html><html><body style="margin:0;background:#f6f4ef;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#15151f">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:40px 16px">
+<table role="presentation" width="100%" style="max-width:480px;background:#ffffff;border:1px solid #e7e3da;border-radius:16px" cellpadding="0" cellspacing="0">
+<tr><td style="padding:32px 32px 8px"><img src="${appUrl()}/brand/cue-logo-horizontal.png" alt="Cue" height="28" style="display:block"></td></tr>
+${inner}
+</table></td></tr></table></body></html>`;
+}
+
+function requestEmail(a: { who: string; client: string; what: string; link: string; to: string }) {
+  const html = shell(`<tr><td style="padding:16px 32px 0">
+<h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;font-weight:600">${escapeHtml(a.who)} asked you to approve a post</h1>
+<p style="margin:0 0 8px;font-size:15px;line-height:1.6;color:#4a4a57">For <strong>${escapeHtml(a.client)}</strong>:</p>
+<p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#4a4a57;border-left:3px solid #e7e3da;padding-left:12px">${escapeHtml(a.what)}</p>
+<a href="${a.link}" style="display:inline-block;background:#6d4aff;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:10px">Review the post</a>
+<p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#6b6b78">You'll see a preview of how it will look, then approve it or ask for changes. We'll send a code to <strong>${escapeHtml(a.to)}</strong> to confirm it's you. The link expires in ${APPROVAL_LINK_DAYS} days.</p>
+</td></tr>
+<tr><td style="padding:24px 32px 32px;font-size:12px;line-height:1.6;color:#8a8a96;border-top:1px solid #eeeae2">If the button doesn't work, paste this into your browser:<br><span style="word-break:break-all;color:#4a4a57">${a.link}</span><br><br>Not expecting this? You can ignore it. Nothing is published unless it's approved.</td></tr>`);
+  const text = `${a.who} asked you to approve a post for ${a.client}:
+
+${a.what}
+
+Review it: ${a.link}
+
+You'll confirm your email (${a.to}) with a code before approving. The link expires in ${APPROVAL_LINK_DAYS} days. Not expecting this? Ignore it; nothing is published unless it's approved.`;
+  return { html, text };
+}
+
+function codeEmail(code: string) {
+  const html = shell(`<tr><td style="padding:16px 32px 32px">
+<h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;font-weight:600">Your approval code</h1>
+<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#4a4a57">Enter this code on the review page to confirm it's you. It works for ${CODE_MINUTES} minutes.</p>
+<p style="margin:0;font-size:32px;letter-spacing:8px;font-weight:700">${code}</p>
+<p style="margin:24px 0 0;font-size:12px;line-height:1.6;color:#8a8a96">Didn't ask for this? Ignore it. Nobody can approve without this code.</p>
+</td></tr>`);
+  return { html, text: `Your Cue approval code: ${code}\n\nIt works for ${CODE_MINUTES} minutes. Didn't ask for this? Ignore it.` };
+}
+
+function decisionEmail(a: { approved: boolean; who: string; client: string; what: string; note: string | null; link: string }) {
+  const head = a.approved ? `${a.who} approved a post` : `${a.who} asked for changes`;
+  const html = shell(`<tr><td style="padding:16px 32px 32px">
+<h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;font-weight:600">${escapeHtml(head)}</h1>
+<p style="margin:0 0 8px;font-size:15px;line-height:1.6;color:#4a4a57">For <strong>${escapeHtml(a.client)}</strong>: ${escapeHtml(a.what)}</p>
+${a.note ? `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#4a4a57;border-left:3px solid #e7e3da;padding-left:12px">${escapeHtml(a.note)}</p>` : ""}
+<p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#4a4a57">${a.approved ? "It will go out as scheduled." : "Edit the post, then send it for approval again."}</p>
+<a href="${a.link}" style="display:inline-block;background:#6d4aff;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:10px">Open the queue</a>
+</td></tr>`);
+  const text = `${head} for ${a.client}: ${a.what}${a.note ? `\n\n"${a.note}"` : ""}\n\n${a.approved ? "It will go out as scheduled." : "Edit the post, then send it for approval again."}\n\n${a.link}`;
+  return { html, text };
+}

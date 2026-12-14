@@ -42,6 +42,8 @@ export default async function ComposerPage({
         clientId: post.clientId,
         body: post.body,
         firstComment: post.firstComment ?? "",
+        createdVia: post.createdVia,
+        requiresApproval: post.requiresApproval,
         title: post.title ?? "",
         youtubePrivacy:
           (post.youtubePrivacy as ComposerInitial["youtubePrivacy"]) ?? null,

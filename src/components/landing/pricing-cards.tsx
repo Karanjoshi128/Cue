@@ -34,7 +34,7 @@ const TAGS: Record<PricingPlan, string | null> = {
   AGENCY: null,
 };
 
-// The plan each card builds on, for its "Everything in â€¦, and:" heading.
+// The plan each card builds on, for its "Everything in …, and:" heading.
 const BUILDS_ON: Record<PricingPlan, PricingPlan | null> = {
   FREE: null,
   PRO: "FREE",

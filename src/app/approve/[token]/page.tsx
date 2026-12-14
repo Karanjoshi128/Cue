@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
 import { format } from "date-fns";
-import type { Platform } from "@prisma/client";
 import { loadReview } from "@/lib/approvals";
 import { Logo } from "@/components/brand/logo";
-import { InstagramPreview, LinkedInPreview, YouTubePreview } from "@/components/post-preview";
-import { PlatformIcon, PLATFORM_META } from "@/components/post-bits";
+import { PLATFORM_META } from "@/components/post-bits";
+import { PlatformMockups, type MockPost } from "@/components/approval-mockups";
 import { ApprovalReviewPanel } from "@/components/approval-review-panel";
 
 export const dynamic = "force-dynamic";
@@ -14,12 +13,6 @@ export const metadata: Metadata = {
   // Approval links are private: keep them out of search engines and referrers.
   robots: { index: false, follow: false },
   referrer: "no-referrer",
-};
-
-const PREVIEW: Record<Platform, typeof LinkedInPreview> = {
-  LINKEDIN: LinkedInPreview,
-  INSTAGRAM: InstagramPreview,
-  YOUTUBE: YouTubePreview,
 };
 
 export default async function ApprovePage({ params }: { params: Promise<{ token: string }> }) {
@@ -35,7 +28,7 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
           : "This approval link doesn't work.";
     return (
       <Frame>
-        <div className="bg-card rounded-2xl border p-8 text-center">
+        <div className="bg-card mx-auto mt-10 w-full max-w-2xl rounded-2xl border p-8 text-center">
           <h1 className="font-display text-2xl">{title}</h1>
           <p className="text-muted-foreground mt-3 text-sm leading-relaxed">
             Ask the person who sent it for a new link. Nothing is published without an approval.
@@ -50,10 +43,28 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
   const images = content.filter((m) => m.type === "IMAGE").map((m) => m.url);
   const video = content.find((m) => m.type === "VIDEO")?.url;
   const doc = content.find((m) => m.type === "DOCUMENT");
+  const cover = post.media.find((m) => m.role === "COVER")?.url;
+  const mocks: MockPost[] = post.targets.map((t) => ({
+    platform: t.platform,
+    name: post.client.name,
+    handle: t.handle,
+    color: post.client.color,
+    body: t.body,
+    title: post.title ?? undefined,
+    privacy: post.youtubePrivacy ?? undefined,
+    images,
+    videoUrl: video,
+    coverUrl: cover,
+    documentTitle: doc ? (doc.title ?? "Document") : undefined,
+    documentUrl: doc?.url,
+    link: post.link ?? undefined,
+    poll: post.poll ? { question: post.poll.question, options: post.poll.options } : undefined,
+    firstComment: post.firstComment ?? undefined,
+  }));
 
   return (
     <Frame>
-      <header className="space-y-2">
+      <header className="w-full max-w-2xl space-y-2">
         <p className="label-caps text-standby-ink">Preview · not posted yet</p>
         <h1 className="font-display text-3xl leading-tight">
           {review.from} asked you to review a post for {post.client.name}.
@@ -68,47 +79,17 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
         </p>
       </header>
 
-      <div className="grid gap-6">
-        {post.targets.map((t, i) => {
-          const Preview = PREVIEW[t.platform];
-          return (
-            <section key={i} className="space-y-3">
-              <h2 className="flex items-center gap-2 text-sm font-medium">
-                <PlatformIcon platform={t.platform} brand className="size-4" />
-                {PLATFORM_META[t.platform].label} · {t.handle}
-                {t.platform === "YOUTUBE" && post.youtubePrivacy && (
-                  <span className="text-muted-foreground font-normal">· {post.youtubePrivacy}</span>
-                )}
-              </h2>
-              <div className="bg-canvas/60 rounded-2xl border p-3 sm:p-4">
-                <Preview
-                  name={post.client.name}
-                  handle={t.handle}
-                  color={post.client.color}
-                  body={t.body}
-                  title={post.title ?? undefined}
-                  images={images}
-                  videoUrl={video}
-                  documentTitle={doc?.title ?? undefined}
-                  documentUrl={doc?.url}
-                  link={post.link ?? undefined}
-                  poll={post.poll ?? undefined}
-                />
-              </div>
-            </section>
-          );
-        })}
-        {post.firstComment && (
-          <section className="space-y-2">
-            <h2 className="text-sm font-medium">First comment</h2>
-            <p className="bg-card rounded-xl border p-3 text-sm whitespace-pre-wrap">{post.firstComment}</p>
-          </section>
-        )}
-        <p className="text-muted-foreground text-xs leading-relaxed">
-          A preview made by Cue. It approximates each network&apos;s layout; the platform decides the final look.
+      <div className="-mx-5 space-y-3 sm:mx-0">
+        <div className="px-5 sm:px-0">
+          <PlatformMockups posts={mocks} />
+        </div>
+        <p className="text-muted-foreground px-5 text-xs leading-relaxed sm:px-0">
+          A preview made by Cue, shown inside a page like the network&apos;s. The grey parts stand in for the rest of the
+          site; only the post is real. Each network decides the final look.
         </p>
       </div>
 
+      <div className="w-full max-w-2xl">
       <ApprovalReviewPanel
         token={token}
         hash={review.hash}
@@ -119,6 +100,7 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
         lastNote={review.lastEvent?.decision === "CHANGES_REQUESTED" ? review.lastEvent.note : null}
         expires={format(review.expiresAt, "d MMMM")}
       />
+      </div>
     </Frame>
   );
 }
@@ -126,8 +108,8 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
 function Frame({ children }: { children: React.ReactNode }) {
   return (
     <main className="bg-background min-h-dvh">
-      <div className="mx-auto flex max-w-2xl flex-col gap-8 px-5 py-10">
-        <div className="w-28 [&_img]:max-w-full">
+      <div className="mx-auto flex max-w-6xl flex-col gap-8 px-5 py-10">
+        <div className="w-full [&_img]:max-w-28">
           <Logo />
         </div>
         {children}

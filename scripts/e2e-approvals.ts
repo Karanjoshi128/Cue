@@ -20,6 +20,7 @@ import { encrypt } from "@/lib/crypto";
 import { generateApiKey } from "@/lib/api";
 import {
   applyDecision,
+  approvalLocked,
   contentHash,
   createApprovalLink,
   decideInApp,
@@ -249,6 +250,58 @@ async function main() {
   // applyDecision directly with a mismatched hash.
   await rejects("applyDecision checks the expected fingerprint", () =>
     applyDecision({ postId: ytJson.id, decision: "APPROVED", actorEmail: "a@b.test", via: "app", expectedHash: "f".repeat(64) }), /changed while/);
+
+  // ---- Admin switch: an exempt person skips the YouTube rule completely ----
+  console.log("Exempt person");
+  const trusted = await prisma.user.create({
+    data: { email: `trusted-${run}@test.local`, workspaceId: ws.id, role: "ADMIN", youtubeRuleExempt: true },
+  });
+  await prisma.membership.create({ data: { userId: trusted.id, workspaceId: ws.id, role: "ADMIN" } });
+  const k2 = generateApiKey();
+  await prisma.apiKey.create({ data: { workspaceId: ws.id, userId: trusted.id, name: "trusted", prefix: k2.prefix, hash: k2.hash } });
+  const api2 = (path: string, init: RequestInit = {}) =>
+    new Request(`${ORIGIN}/api/v1${path}`, {
+      ...init,
+      headers: { Authorization: `Bearer ${k2.key}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+    });
+  const c2 = (await (await listClients(api2("/clients"))).json()) as { accounts: { platform: string; displayName: string }[] }[];
+  check("exempt: GET /clients shows the real channel name", c2.flatMap((c) => c.accounts).find((a) => a.platform === "YOUTUBE")?.displayName === "Northwind Channel");
+  const ex = (await (await createPost(
+    api2("/posts", { method: "POST", body: JSON.stringify({ clientId: client.id, accountIds: [yt.id], body: "Pipeline Short", title: "Short", action: "draft" }) }),
+  )).json()) as { id: string; approval: string };
+  check("exempt: API YouTube post publishes directly", ex.approval === "APPROVED", ex);
+  const exRow = await prisma.post.findUniqueOrThrow({ where: { id: ex.id } });
+  check("exempt: post is not held", !exRow.requiresApproval && exRow.createdVia === "api");
+  const exAsk = (await (await createPost(
+    api2("/posts", { method: "POST", body: JSON.stringify({ clientId: client.id, accountIds: [yt.id], body: "Ask first", title: "Short", action: "draft", approvalMode: "approve" }) }),
+  )).json()) as { approval: string };
+  check("exempt: approvalMode approve still holds", exAsk.approval === "PENDING", exAsk);
+  const d2 = (await (await getPost(api2(`/posts/${ytJson.id}`), { params: Promise.resolve({ id: ytJson.id }) })).json()) as {
+    targets: { permalink: string | null }[];
+  };
+  check("exempt: GET /posts/:id keeps the YouTube link", d2.targets[0].permalink === "https://youtu.be/abc", d2.targets[0]);
+  const ctx2 = { user: trusted, origin: ORIGIN };
+  const lc2 = (await findTool("list_clients")!.run({}, ctx2)) as { clients: { accounts: { platform: string; name: string }[] }[] };
+  check("exempt: list_clients shows the channel name", lc2.clients[0].accounts.find((a) => a.platform === "YOUTUBE")?.name === "Northwind Channel");
+  const cr2 = (await findTool("create_post")!.run({ clientId: client.id, accountIds: [yt.id], text: "AI Short", action: "draft", title: "AI" }, ctx2)) as { approval: string };
+  check("exempt: create_post with YouTube is not held", cr2.approval === "APPROVED", cr2);
+  const gp2 = (await findTool("get_post")!.run({ postId: ytJson.id }, ctx2)) as { targets: { permalink: string | null }[] };
+  check("exempt: get_post keeps the YouTube link", gp2.targets[0].permalink === "https://youtu.be/abc");
+  const open2 = (await findTool("list_open_comments")!.run({ questionsOnly: true, limit: 20 }, ctx2)) as { comments: { platform: string }[] };
+  check("exempt: list_open_comments includes YouTube", open2.comments.some((c) => c.platform === "YOUTUBE"), open2.comments);
+  let replyErr = "";
+  try {
+    await findTool("reply_to_comment")!.run({ commentId: ytComment.id, text: "hi" }, ctx2);
+  } catch (e) {
+    replyErr = e instanceof Error ? e.message : String(e);
+  }
+  check("exempt: reply_to_comment doesn't refuse YouTube", !/YouTube replies/.test(replyErr), replyErr);
+  check("rule helpers: exempt unlocks, others stay locked", !approvalLocked("api", ["YOUTUBE"], true) && approvalLocked("api", ["YOUTUBE"], false));
+  // The original (non-exempt) key is still under the rule.
+  const still = (await (await createPost(
+    api("/posts", { method: "POST", body: JSON.stringify({ clientId: client.id, accountIds: [yt.id], body: "Still held", title: "S", action: "draft" }) }),
+  )).json()) as { approval: string };
+  check("non-exempt teammate is still held", still.approval === "PENDING", still);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   await prisma.$disconnect();

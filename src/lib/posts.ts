@@ -373,7 +373,7 @@ export async function createPostForUser(
   const overLimit = await limitProblem(user.workspaceId, "postsPerMonth");
   if (overLimit) throw new ApiError(403, overLimit);
   const measured = await withMeasuredMedia(user.workspaceId, data);
-  const held = mustApprove(via, accounts.map((a) => a.platform), data.approvalMode);
+  const held = mustApprove(via, accounts.map((a) => a.platform), data.approvalMode, user.youtubeRuleExempt);
   // A held "now" can't publish yet: it waits, due immediately, for approval.
   const status = held && data.action === "now" ? ("SCHEDULED" as const) : statusFor(data.action);
 

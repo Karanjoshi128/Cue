@@ -3,6 +3,7 @@ import { publishingOptionsSchema } from "@/lib/publishing-options";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api";
+import { hidesYoutubeData } from "@/lib/approvals";
 import { workspaceFeatureAvailable, workspaceHasFeature } from "@/lib/plans";
 import {
   apiPostDetailSelect,
@@ -82,7 +83,7 @@ export const TOOLS: Tool[] = [
           accounts: c.accounts.map((a) => ({
             id: a.id,
             platform: a.platform,
-            name: a.platform === "YOUTUBE" ? YOUTUBE_ACCOUNT_LABEL : a.displayName,
+            name: a.platform === "YOUTUBE" && hidesYoutubeData(user) ? YOUTUBE_ACCOUNT_LABEL : a.displayName,
           })),
         })),
       };
@@ -152,7 +153,7 @@ export const TOOLS: Tool[] = [
       return {
         ...post,
         approval: post.approval,
-        targets: withoutYoutubeData(post.targets),
+        targets: hidesYoutubeData(user) ? withoutYoutubeData(post.targets) : post.targets,
         openInCue: `${origin}/composer?edit=${post.id}`,
       };
     },
@@ -263,8 +264,8 @@ export const TOOLS: Tool[] = [
         where: {
           account: { client: { workspaceId: user.workspaceId } },
           ...(clientId ? { clientId } : {}),
-          // YouTube data never leaves Cue through the connector.
-          platform: { not: "YOUTUBE" },
+          // YouTube data never leaves Cue through the connector (unless an admin exempted this person).
+          ...(hidesYoutubeData(user) ? { platform: { not: "YOUTUBE" as const } } : {}),
           state: "OPEN",
           kind: questionsOnly ? "QUESTION" : { in: ["QUESTION", "OTHER"] },
         },
@@ -307,7 +308,7 @@ export const TOOLS: Tool[] = [
         select: { platform: true },
       });
       if (!comment) throw new ApiError(404, "Comment not found.");
-      if (comment.platform === "YOUTUBE") {
+      if (comment.platform === "YOUTUBE" && hidesYoutubeData(user)) {
         throw new ApiError(403, "YouTube replies can only be sent from Cue's Reply Desk, by a person.");
       }
       await postDeskReply(user, commentId, text);

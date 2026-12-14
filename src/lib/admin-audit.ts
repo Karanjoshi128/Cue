@@ -104,6 +104,10 @@ export function describeAudit(a: AuditLike): { title: string; detail: string | n
         title: `Changed ${email ?? "a user"}'s role`,
         detail: d.from && d.to ? `${d.from === "ADMIN" ? "Admin" : "Manager"} → ${d.to === "ADMIN" ? "Admin" : "Manager"}` : null,
       };
+    case "user.youtube_rule_off":
+      return { title: `Let ${email ?? "a user"} skip the YouTube rule`, detail: "API and AI posts to YouTube need no approval; YouTube data is shown" };
+    case "user.youtube_rule_on":
+      return { title: `Put ${email ?? "a user"} back under the YouTube rule`, detail: null };
     case "user.remove":
       return { title: `Removed ${email ?? "a user"}`, detail: null };
     case "target.retry":

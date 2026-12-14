@@ -561,6 +561,32 @@ async function otherAdmins(workspaceId: string, exceptId: string) {
  * role lives on the membership; User.role mirrors only the active workspace,
  * so it changes too only when that's the one being edited.
  */
+/**
+ * The per-person exemption from the YouTube rule: their API key and AI
+ * connector can schedule YouTube posts without approval and see YouTube data.
+ * For trusted internal accounts only; every change is audited.
+ */
+export async function setYoutubeRuleExempt(userId: string, exempt: boolean): Promise<AdminResult> {
+  const actor = await getPlatformAdminEmail();
+  if (!actor) return NOT_ALLOWED;
+  try {
+    const on = z.boolean().parse(exempt);
+    const u = await userForAction(userId);
+    await prisma.user.update({ where: { id: u.id }, data: { youtubeRuleExempt: on } });
+    await audit({
+      actor,
+      action: on ? "user.youtube_rule_off" : "user.youtube_rule_on",
+      targetType: "user",
+      targetId: u.id,
+      workspaceId: u.workspaceId,
+      details: { email: u.email },
+    });
+    return done(on ? `${u.email} now skips the YouTube rule.` : `${u.email} follows the YouTube rule again.`);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
 export async function setUserRole(
   userId: string,
   role: string,

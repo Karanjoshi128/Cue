@@ -764,7 +764,7 @@ export async function updatePost(
   // Approval stays on when the API or the connector made a YouTube post, or
   // when the editor leaves the mode as it was.
   const requiresApproval =
-    approvalLocked(existing.createdVia, platforms) ||
+    approvalLocked(existing.createdVia, platforms, user.youtubeRuleExempt) ||
     (data.approvalMode ? data.approvalMode === "approve" : existing.requiresApproval);
   const held = requiresApproval && (existing.approval !== "APPROVED" || existing.approvedHash === null);
 

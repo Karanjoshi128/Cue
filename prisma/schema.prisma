@@ -205,6 +205,9 @@ model User {
   bannedAt     DateTime? // set = this person can't use Cue at all
   bannedReason String?
   emailAlerts  Boolean   @default(true) // alerts in src/lib/alerts.ts (admins only)
+  // Set by a platform admin: this person's API key and AI connector skip the
+  // YouTube rule (no approval, YouTube data not hidden). For trusted internal use.
+  youtubeRuleExempt Boolean @default(false)
 
   // The workspace this person is working in right now (switching changes it),
   // so every query scoped by user.workspaceId follows the switcher. Access

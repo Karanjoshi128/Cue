@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Download } from "lucide-react";
 import { listUsers } from "@/lib/admin-data";
 import { banUser, removeUser, unbanUser } from "@/lib/admin-actions";
-import { ActionButton, EarlySwitch, PlanSelect, RoleSelect } from "@/components/admin/admin-controls";
+import { ActionButton, EarlySwitch, PlanSelect, RoleSelect, YoutubeRuleSwitch } from "@/components/admin/admin-controls";
 import { EARLY_FEATURES, featureLaunched, FEATURES } from "@/lib/plans";
 import {
   AdminHeader,
@@ -109,7 +109,12 @@ export default async function AdminUsersPage({
                       />
                     </div>
                   </Td>
-                  <Td><RoleSelect userId={u.id} role={u.role} /></Td>
+                  <Td>
+                    <div className="flex flex-col gap-2">
+                      <RoleSelect userId={u.id} role={u.role} />
+                      <YoutubeRuleSwitch userId={u.id} email={u.email} exempt={u.youtubeRuleExempt} />
+                    </div>
+                  </Td>
                   {early.length > 0 && (
                     <Td>
                       {/* For the whole workspace: everyone in it gets the feature. */}

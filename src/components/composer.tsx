@@ -116,6 +116,8 @@ export interface ComposerInitial {
   /** "app", "api" or "connector": who made the post. */
   createdVia?: string;
   requiresApproval?: boolean;
+  /** The editor's admin-set exemption from the YouTube rule. */
+  youtubeRuleExempt?: boolean;
 }
 
 // Per-platform caption limits - the effective cap is the smallest of the
@@ -390,7 +392,9 @@ export function Composer({
   const igSelected = selectedPlatforms.has("INSTAGRAM");
   const ytSelected = selectedPlatforms.has("YOUTUBE");
   // YouTube posts made by the API or the AI connector always need approval.
-  const approvalLockedHere = Boolean(initial?.createdVia && initial.createdVia !== "app" && ytSelected);
+  const approvalLockedHere = Boolean(
+    initial?.createdVia && initial.createdVia !== "app" && ytSelected && !initial.youtubeRuleExempt,
+  );
   // Only YouTube and Instagram take a first comment.
   const commentable = contentType === "media" && (igSelected || ytSelected);
   const hasVideo = media.some((m) => m.type === "VIDEO");

@@ -29,18 +29,28 @@ const LINKS_PER_POST = 10;
 const LINK_EMAILS_PER_DAY = 40;
 const FROM = process.env.APPROVALS_FROM ?? process.env.INVITE_FROM ?? "Cue <invites@trycue.space>";
 
-/** Whether a post must be approved before it publishes. */
+/**
+ * Whether a post must be approved before it publishes. `exempt` is the
+ * person's admin-set youtubeRuleExempt: their API and connector posts follow
+ * the chosen mode like any post made in Cue.
+ */
 export function mustApprove(
   via: PostOrigin,
   platforms: readonly Platform[],
   mode?: ApprovalMode,
+  exempt = false,
 ): boolean {
-  return mode === "approve" || (via !== "app" && platforms.includes("YOUTUBE"));
+  return mode === "approve" || approvalLocked(via, platforms, exempt);
 }
 
 /** True when the API or the connector made this post and it targets YouTube: approval can't be switched off. */
-export function approvalLocked(via: string, platforms: readonly Platform[]): boolean {
-  return via !== "app" && platforms.includes("YOUTUBE");
+export function approvalLocked(via: string, platforms: readonly Platform[], exempt = false): boolean {
+  return !exempt && via !== "app" && platforms.includes("YOUTUBE");
+}
+
+/** Whether YouTube data is hidden from this person's API key and AI connector. */
+export function hidesYoutubeData(user: { youtubeRuleExempt: boolean }): boolean {
+  return !user.youtubeRuleExempt;
 }
 
 // ---------------------------------------------------------------------------

@@ -9,6 +9,9 @@ ALTER TABLE "Post" ADD COLUMN IF NOT EXISTS "approvedHash" TEXT;
 ALTER TABLE "Post" ADD COLUMN IF NOT EXISTS "approvedAt" TIMESTAMP(3);
 ALTER TABLE "Post" ADD COLUMN IF NOT EXISTS "approvedBy" TEXT;
 
+-- Per-person switch (admin Users page): skip the YouTube rule for the API and connector.
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "youtubeRuleExempt" BOOLEAN NOT NULL DEFAULT false;
+
 CREATE TABLE IF NOT EXISTS "ApprovalLink" (
     "id" TEXT NOT NULL,
     "postId" TEXT NOT NULL,

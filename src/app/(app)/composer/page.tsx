@@ -1,6 +1,7 @@
 import { publishingOptions, instagramUserTagSchema } from "@/lib/publishing-options";
 import { format } from "date-fns";
 import { getClients, getPost } from "@/lib/data";
+import { requireUser } from "@/lib/auth";
 import { getScopeClientId } from "@/lib/client-scope";
 import { getTimeZone } from "@/lib/timezone-server";
 import { zoned } from "@/lib/timezone";
@@ -44,6 +45,7 @@ export default async function ComposerPage({
         firstComment: post.firstComment ?? "",
         createdVia: post.createdVia,
         requiresApproval: post.requiresApproval,
+        youtubeRuleExempt: (await requireUser()).youtubeRuleExempt,
         title: post.title ?? "",
         youtubePrivacy:
           (post.youtubePrivacy as ComposerInitial["youtubePrivacy"]) ?? null,

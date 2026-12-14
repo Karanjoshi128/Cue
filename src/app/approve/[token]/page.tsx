@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import { format } from "date-fns";
 import { loadReview } from "@/lib/approvals";
 import { Logo } from "@/components/brand/logo";
-import { PLATFORM_META } from "@/components/post-bits";
+import { CalendarClock, Info } from "lucide-react";
+import { PlatformIcon, PLATFORM_META } from "@/components/post-bits";
 import { PlatformMockups, type MockPost } from "@/components/approval-mockups";
-import { ApprovalReviewPanel } from "@/components/approval-review-panel";
+import { ApprovalDecision } from "@/components/approval-review-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -62,49 +63,87 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
     firstComment: post.firstComment ?? undefined,
   }));
 
-  return (
-    <Frame logo={false}>
-      {/* The decision sits top right, beside the request; on a phone, under it. */}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start lg:gap-10">
-        <div className="space-y-8">
-          <CueHomeLogo />
-          <header className="w-full max-w-2xl space-y-2">
-            <p className="label-caps text-standby-ink">Preview · not posted yet</p>
-            <h1 className="font-display text-3xl leading-tight">
-              {review.from} asked you to review a post for {post.client.name}.
-            </h1>
-            <p className="text-muted-foreground text-sm">
-              {post.scheduledAt
-                ? `Planned for ${format(post.scheduledAt, "EEEE d MMMM yyyy, h:mm a")} (UTC). `
-                : "Not scheduled yet. "}
-              {post.targets.length === 1
-                ? `Goes to ${PLATFORM_META[post.targets[0].platform].label}.`
-                : `Goes to ${post.targets.map((t) => PLATFORM_META[t.platform].label).join(", ")}.`}
-            </p>
-          </header>
-        </div>
-        <div className="w-full max-w-2xl lg:max-w-none">
-          <ApprovalReviewPanel
-            token={token}
-            hash={review.hash}
-            email={review.email}
-            closed={review.closed}
-            approval={post.approval}
-            approvedBy={post.approvedBy}
-            lastNote={review.lastEvent?.decision === "CHANGES_REQUESTED" ? review.lastEvent.note : null}
-            expires={format(review.expiresAt, "d MMMM")}
-          />
-        </div>
-      </div>
+  const networks = [...new Set(post.targets.map((t) => PLATFORM_META[t.platform].label))];
+  const lastNote = review.lastEvent?.decision === "CHANGES_REQUESTED" ? review.lastEvent.note : null;
 
-      <div className="-mx-5 space-y-3 sm:mx-0">
-        <PlatformMockups posts={mocks} />
-        <p className="text-muted-foreground px-5 text-xs leading-relaxed sm:px-0">
-          A preview made by Cue, shown inside a page like the network&apos;s. The grey parts stand in for the rest of the
-          site; only the post is real. Each network decides the final look.
-        </p>
+  return (
+    <main className="bg-background min-h-dvh pb-28 sm:pb-14">
+      <ApprovalDecision
+        token={token}
+        hash={review.hash}
+        email={review.email}
+        closed={review.closed}
+        approval={post.approval}
+        clientName={post.client.name}
+        networks={networks.join(" and ")}
+      />
+
+      <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 pt-8 sm:pt-10">
+        <header className="max-w-3xl space-y-3">
+          <p className="label-caps text-standby-ink">Preview · not posted yet</p>
+          <h1 className="font-display text-2xl leading-tight sm:text-3xl">
+            {review.from} asked you to review a post for {post.client.name}.
+          </h1>
+          <ul className="flex flex-wrap gap-2 text-xs">
+            <li className="bg-card inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1">
+              <CalendarClock className="text-muted-foreground size-3.5" aria-hidden />
+              {post.scheduledAt
+                ? `Planned for ${format(post.scheduledAt, "EEE d MMM yyyy, h:mm a")} UTC`
+                : "Not scheduled yet"}
+            </li>
+            {/* Several networks: the preview's tabs name them instead. */}
+            {post.targets.length === 1 && post.targets.map((t, i) => (
+              <li key={i} className="bg-card inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1">
+                <PlatformIcon platform={t.platform} brand className="size-3.5" />
+                {PLATFORM_META[t.platform].label}
+                <span className="text-muted-foreground">
+                  · {t.handle}
+                  {t.platform === "YOUTUBE" && post.youtubePrivacy ? ` · ${post.youtubePrivacy.toLowerCase()}` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {post.approval === "APPROVED" && post.approvedBy && (
+            <Callout tone="good">
+              Already approved by {post.approvedBy}. If you spot a problem, you can still ask for changes.
+            </Callout>
+          )}
+          {post.approval === "CHANGES_REQUESTED" && lastNote && (
+            <Callout tone="warn">Last change request: &ldquo;{lastNote}&rdquo;</Callout>
+          )}
+        </header>
+
+        <div className="-mx-5 sm:mx-0">
+          <PlatformMockups posts={mocks} />
+        </div>
+
+        <footer className="text-muted-foreground max-w-3xl space-y-1.5 text-xs leading-relaxed">
+          <p>
+            This private link is for {review.email} and works until {format(review.expiresAt, "d MMMM")}. Nothing is
+            published until someone approves it.
+          </p>
+          <p>
+            A preview made by Cue inside a page like the network&apos;s. The grey parts stand in for the rest of the site;
+            only the post is real. Each network decides the final look.
+          </p>
+        </footer>
       </div>
-    </Frame>
+    </main>
+  );
+}
+
+function Callout({ tone, children }: { tone: "good" | "warn"; children: React.ReactNode }) {
+  return (
+    <p
+      className={
+        tone === "good"
+          ? "bg-live/10 text-live-ink flex items-start gap-2 rounded-xl px-3 py-2 text-sm"
+          : "bg-standby/10 text-standby-ink flex items-start gap-2 rounded-xl px-3 py-2 text-sm"
+      }
+    >
+      <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <span>{children}</span>
+    </p>
   );
 }
 
@@ -116,11 +155,11 @@ function CueHomeLogo() {
   );
 }
 
-function Frame({ children, logo = true }: { children: React.ReactNode; logo?: boolean }) {
+function Frame({ children }: { children: React.ReactNode }) {
   return (
     <main className="bg-background min-h-dvh">
       <div className="mx-auto flex max-w-6xl flex-col gap-8 px-5 py-10">
-        {logo && <CueHomeLogo />}
+        <CueHomeLogo />
         {children}
       </div>
     </main>

@@ -61,8 +61,8 @@ export function PlatformMockups({ posts }: { posts: MockPost[] }) {
   const post = posts[Math.min(active, posts.length - 1)];
   return (
     <div className="space-y-3">
-      <div className="space-y-3 px-5 sm:px-0">
-        {posts.length > 1 && (
+      {posts.length > 1 && (
+        <div className="px-5 sm:px-0">
           <div role="tablist" aria-label="Network" className="bg-muted inline-flex flex-wrap gap-1 rounded-xl p-1">
             {posts.map((p, i) => (
               <button
@@ -78,17 +78,12 @@ export function PlatformMockups({ posts }: { posts: MockPost[] }) {
               >
                 <PlatformIcon platform={p.platform} brand className="size-4" />
                 {PLATFORM_META[p.platform].label}
+                <span className="text-muted-foreground hidden font-normal sm:inline">{p.handle}</span>
               </button>
             ))}
           </div>
-        )}
-        <p className="text-muted-foreground flex flex-wrap items-center gap-x-2 text-sm">
-          <PlatformIcon platform={post.platform} brand className="size-4" />
-          <span className="text-foreground font-medium">{PLATFORM_META[post.platform].label}</span>
-          <span>· {post.handle}</span>
-          {post.platform === "YOUTUBE" && post.privacy && <span>· {post.privacy.toLowerCase()}</span>}
-        </p>
-      </div>
+        </div>
+      )}
       {post.platform === "YOUTUBE" ? (
         <YouTubeScreen post={post} />
       ) : post.platform === "INSTAGRAM" ? (

@@ -63,21 +63,39 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
   }));
 
   return (
-    <Frame>
-      <header className="w-full max-w-2xl space-y-2">
-        <p className="label-caps text-standby-ink">Preview · not posted yet</p>
-        <h1 className="font-display text-3xl leading-tight">
-          {review.from} asked you to review a post for {post.client.name}.
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          {post.scheduledAt
-            ? `Planned for ${format(post.scheduledAt, "EEEE d MMMM yyyy, h:mm a")} (UTC). `
-            : "Not scheduled yet. "}
-          {post.targets.length === 1
-            ? `Goes to ${PLATFORM_META[post.targets[0].platform].label}.`
-            : `Goes to ${post.targets.map((t) => PLATFORM_META[t.platform].label).join(", ")}.`}
-        </p>
-      </header>
+    <Frame logo={false}>
+      {/* The decision sits top right, beside the request; on a phone, under it. */}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start lg:gap-10">
+        <div className="space-y-8">
+          <CueHomeLogo />
+          <header className="w-full max-w-2xl space-y-2">
+            <p className="label-caps text-standby-ink">Preview · not posted yet</p>
+            <h1 className="font-display text-3xl leading-tight">
+              {review.from} asked you to review a post for {post.client.name}.
+            </h1>
+            <p className="text-muted-foreground text-sm">
+              {post.scheduledAt
+                ? `Planned for ${format(post.scheduledAt, "EEEE d MMMM yyyy, h:mm a")} (UTC). `
+                : "Not scheduled yet. "}
+              {post.targets.length === 1
+                ? `Goes to ${PLATFORM_META[post.targets[0].platform].label}.`
+                : `Goes to ${post.targets.map((t) => PLATFORM_META[t.platform].label).join(", ")}.`}
+            </p>
+          </header>
+        </div>
+        <div className="w-full max-w-2xl lg:max-w-none">
+          <ApprovalReviewPanel
+            token={token}
+            hash={review.hash}
+            email={review.email}
+            closed={review.closed}
+            approval={post.approval}
+            approvedBy={post.approvedBy}
+            lastNote={review.lastEvent?.decision === "CHANGES_REQUESTED" ? review.lastEvent.note : null}
+            expires={format(review.expiresAt, "d MMMM")}
+          />
+        </div>
+      </div>
 
       <div className="-mx-5 space-y-3 sm:mx-0">
         <PlatformMockups posts={mocks} />
@@ -86,30 +104,23 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
           site; only the post is real. Each network decides the final look.
         </p>
       </div>
-
-      <div className="w-full max-w-2xl">
-      <ApprovalReviewPanel
-        token={token}
-        hash={review.hash}
-        email={review.email}
-        closed={review.closed}
-        approval={post.approval}
-        approvedBy={post.approvedBy}
-        lastNote={review.lastEvent?.decision === "CHANGES_REQUESTED" ? review.lastEvent.note : null}
-        expires={format(review.expiresAt, "d MMMM")}
-      />
-      </div>
     </Frame>
   );
 }
 
-function Frame({ children }: { children: React.ReactNode }) {
+function CueHomeLogo() {
+  return (
+    <div className="w-full [&_img]:max-w-28">
+      <Logo />
+    </div>
+  );
+}
+
+function Frame({ children, logo = true }: { children: React.ReactNode; logo?: boolean }) {
   return (
     <main className="bg-background min-h-dvh">
       <div className="mx-auto flex max-w-6xl flex-col gap-8 px-5 py-10">
-        <div className="w-full [&_img]:max-w-28">
-          <Logo />
-        </div>
+        {logo && <CueHomeLogo />}
         {children}
       </div>
     </main>

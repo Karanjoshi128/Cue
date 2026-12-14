@@ -24,7 +24,7 @@ import { CONTACT_EMAIL } from "@/components/marketing/site-chrome";
 import { getPlanPrices } from "@/lib/plan-prices";
 import { cn } from "@/lib/utils";
 
-// Public marketing home, from the Figma "Landing Â· Poster (full)" design.
+// Public marketing home, from the Figma "Landing · Poster (full)" design.
 // Kept outside the (app) group so it renders for signed-out visitors; the app
 // itself lives under /dashboard. It's static and served from the CDN; the
 // links that depend on being signed in decide that in the browser.
@@ -164,12 +164,12 @@ function Hero() {
             <Image src="/landing/sourdough.webp" alt="" width={52} height={52} unoptimized className="size-[52px] rounded-[10px] object-cover" />
             <div className="flex flex-col gap-0.5">
               <span className="text-sm font-bold text-[#1f1b2d]">Bloom Bakery</span>
-              <span className="text-xs text-[#6b6680]">Instagram and YouTube Â· Fri 7:00</span>
+              <span className="text-xs text-[#6b6680]">Instagram and YouTube · Fri 7:00</span>
             </div>
           </div>
           <span className="flex items-center gap-1.5 rounded-full bg-[rgb(109_91_255/0.12)] px-[11px] py-[5px] text-xs font-bold text-[#6d5bff]">
             <span className="size-[7px] rounded-full bg-[#6d5bff]" />
-            Scheduled Â· goes out in 14 h
+            Scheduled · goes out in 14 h
           </span>
         </div>
         <div className="absolute right-0 bottom-[86px] flex items-center gap-2.5 rounded-xl bg-white px-3.5 py-2.5 drop-shadow-[0_14px_18px_rgb(20_15_36/0.3)]">
@@ -373,7 +373,7 @@ function LiveChip() {
   return (
     <PlateLabel className="relative">
       <span className="size-[8em] rounded-full bg-[#3ccb9a]" />
-      <PlateLabelText>Live on all three Â· 09:00</PlateLabelText>
+      <PlateLabelText>Live on all three · 09:00</PlateLabelText>
     </PlateLabel>
   );
 }
@@ -382,7 +382,7 @@ function AutoDmChip() {
   return (
     <PlateLabel className="relative">
       <span className="size-[8em] shrink-0 rounded-full bg-[#3ccb9a]" />
-      <PlateLabelText>Auto-DM sent by Cue Â· 2 seconds after the comment</PlateLabelText>
+      <PlateLabelText>Auto-DM sent by Cue · 2 seconds after the comment</PlateLabelText>
     </PlateLabel>
   );
 }
@@ -411,7 +411,7 @@ function CommentCard({ className, style }: { className?: string; style?: React.C
             <b>priya.s</b>
             {"  GUIDE"}
           </span>
-          <span className="text-[11em] text-[#6b6680]">2m Â· Reply</span>
+          <span className="text-[11em] text-[#6b6680]">2m · Reply</span>
         </div>
       </div>
       <div className="flex items-start gap-[10em] pl-[40em]">
@@ -444,8 +444,8 @@ function LeadCard({ className, style }: { className?: string; style?: React.CSSP
         <UserRound className="size-[16em]" strokeWidth={2.25} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col whitespace-nowrap">
-        <span className="text-[13em] font-bold">New lead Â· Priya S.</span>
-        <span className="truncate text-[12em] text-[#6b6680]">priya.s@â€¦ Â· tagged â€œ7-day planâ€</span>
+        <span className="text-[13em] font-bold">New lead · Priya S.</span>
+        <span className="truncate text-[12em] text-[#6b6680]">priya.s@… · tagged “7-day plan”</span>
       </div>
     </div>
   );
@@ -534,7 +534,7 @@ function Automations() {
           Instagram comment and DM automations
         </p>
         <h2 className={cn(DISPLAY, "text-[clamp(2.75rem,8vw,4.75rem)] leading-[0.92] tracking-[-0.04em]")}>
-          Comment â€œGUIDEâ€.
+          Comment “GUIDE”.
           <br />
           Get the guide.
         </h2>
@@ -564,7 +564,7 @@ function Automations() {
         ))}
       </div>
       <p className="mt-8 text-[13px] font-medium text-white/60 xl:absolute xl:top-[calc(var(--u)*880)] xl:mt-0">
-        Northwind Gym Â· last 30 days
+        Northwind Gym · last 30 days
       </p>
     </PhotoBand>
   );
@@ -612,7 +612,7 @@ function CalendarBand() {
             className="absolute top-[78.3%] left-[65%] hidden items-center gap-3 rounded-xl bg-[#1f1b2d] py-2.5 pr-2.5 pl-4 text-white shadow-[0_14px_30px_rgb(20_15_36/0.35)] md:flex"
           >
             <MoveHorizontal className="size-4 text-[#a397ff]" />
-            <span className="text-sm font-medium whitespace-nowrap">Moved to Thu 27 Â· 10:30</span>
+            <span className="text-sm font-medium whitespace-nowrap">Moved to Thu 27 · 10:30</span>
             <span className="rounded-md bg-white/12 px-2.5 py-1 text-[13px] font-bold text-[#a397ff]">Undo</span>
           </div>
         </div>
@@ -635,7 +635,7 @@ function Demo() {
             <span className="absolute inset-0 rounded-full bg-[#1e9e72] opacity-60 motion-safe:animate-ping dark:bg-[#3ccb9a]" />
             <span className="relative size-2 rounded-full bg-[#1e9e72] dark:bg-[#3ccb9a]" />
           </span>
-          Live demo Â· real app, demo clients
+          Live demo · real app, demo clients
         </p>
         <h2 className={cn(DISPLAY, "mt-9 text-[clamp(3rem,9vw,6.5rem)] leading-[1.05] tracking-[-0.045em]")}>
           See it working.
@@ -812,11 +812,11 @@ function Footer() {
           </div>
         </div>
         <div className="flex flex-col gap-3 border-t border-[#2c2740] py-6 text-sm sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-[#8e88a6]">Â© 2026 Cue Â· Made in India Â· Hosted in Mumbai</p>
+          <p className="text-[#8e88a6]">© 2026 Cue · Made in India · Hosted in Mumbai</p>
           <p className="flex flex-wrap items-center gap-2.5 font-medium text-[#b7b1cc]">
             <span className="size-2 rounded-full bg-[#3ccb9a]" />
             Official Meta, LinkedIn and Google APIs
-            <span className="text-[#4a4460]">Â·</span>
+            <span className="text-[#4a4460]">·</span>
             <a href={`mailto:${CONTACT_EMAIL}`} className={cn("transition-colors hover:text-white", UNDERLINE)}>
               {CONTACT_EMAIL}
             </a>

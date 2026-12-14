@@ -80,9 +80,7 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
       </header>
 
       <div className="-mx-5 space-y-3 sm:mx-0">
-        <div className="px-5 sm:px-0">
-          <PlatformMockups posts={mocks} />
-        </div>
+        <PlatformMockups posts={mocks} />
         <p className="text-muted-foreground px-5 text-xs leading-relaxed sm:px-0">
           A preview made by Cue, shown inside a page like the network&apos;s. The grey parts stand in for the rest of the
           site; only the post is real. Each network decides the final look.

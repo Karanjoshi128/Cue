@@ -3,12 +3,15 @@ import { publishingOptionsSchema } from "@/lib/publishing-options";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api";
+import { hidesYoutubeData } from "@/lib/approvals";
 import { workspaceFeatureAvailable, workspaceHasFeature } from "@/lib/plans";
 import {
   apiPostDetailSelect,
   createPostForUser,
   deletePostForUser,
   postSchema,
+  withoutYoutubeData,
+  YOUTUBE_ACCOUNT_LABEL,
 } from "@/lib/posts";
 import { REPLY_LIMIT } from "@/lib/reply-desk/config";
 import { postDeskReply } from "@/lib/reply-desk/reply";
@@ -55,7 +58,7 @@ export const TOOLS: Tool[] = [
     name: "list_clients",
     title: "List clients and accounts",
     description:
-      "The agency's clients and each one's connected LinkedIn, Instagram and YouTube accounts. Call this first: posts need a clientId and accountIds from here. Also returns the current time.",
+      "The agency's clients and each one's connected LinkedIn, Instagram and YouTube accounts. Call this first: posts need a clientId and accountIds from here. YouTube accounts are listed without channel details. Also returns the current time.",
     input: NO_ARGS,
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async (_args, { user }) => {
@@ -76,7 +79,12 @@ export const TOOLS: Tool[] = [
         clients: clients.map((c) => ({
           id: c.id,
           name: c.name,
-          accounts: c.accounts.map((a) => ({ id: a.id, platform: a.platform, name: a.displayName })),
+          // No YouTube channel data through the connector, only the id to post with.
+          accounts: c.accounts.map((a) => ({
+            id: a.id,
+            platform: a.platform,
+            name: a.platform === "YOUTUBE" && hidesYoutubeData(user) ? YOUTUBE_ACCOUNT_LABEL : a.displayName,
+          })),
         })),
       };
     },
@@ -107,6 +115,7 @@ export const TOOLS: Tool[] = [
         select: {
           id: true,
           status: true,
+          approval: true,
           scheduledAt: true,
           title: true,
           body: true,
@@ -118,6 +127,7 @@ export const TOOLS: Tool[] = [
         posts: posts.map((p) => ({
           id: p.id,
           status: p.status,
+          approval: p.approval,
           client: p.client,
           scheduledAt: p.scheduledAt?.toISOString() ?? null,
           title: p.title,
@@ -131,7 +141,7 @@ export const TOOLS: Tool[] = [
   tool({
     name: "get_post",
     title: "Get a post",
-    description: "One post in full, with where it went out, links to it, and any errors.",
+    description: "One post in full, with where it went out, links to it, and any errors. YouTube video links and ids aren't included.",
     input: z.object({ postId: z.string().min(1) }).strict(),
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async ({ postId }, { user, origin }) => {
@@ -140,7 +150,12 @@ export const TOOLS: Tool[] = [
         select: { ...apiPostDetailSelect, body: true, client: { select: { id: true, name: true } } },
       });
       if (!post) throw new ApiError(404, "Post not found.");
-      return { ...post, openInCue: `${origin}/composer?edit=${post.id}` };
+      return {
+        ...post,
+        approval: post.approval,
+        targets: hidesYoutubeData(user) ? withoutYoutubeData(post.targets) : post.targets,
+        openInCue: `${origin}/composer?edit=${post.id}`,
+      };
     },
   }),
 
@@ -148,7 +163,7 @@ export const TOOLS: Tool[] = [
     name: "create_post",
     title: "Create a post",
     description:
-      "Creates a post for one client on one or more of its accounts. action draft saves it for review in Cue; schedule publishes it at scheduledAt; now publishes immediately, so use now only when the person asked to publish right away. Instagram and YouTube need a photo or video, which can't be attached here: create those as drafts and finish them in Cue (openInCue).",
+      "Creates a post for one client on one or more of its accounts. action draft saves it for review in Cue; schedule publishes it at scheduledAt; now publishes immediately, so use now only when the person asked to publish right away. Instagram and YouTube need a photo or video, which can't be attached here: create those as drafts and finish them in Cue (openInCue). Nothing is published to YouTube from here: a post that includes a YouTube account waits until a person approves it in Cue, or through an approval link they send from Cue. Set approval to \"approve\" to hold a LinkedIn or Instagram post for approval too.",
     input: z
       .object({
         clientId: z.string().min(1).describe("From list_clients."),
@@ -174,6 +189,10 @@ export const TOOLS: Tool[] = [
           .array(z.object({ accountId: z.string(), text: z.string() }))
           .optional()
           .describe("Different text for some accounts; the rest use text."),
+        approval: z
+          .enum(["direct", "approve"])
+          .optional()
+          .describe("approve holds the post until a person approves it in Cue. Always applies to YouTube."),
       })
       .strict(),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -198,13 +217,18 @@ export const TOOLS: Tool[] = [
         publishOptions: a.publishOptions,
         link: a.link ?? null,
         overrides: a.perAccountText?.map((o) => ({ accountId: o.accountId, body: o.text })),
+        approvalMode: a.approval,
       });
-      const { post } = await createPostForUser(user, data);
+      const { post } = await createPostForUser(user, data, { via: "connector" });
       return {
         id: post.id,
         status: post.status,
+        approval: post.approval,
         scheduledAt: post.scheduledAt?.toISOString() ?? null,
         openInCue: `${origin}/composer?edit=${post.id}`,
+        ...(post.requiresApproval && {
+          note: "This post waits for a person to approve it in Cue (Queue, or an approval link sent from there) before anything is published.",
+        }),
       };
     },
   }),
@@ -225,7 +249,7 @@ export const TOOLS: Tool[] = [
     name: "list_open_comments",
     title: "List comments waiting for a reply",
     description:
-      "Comments on the clients' Instagram and YouTube posts that nobody has answered yet, from Cue's Reply Desk. Questions only by default.",
+      "Comments on the clients' Instagram posts that nobody has answered yet, from Cue's Reply Desk. Questions only by default. YouTube comments aren't available here: they're answered in Cue.",
     input: z
       .object({
         clientId: z.string().min(1).optional(),
@@ -240,6 +264,8 @@ export const TOOLS: Tool[] = [
         where: {
           account: { client: { workspaceId: user.workspaceId } },
           ...(clientId ? { clientId } : {}),
+          // YouTube data never leaves Cue through the connector (unless an admin exempted this person).
+          ...(hidesYoutubeData(user) ? { platform: { not: "YOUTUBE" as const } } : {}),
           state: "OPEN",
           kind: questionsOnly ? "QUESTION" : { in: ["QUESTION", "OTHER"] },
         },
@@ -267,7 +293,7 @@ export const TOOLS: Tool[] = [
     name: "reply_to_comment",
     title: "Reply to a comment",
     description:
-      "Replies publicly under a comment from list_open_comments, as the client's account. Show the person the reply before sending it.",
+      "Replies publicly under an Instagram comment from list_open_comments, as the client's account. Show the person the reply and send it only after they approve it. YouTube replies can only be sent in Cue.",
     input: z
       .object({
         commentId: z.string().min(1),
@@ -277,6 +303,14 @@ export const TOOLS: Tool[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     available: deskOn,
     run: async ({ commentId, text }, { user }) => {
+      const comment = await prisma.inboxComment.findFirst({
+        where: { id: commentId, account: { client: { workspaceId: user.workspaceId } } },
+        select: { platform: true },
+      });
+      if (!comment) throw new ApiError(404, "Comment not found.");
+      if (comment.platform === "YOUTUBE" && hidesYoutubeData(user)) {
+        throw new ApiError(403, "YouTube replies can only be sent from Cue's Reply Desk, by a person.");
+      }
       await postDeskReply(user, commentId, text);
       return { commentId, replied: true };
     },

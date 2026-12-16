@@ -585,6 +585,7 @@ export async function listUsers(opts: { q?: string; status?: "banned"; page?: nu
         createdAt: true,
         lastSeenAt: true,
         bannedAt: true,
+        youtubeRuleExempt: true,
         bannedReason: true,
         workspace: { select: { id: true, name: true, plan: true, suspendedAt: true, earlyFeatures: true } },
         _count: { select: { posts: true, memberships: true } },

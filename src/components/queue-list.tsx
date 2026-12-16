@@ -21,6 +21,12 @@ import {
   setApproval,
 } from "@/lib/actions";
 import { unwrap } from "@/lib/action-result";
+import {
+  ApprovalDecisionNote,
+  ApprovalShareButton,
+  type ApprovalDecisionLite,
+  type ApprovalLinkLite,
+} from "@/components/approval-share";
 import { POST_FILTERS, type PostFilter } from "@/lib/post-filters";
 import { zoned } from "@/lib/timezone";
 import { Button } from "@/components/ui/button";
@@ -75,6 +81,10 @@ interface PostLite {
   body: string;
   status: PostStatus;
   approval: ApprovalStatus;
+  createdVia: string;
+  requiresApproval: boolean;
+  approvalLinks: ApprovalLinkLite[];
+  lastDecision: ApprovalDecisionLite | null;
   scheduledAt: string | null;
   clientName: string;
   clientColor: string | null;
@@ -572,11 +582,17 @@ export function QueueList({
                             {approvalMeta[post.approval]!.label}
                           </span>
                         )}
+                        {post.createdVia !== "app" && (
+                          <span className="bg-muted text-muted-foreground rounded-md px-1.5 py-0.5 text-[0.6875rem] font-medium">
+                            {post.createdVia === "connector" ? "AI draft" : "Via API"}
+                          </span>
+                        )}
                       </div>
 
                       <p className="mt-3 line-clamp-4 text-[0.9375rem] leading-relaxed wrap-break-word whitespace-pre-wrap">
                         {post.body}
                       </p>
+                      <ApprovalDecisionNote decision={post.lastDecision} />
 
                       <div className="mt-4 flex flex-wrap items-center gap-2">
                         {post.targets.map((tg) => (
@@ -653,6 +669,9 @@ export function QueueList({
                           )}
                         </>
                       ))}
+                    {editable && (
+                      <ApprovalShareButton postId={post.id} links={post.approvalLinks} disabled={pending} />
+                    )}
                     <Button
                       size="sm"
                       variant="ghost"

@@ -31,9 +31,12 @@ export async function POST(req: Request) {
     const data = postSchema.parse(await readJson(req));
     const { post, created } = await createPostForUser(user, data, {
       idempotencyKey,
+      via: "api",
     });
+    // approval PENDING: the post waits for a person to approve it in Cue
+    // (always the case for YouTube posts made through the API).
     return NextResponse.json(
-      { id: post.id, status: post.status },
+      { id: post.id, status: post.status, approval: post.approval },
       { status: created ? 201 : 200 },
     );
   } catch (e) {

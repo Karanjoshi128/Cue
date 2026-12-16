@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { mustApprove, type PostOrigin } from "@/lib/approvals";
 import { Prisma, type Platform, type Post, type User } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { publishPostNow } from "@/lib/publish";
@@ -108,6 +109,10 @@ export const postSchema = z
       .max(50)
       .optional(),
     action: z.enum(["draft", "schedule", "now"]),
+    // "approve": hold the post until someone approves it (in Cue or through
+    // an approval link). YouTube posts made by the API or the connector are
+    // always held, whatever this says.
+    approvalMode: z.enum(["direct", "approve"]).optional(),
   })
   .refine((d) => d.action !== "schedule" || Boolean(d.scheduledAt), {
     message: "A scheduled post needs a date and time.",
@@ -290,6 +295,7 @@ export function mediaCreate(data: PostData) {
 export const apiPostSummarySelect = {
   id: true,
   status: true,
+  approval: true,
   scheduledAt: true,
   title: true,
 } satisfies Prisma.PostSelect;
@@ -347,7 +353,7 @@ function isUniqueViolation(e: unknown): boolean {
 export async function createPostForUser(
   user: User,
   data: PostData,
-  { idempotencyKey }: { idempotencyKey?: string } = {},
+  { idempotencyKey, via = "app" }: { idempotencyKey?: string; via?: PostOrigin } = {},
 ): Promise<{ post: Post; created: boolean }> {
   if (idempotencyKey) {
     const existing = await findByIdempotencyKey(
@@ -367,6 +373,9 @@ export async function createPostForUser(
   const overLimit = await limitProblem(user.workspaceId, "postsPerMonth");
   if (overLimit) throw new ApiError(403, overLimit);
   const measured = await withMeasuredMedia(user.workspaceId, data);
+  const held = mustApprove(via, accounts.map((a) => a.platform), data.approvalMode, user.youtubeRuleExempt);
+  // A held "now" can't publish yet: it waits, due immediately, for approval.
+  const status = held && data.action === "now" ? ("SCHEDULED" as const) : statusFor(data.action);
 
   let post: Post;
   try {
@@ -378,7 +387,10 @@ export async function createPostForUser(
         firstComment: data.firstComment,
         ...youtubeColumns(data),
         idempotencyKey,
-        status: statusFor(data.action),
+        createdVia: via,
+        requiresApproval: held,
+        ...(held ? { approval: "PENDING" as const } : {}),
+        status,
         link: data.link ?? undefined,
         poll: data.poll ?? undefined,
         scheduledAt: scheduledAtFor(data),
@@ -400,7 +412,7 @@ export async function createPostForUser(
     throw e;
   }
 
-  if (data.action === "now") {
+  if (data.action === "now" && !held) {
     await publishPostNow(post.id);
     // Report where publishing actually landed, not the PUBLISHING it started as.
     post = await prisma.post.findUniqueOrThrow({ where: { id: post.id } });
@@ -448,3 +460,38 @@ export async function deletePostForUser(user: User, id: string): Promise<void> {
       : `Only DRAFT or SCHEDULED posts can be deleted; this one is ${post.status}.`,
   );
 }
+
+type ApiTarget = {
+  platform: Platform;
+  permalink?: string | null;
+  externalPostId?: string | null;
+  error?: string | null;
+  commentId?: string | null;
+  commentError?: string | null;
+  enhancementError?: string | null;
+};
+
+/**
+ * YouTube data never leaves Cue through the API or the connector (YouTube API
+ * Services policy: no API service over YouTube data). A YouTube target keeps
+ * Cue's own status and times; its video id, link and YouTube's error text
+ * are left out.
+ */
+export function withoutYoutubeData<T extends ApiTarget>(targets: T[]): T[] {
+  return targets.map((t) =>
+    t.platform === "YOUTUBE"
+      ? {
+          ...t,
+          permalink: null,
+          externalPostId: null,
+          commentId: null,
+          error: t.error ? "Publishing to YouTube failed. Open the post in Cue for details." : null,
+          commentError: t.commentError ? "See Cue for details." : null,
+          enhancementError: t.enhancementError ? "See Cue for details." : null,
+        }
+      : t,
+  );
+}
+
+/** What the API and the connector call a YouTube account: never its channel name. */
+export const YOUTUBE_ACCOUNT_LABEL = "YouTube channel";

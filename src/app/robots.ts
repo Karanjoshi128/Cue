@@ -23,6 +23,8 @@ export default function robots(): MetadataRoute.Robots {
         // Link pages (/b/<name>) are public; their tap counters aren't pages.
         "/b/*/go/",
         "/unsubscribe/",
+        // Private approval links.
+        "/approve/",
         "/guide",
         "/onboarding",
         "/api/",

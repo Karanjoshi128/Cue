@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ApiError, apiErrorResponse, requireApiUser } from "@/lib/api";
-import { apiPostDetailSelect, deletePostForUser } from "@/lib/posts";
+import { apiPostDetailSelect, deletePostForUser, withoutYoutubeData } from "@/lib/posts";
+import { hidesYoutubeData } from "@/lib/approvals";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +23,7 @@ export async function GET(req: Request, { params }: Ctx) {
     });
     // Another workspace's post gets the same 404 as a missing one.
     if (!post) throw new ApiError(404, "Post not found.");
-    return NextResponse.json(post);
+    return NextResponse.json(hidesYoutubeData(user) ? { ...post, targets: withoutYoutubeData(post.targets) } : post);
   } catch (e) {
     return apiErrorResponse(e);
   }

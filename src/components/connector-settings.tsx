@@ -65,6 +65,8 @@ export function ConnectorSettings({ mcpUrl, apps }: { mcpUrl: string; apps: Conn
         <p className="text-muted-foreground text-xs leading-relaxed">
           In Claude or ChatGPT, add a custom connector and paste this address. You&apos;ll sign in to
           Cue and choose Allow, and the assistant can then draft, schedule and check posts as you.
+          YouTube stays in Cue: the assistant can only draft YouTube posts, which wait for a person to
+          approve them, and it never sees YouTube comments or channel details.
           In Claude Code, run{" "}
           <button
             type="button"

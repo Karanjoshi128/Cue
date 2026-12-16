@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { postsHeldForApproval } from "@/lib/approvals";
 import { publishingOptions, instagramUserTagSchema } from "@/lib/publishing-options";
 import { applyPublishingEnhancements } from "@/lib/publishing-enhancements";
 import { COMMENT_PLATFORMS, getAdapter } from "@/lib/platforms";
@@ -125,8 +126,12 @@ export async function publishDueTargets(
 
   let published = 0;
   let failed = 0;
+  // Posts that need approval publish only the exact content that was
+  // approved. Anything edited since goes back to PENDING and waits.
+  const held = await postsHeldForApproval([...new Set(due.map((t) => t.postId))]);
 
   for (const target of due) {
+    if (held.has(target.postId)) continue;
     // Out of time: leave the rest SCHEDULED for the next run.
     if (Date.now() - startedAt > RUN_BUDGET_MS) break;
 
@@ -433,7 +438,8 @@ export async function publishPostNow(postId: string): Promise<void> {
     where: { id: postId },
     select: { approval: true },
   });
-  if (post && post.approval !== "APPROVED") {
+  const stale = (await postsHeldForApproval([postId])).has(postId);
+  if (post && (post.approval !== "APPROVED" || stale)) {
     throw new ApiError(
       409,
       "This post is awaiting approval - approve it before publishing.",

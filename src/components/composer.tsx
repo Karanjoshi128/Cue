@@ -113,6 +113,11 @@ export interface ComposerInitial {
   overrides: Record<string, string>; // accountId -> caption override
   link: LinkData | null;
   poll: PollData | null;
+  /** "app", "api" or "connector": who made the post. */
+  createdVia?: string;
+  requiresApproval?: boolean;
+  /** The editor's admin-set exemption from the YouTube rule. */
+  youtubeRuleExempt?: boolean;
 }
 
 // Per-platform caption limits - the effective cap is the smallest of the
@@ -350,6 +355,9 @@ export function Composer({
     Boolean(initial && Object.keys(initial.overrides).length > 0),
   );
   const [previewTab, setPreviewTab] = useState<Platform | null>(null);
+  const [approvalMode, setApprovalMode] = useState<"direct" | "approve">(
+    initial?.requiresApproval ? "approve" : "direct",
+  );
   // "Now" is only known in the browser; the server can't render a correct
   // minimum for the picker, so it's set after mount.
   const [minDateTime, setMinDateTime] = useState<string>();
@@ -383,6 +391,10 @@ export function Composer({
 
   const igSelected = selectedPlatforms.has("INSTAGRAM");
   const ytSelected = selectedPlatforms.has("YOUTUBE");
+  // YouTube posts made by the API or the AI connector always need approval.
+  const approvalLockedHere = Boolean(
+    initial?.createdVia && initial.createdVia !== "app" && ytSelected && !initial.youtubeRuleExempt,
+  );
   // Only YouTube and Instagram take a first comment.
   const commentable = contentType === "media" && (igSelected || ytSelected);
   const hasVideo = media.some((m) => m.type === "VIDEO");
@@ -562,6 +574,7 @@ export function Composer({
       },
       accountIds: selected,
       action,
+      approvalMode: approvalLockedHere ? "approve" : approvalMode,
       scheduledAt:
         action === "schedule" ? new Date(scheduledAt).toISOString() : null,
       media:
@@ -613,8 +626,11 @@ export function Composer({
       try {
         if (editing && initial) unwrap(await updatePost(initial.id, payload));
         else unwrap(await savePost(payload));
+        const waits = action !== "draft" && (approvalLockedHere || approvalMode === "approve");
         toast.success(
-          action === "now"
+          waits
+            ? "Saved. It goes out once it's approved."
+            : action === "now"
             ? "Publishing…"
             : action === "schedule"
               ? editing
@@ -625,7 +641,7 @@ export function Composer({
                 : "Saved as draft",
           { id: t },
         );
-        router.push(action === "draft" ? "/queue" : "/calendar");
+        router.push(action === "draft" || waits ? "/queue" : "/calendar");
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Something went wrong", {
           id: t,
@@ -1457,6 +1473,48 @@ export function Composer({
               )}
             </div>
           </Step>
+
+          {/* Approval: publish as scheduled, or hold until someone approves it. */}
+          <div className="bg-card rounded-2xl border p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">Approval</p>
+                <p className="text-muted-foreground text-xs leading-relaxed">
+                  {approvalLockedHere
+                    ? "This YouTube post was drafted by an AI assistant or the API, so a person must approve it before it's uploaded."
+                    : approvalMode === "approve"
+                      ? "Waits until it's approved in the queue or through an approval link. Edits after approval need a new approval."
+                      : "Goes out as scheduled."}
+                </p>
+              </div>
+              <div role="radiogroup" aria-label="Approval" className="bg-muted flex gap-0.5 rounded-lg p-0.5 text-xs">
+                {(
+                  [
+                    ["direct", "Publish directly"],
+                    ["approve", "Approve first"],
+                  ] as const
+                ).map(([mode, label]) => {
+                  const active = (approvalLockedHere ? "approve" : approvalMode) === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={approvalLockedHere}
+                      onClick={() => setApprovalMode(mode)}
+                      className={cn(
+                        "rounded-md px-3 py-1.5 font-medium transition-colors disabled:cursor-not-allowed",
+                        active ? "bg-card text-foreground shadow-[0_0_0_1px_var(--border)]" : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
 
           {/* Action bar: sticks to the bottom of the viewport while editing. */}
           <div className="bg-background/80 supports-backdrop-filter:bg-background/70 sticky bottom-3 z-20 flex flex-wrap items-center gap-3 rounded-2xl border p-3 shadow-float backdrop-blur-xl">

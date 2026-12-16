@@ -17,6 +17,7 @@ import {
   setSiteTheme,
   setUserRole,
   setEarlyFeature,
+  setYoutubeRuleExempt,
   setWorkspaceFeature,
   setWorkspacePlan,
 } from "@/lib/admin-actions";
@@ -359,6 +360,26 @@ export function EarlySwitch({
         aria-label={`${label} for ${workspaceName}`}
       />
       <span className={unlocked ? "text-foreground" : "text-muted-foreground"}>{label}</span>
+    </label>
+  );
+}
+
+/** Per person: their API key and AI connector skip the YouTube approval rule. */
+export function YoutubeRuleSwitch({ userId, email, exempt }: { userId: string; email: string; exempt: boolean }) {
+  const { pending, run } = useRun();
+  return (
+    <label
+      className="flex cursor-pointer items-center gap-2 text-xs whitespace-nowrap"
+      title="On: this person's API key and AI connector can schedule YouTube posts without approval, and see YouTube channel names and links."
+    >
+      <Switch
+        size="sm"
+        checked={exempt}
+        disabled={pending}
+        onCheckedChange={(on) => run(() => setYoutubeRuleExempt(userId, on))}
+        aria-label={`Skip the YouTube rule for ${email}`}
+      />
+      <span className={exempt ? "text-foreground" : "text-muted-foreground"}>Skip YouTube rule</span>
     </label>
   );
 }

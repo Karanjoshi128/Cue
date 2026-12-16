@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { format } from "date-fns";
-import { loadReview } from "@/lib/approvals";
+import { loadReview, trustCookieName } from "@/lib/approvals";
 import { Logo } from "@/components/brand/logo";
 import { CalendarClock, Info } from "lucide-react";
 import { PlatformIcon, PLATFORM_META } from "@/components/post-bits";
@@ -18,7 +19,8 @@ export const metadata: Metadata = {
 
 export default async function ApprovePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const review = await loadReview(token);
+  const trust = (await cookies()).get(trustCookieName(token))?.value;
+  const review = await loadReview(token, trust);
 
   if (review.state !== "open") {
     const title =
@@ -72,6 +74,7 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
         token={token}
         hash={review.hash}
         email={review.email}
+        verified={review.verified !== null}
         closed={review.closed}
         approval={post.approval}
         clientName={post.client.name}
@@ -119,8 +122,11 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
 
         <footer className="text-muted-foreground max-w-3xl space-y-1.5 text-xs leading-relaxed">
           <p>
-            This private link is for {review.email} and works until {format(review.expiresAt, "d MMMM")}. Nothing is
-            published until someone approves it.
+            This private link is for {review.email} and works until {format(review.expiresAt, "d MMMM")}.{" "}
+            {review.verified
+              ? "This browser is confirmed as theirs, so no code is needed."
+              : "Opened from a copied link, so we'll email a code to confirm it's them."}{" "}
+            Nothing is published until someone approves it.
           </p>
           <p>
             A preview made by Cue inside a page like the network&apos;s. The grey parts stand in for the rest of the site;

@@ -52,7 +52,7 @@ export default async function QueuePage({
     lastDecision: (() => {
       const e = activity.events.find((x) => x.postId === p.id);
       return e
-        ? { decision: e.decision, actor: e.actorName || e.actorEmail, via: e.via, note: e.note, at: e.createdAt.toISOString() }
+        ? { decision: e.decision, actor: e.actorName || e.actorEmail, via: e.via, verifiedBy: e.verifiedBy, note: e.note, at: e.createdAt.toISOString() }
         : null;
     })(),
     scheduledAt: p.scheduledAt?.toISOString() ?? null,

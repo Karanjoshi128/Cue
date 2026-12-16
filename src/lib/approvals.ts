@@ -10,8 +10,15 @@ import { appUrl, escapeHtml } from "@/lib/invites";
 // A post that needs approval can't publish until someone approves the exact
 // content it will publish: an approval stores the content's fingerprint
 // (contentHash), and any later change sends the post back to PENDING. People
-// approve in Cue, or through a private link sent to one email address, which
-// they confirm with a 6-digit code before deciding.
+// approve in Cue, or through a private link for one email address.
+//
+// How a link's approver proves the address is theirs:
+// - The button in the email Cue sends carries a second secret (emailToken).
+//   Opening it trusts that browser, so they approve in one click.
+// - The copyable link (shown in the queue) asks for a 6-digit code emailed to
+//   them. After one right code, that browser is trusted too.
+// Trust is a signed cookie for that link only, until the link expires or is
+// revoked. Every decision records the approver's email and how they proved it.
 //
 // YouTube posts made by the API or the AI connector always need approval
 // (YouTube API Services policy: users keep final control over what's
@@ -159,6 +166,7 @@ export async function applyDecision(args: {
   actorName?: string | null;
   via: "app" | "link";
   linkId?: string;
+  verifiedBy?: Verification;
   note?: string | null;
   expectedHash?: string;
 }): Promise<void> {
@@ -177,6 +185,7 @@ export async function applyDecision(args: {
         actorEmail: args.actorEmail,
         actorName: args.actorName ?? null,
         via: args.via,
+        verifiedBy: args.verifiedBy ?? null,
         contentHash: hash,
         note: args.note?.trim() || null,
       },
@@ -251,11 +260,13 @@ export async function createApprovalLink(
   }
 
   const token = crypto.randomBytes(24).toString("base64url");
+  const emailToken = crypto.randomBytes(24).toString("base64url");
   const row = await prisma.approvalLink.create({
     data: {
       postId,
       workspaceId: user.workspaceId,
       tokenHash: hashApprovalToken(token),
+      emailTokenHash: hashApprovalToken(emailToken),
       tokenEnc: encrypt(token),
       email: email.toLowerCase(),
       createdByEmail: user.email,
@@ -271,6 +282,8 @@ export async function createApprovalLink(
   }
 
   const link = `${appUrl()}/approve/${token}`;
+  // Only ever in the email: it lets the approver decide without a code.
+  const emailLink = `${appUrl()}/approve/e/${emailToken}`;
   const sentToday = await prisma.approvalLink.count({
     where: { workspaceId: user.workspaceId, createdAt: { gte: new Date(Date.now() - 86_400_000) } },
   });
@@ -285,13 +298,16 @@ export async function createApprovalLink(
         who: user.name || user.email.split("@")[0],
         client: post.client.name,
         what: post.title || post.body.slice(0, 120),
-        link,
+        link: emailLink,
         to: row.email,
       }),
     }).catch((e) => {
       console.error("[approvals] request email failed:", e);
       return false;
     }));
+  if (!emailed && process.env.NODE_ENV !== "production") {
+    console.info(`[approvals] dev: emailed link for ${row.email} is ${emailLink}`);
+  }
   return { link, emailed };
 }
 
@@ -314,7 +330,7 @@ export async function approvalActivity(workspaceId: string, postIds: string[]) {
     prisma.approvalEvent.findMany({
       where: { postId: { in: postIds }, post: { client: { workspaceId } } },
       orderBy: { createdAt: "desc" },
-      select: { id: true, postId: true, decision: true, actorEmail: true, actorName: true, via: true, note: true, createdAt: true },
+      select: { id: true, postId: true, decision: true, actorEmail: true, actorName: true, via: true, verifiedBy: true, note: true, createdAt: true },
     }),
   ]);
   return {
@@ -324,6 +340,89 @@ export async function approvalActivity(workspaceId: string, postIds: string[]) {
       url: linkState(l) === "open" ? approvalUrl(tokenEnc) : null,
     })),
     events,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Trusted browsers
+// ---------------------------------------------------------------------------
+
+/** How a link's approver proved the email address is theirs. */
+export type Verification = "email-link" | "code";
+
+type TrustLink = { id: string; email: string; expiresAt: Date };
+
+/** The cookie that trusts one browser for one link. Named from the link's token, so the page and its actions can find it. */
+export function trustCookieName(token: string): string {
+  return `cue_ap_${hashApprovalToken(token).slice(0, 16)}`;
+}
+
+/** Functional, not tracking: httpOnly, only sent to /approve pages, gone when the link expires. */
+export function trustCookieOptions(link: { expiresAt: Date }) {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax" as const,
+    path: "/approve",
+    expires: link.expiresAt,
+  };
+}
+
+function trustKey(): Buffer {
+  const secret = process.env.TOKEN_ENC_KEY;
+  if (!secret) throw new Error("TOKEN_ENC_KEY is not set");
+  // Derived, so this HMAC key is never the encryption key itself.
+  return crypto.createHmac("sha256", secret).update("cue:approval-trust:v1").digest();
+}
+
+function trustSig(payload: string): string {
+  return crypto.createHmac("sha256", trustKey()).update(payload).digest("base64url");
+}
+
+/** A signed value that trusts a browser for this link, its email, until the link expires. */
+export function signTrust(link: TrustLink, via: Verification): string {
+  const payload = Buffer.from(
+    JSON.stringify({ l: link.id, e: link.email, x: link.expiresAt.getTime(), v: via }),
+  ).toString("base64url");
+  return `${payload}.${trustSig(payload)}`;
+}
+
+/** How this browser was verified for this link, or null if it isn't. */
+export function verifyTrust(link: TrustLink, value: string | undefined | null): Verification | null {
+  if (!value) return null;
+  const [payload, sig] = value.split(".");
+  if (!payload || !sig) return null;
+  try {
+    const want = Buffer.from(trustSig(payload));
+    const given = Buffer.from(sig);
+    if (want.length !== given.length || !crypto.timingSafeEqual(want, given)) return null;
+    const t = JSON.parse(Buffer.from(payload, "base64url").toString()) as { l?: unknown; e?: unknown; x?: unknown; v?: unknown };
+    if (t.l !== link.id || t.e !== link.email) return null;
+    if (typeof t.x !== "number" || t.x <= Date.now()) return null;
+    return t.v === "email-link" || t.v === "code" ? t.v : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The emailed button. Trusts this browser for the link and sends it on to
+ * the normal review page, so the address bar never shows the email-only
+ * secret (people copy what's in the address bar).
+ */
+export async function openEmailedLink(emailToken: string): Promise<{
+  to: string;
+  trust?: { name: string; value: string; options: ReturnType<typeof trustCookieOptions> };
+}> {
+  if (!TOKEN_RE.test(emailToken)) return { to: "/approve/invalid" };
+  const link = await prisma.approvalLink.findUnique({ where: { emailTokenHash: hashApprovalToken(emailToken) } });
+  if (!link) return { to: "/approve/invalid" };
+  const token = decrypt(link.tokenEnc);
+  const to = `/approve/${token}`;
+  if (linkState(link) !== "open") return { to };
+  return {
+    to,
+    trust: { name: trustCookieName(token), value: signTrust(link, "email-link"), options: trustCookieOptions(link) },
   };
 }
 
@@ -338,8 +437,8 @@ async function linkFor(token: string) {
   return prisma.approvalLink.findUnique({ where: { tokenHash: hashApprovalToken(token) } });
 }
 
-/** Everything the review page shows, or why it can't. */
-export async function loadReview(token: string) {
+/** Everything the review page shows, or why it can't. `trust` is this browser's trust cookie, if any. */
+export async function loadReview(token: string, trust?: string | null) {
   const link = await linkFor(token);
   if (!link) return { state: "invalid" as const };
   const state = linkState(link);
@@ -378,6 +477,7 @@ export async function loadReview(token: string) {
     state: "open" as const,
     hash,
     email: link.email,
+    verified: verifyTrust(link, trust),
     from: link.createdByName || link.createdByEmail,
     expiresAt: link.expiresAt,
     closed: decided,
@@ -459,28 +559,41 @@ function codeHash(linkId: string, code: string): string {
   return crypto.createHash("sha256").update(`${linkId}:${code}`).digest("hex");
 }
 
-/** Checks the code, then approves or asks for changes. */
-export async function decideWithCode(args: {
+/**
+ * Approves or asks for changes through a link. A trusted browser (`trust`)
+ * decides straight away; otherwise the emailed `code` must be right. After a
+ * right code the result carries a new trust value, so the caller can trust
+ * this browser for the rest of the link's life.
+ */
+export async function decideOnLink(args: {
   token: string;
-  code: string;
+  code?: string;
+  trust?: string | null;
   decision: "APPROVED" | "CHANGES_REQUESTED";
   note?: string;
   expectedHash: string;
-}): Promise<void> {
+}): Promise<{ trust?: string; expiresAt?: Date }> {
   const link = await linkFor(args.token);
   if (!link || linkState(link) !== "open") throw new ApiError(410, "This approval link no longer works.");
-  if (!link.codeHash || !link.codeExpiresAt || link.codeExpiresAt.getTime() < Date.now()) {
-    throw new ApiError(400, "That code has expired. Ask for a new one.");
+  const trusted = verifyTrust(link, args.trust);
+  let verifiedBy = trusted;
+  if (!verifiedBy) {
+    if (!args.code) throw new ApiError(401, "Confirm your email with the 6-digit code first.");
+    if (!link.codeHash || !link.codeExpiresAt || link.codeExpiresAt.getTime() < Date.now()) {
+      throw new ApiError(400, "That code has expired. Ask for a new one.");
+    }
+    if (link.codeAttempts >= CODE_ATTEMPTS) {
+      throw new ApiError(429, "Too many wrong codes. Ask for a new one.");
+    }
+    const given = Buffer.from(codeHash(link.id, args.code.trim()));
+    const want = Buffer.from(link.codeHash);
+    if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
+      await prisma.approvalLink.update({ where: { id: link.id }, data: { codeAttempts: { increment: 1 } } });
+      throw new ApiError(400, "That code isn't right. Check the email and try again.");
+    }
+    verifiedBy = "code";
   }
-  if (link.codeAttempts >= CODE_ATTEMPTS) {
-    throw new ApiError(429, "Too many wrong codes. Ask for a new one.");
-  }
-  const given = Buffer.from(codeHash(link.id, args.code.trim()));
-  const want = Buffer.from(link.codeHash);
-  if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
-    await prisma.approvalLink.update({ where: { id: link.id }, data: { codeAttempts: { increment: 1 } } });
-    throw new ApiError(400, "That code isn't right. Check the email and try again.");
-  }
+  const usedCode = !trusted;
 
   const post = await prisma.post.findUnique({
     where: { id: link.postId },
@@ -507,14 +620,17 @@ export async function decideWithCode(args: {
     actorEmail: link.email,
     via: "link",
     linkId: link.id,
+    verifiedBy,
     note: args.note,
     expectedHash: args.expectedHash,
   });
-  // One code, one decision.
-  await prisma.approvalLink.update({
-    where: { id: link.id },
-    data: { codeHash: null, codeExpiresAt: null, codeAttempts: 0 },
-  });
+  if (usedCode) {
+    // One code, one decision; this browser is trusted from now on.
+    await prisma.approvalLink.update({
+      where: { id: link.id },
+      data: { codeHash: null, codeExpiresAt: null, codeAttempts: 0 },
+    });
+  }
 
   await sendMail({
     to: post.author.email,
@@ -528,6 +644,7 @@ export async function decideWithCode(args: {
       link: `${appUrl()}/queue`,
     }),
   }).catch((e) => console.error("[approvals] decision email failed:", e));
+  return usedCode ? { trust: signTrust(link, "code"), expiresAt: link.expiresAt } : {};
 }
 
 // ---------------------------------------------------------------------------
@@ -571,7 +688,7 @@ function requestEmail(a: { who: string; client: string; what: string; link: stri
 <p style="margin:0 0 8px;font-size:15px;line-height:1.6;color:#4a4a57">For <strong>${escapeHtml(a.client)}</strong>:</p>
 <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#4a4a57;border-left:3px solid #e7e3da;padding-left:12px">${escapeHtml(a.what)}</p>
 <a href="${a.link}" style="display:inline-block;background:#6d4aff;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:10px">Review the post</a>
-<p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#6b6b78">You'll see a preview of how it will look, then approve it or ask for changes. We'll send a code to <strong>${escapeHtml(a.to)}</strong> to confirm it's you. The link expires in ${APPROVAL_LINK_DAYS} days.</p>
+<p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#6b6b78">You'll see a preview of how it will look, then approve it or ask for changes. This button is only for <strong>${escapeHtml(a.to)}</strong>, so please don't forward this email. It works for ${APPROVAL_LINK_DAYS} days.</p>
 </td></tr>
 <tr><td style="padding:24px 32px 32px;font-size:12px;line-height:1.6;color:#8a8a96;border-top:1px solid #eeeae2">If the button doesn't work, paste this into your browser:<br><span style="word-break:break-all;color:#4a4a57">${a.link}</span><br><br>Not expecting this? You can ignore it. Nothing is published unless it's approved.</td></tr>`);
   const text = `${a.who} asked you to approve a post for ${a.client}:
@@ -580,7 +697,7 @@ ${a.what}
 
 Review it: ${a.link}
 
-You'll confirm your email (${a.to}) with a code before approving. The link expires in ${APPROVAL_LINK_DAYS} days. Not expecting this? Ignore it; nothing is published unless it's approved.`;
+This link is only for ${a.to}, so please don't forward this email. It works for ${APPROVAL_LINK_DAYS} days. Not expecting this? Ignore it; nothing is published unless it's approved.`;
   return { html, text };
 }
 

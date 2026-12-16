@@ -420,6 +420,10 @@ model ApprovalLink {
   workspaceId    String
   tokenHash      String    @unique
   tokenEnc       String // encrypted, so the queue can show the link again
+  // A second secret that only goes in the email Cue sends. Opening the post
+  // through it trusts that browser, so the approver decides in one click.
+  // The copyable link (tokenHash) still asks for a 6-digit code.
+  emailTokenHash String?   @unique
   email          String // the only address that may approve through this link
   createdByEmail String
   createdByName  String?
@@ -449,6 +453,9 @@ model ApprovalEvent {
   actorEmail  String
   actorName   String?
   via         String // "app" | "link"
+  // For "link": how the approver proved the email was theirs:
+  // "email-link" (opened the emailed button) or "code" (6-digit code).
+  verifiedBy  String?
   contentHash String
   note        String?
   createdAt   DateTime       @default(now())

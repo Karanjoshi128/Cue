@@ -24,12 +24,15 @@ import {
   contentHash,
   createApprovalLink,
   decideInApp,
-  decideWithCode,
+  decideOnLink,
   loadReview,
+  openEmailedLink,
   postsHeldForApproval,
   resetApprovalIfChanged,
   revokeApprovalLink,
   sendReviewCode,
+  trustCookieName,
+  verifyTrust,
 } from "@/lib/approvals";
 import { createPostForUser, postSchema } from "@/lib/posts";
 import { publishDueTargets } from "@/lib/publish";
@@ -202,23 +205,30 @@ async function main() {
       data: { codeHash: createHash("sha256").update(`${link.id}:${code}`).digest("hex"), codeExpiresAt: new Date(Date.now() + 600_000), codeAttempts: 0 },
     });
   await setCode("123456");
-  await rejects("wrong code is refused", () => decideWithCode({ token, code: "000000", decision: "APPROVED", expectedHash: review.hash }), /isn't right/);
+  await rejects("wrong code is refused", () => decideOnLink({ token, code: "000000", decision: "APPROVED", expectedHash: review.hash }), /isn't right/);
   check("wrong code counts an attempt", (await prisma.approvalLink.findUniqueOrThrow({ where: { id: link.id } })).codeAttempts === 1);
-  await rejects("approving stale content is refused", () => decideWithCode({ token, code: "123456", decision: "APPROVED", expectedHash: "0".repeat(64) }), /changed while/);
-  await rejects("changes need a note", () => decideWithCode({ token, code: "123456", decision: "CHANGES_REQUESTED", expectedHash: review.hash }), /what should change/i);
-  await decideWithCode({ token, code: "123456", decision: "APPROVED", expectedHash: review.hash });
+  await rejects("approving stale content is refused", () => decideOnLink({ token, code: "123456", decision: "APPROVED", expectedHash: "0".repeat(64) }), /changed while/);
+  await rejects("changes need a note", () => decideOnLink({ token, code: "123456", decision: "CHANGES_REQUESTED", expectedHash: review.hash }), /what should change/i);
+  await rejects("a copied link needs the code", () => decideOnLink({ token, decision: "APPROVED", expectedHash: review.hash }), /6-digit code first/);
+  const codeRes = await decideOnLink({ token, code: "123456", decision: "APPROVED", expectedHash: review.hash });
   const approved = await prisma.post.findUniqueOrThrow({ where: { id: ytJson.id } });
   check("link approval approves the post", approved.approval === "APPROVED" && approved.approvedBy === "approver@client.test");
   const ev = await prisma.approvalEvent.findFirstOrThrow({ where: { postId: ytJson.id }, orderBy: { createdAt: "desc" } });
   check("event records who, how and the fingerprint", ev.actorEmail === "approver@client.test" && ev.via === "link" && ev.contentHash === approved.approvedHash);
-  await rejects("a code works once", () => decideWithCode({ token, code: "123456", decision: "APPROVED", expectedHash: review.hash }), /expired/);
+  await rejects("a code works once", () => decideOnLink({ token, code: "123456", decision: "APPROVED", expectedHash: review.hash }), /expired/);
+  check("a right code trusts this browser", !!codeRes.trust && verifyTrust(link, codeRes.trust) === "code" && codeRes.expiresAt?.getTime() === link.expiresAt.getTime());
+  check("review page sees the trusted browser", (await loadReview(token, codeRes.trust)).state === "open" && ((await loadReview(token, codeRes.trust)) as { verified: string | null }).verified === "code");
+  const again = await decideOnLink({ token, trust: codeRes.trust, decision: "CHANGES_REQUESTED", note: "One more tweak.", expectedHash: review.hash });
+  check("trusted browser decides again without a code", !again.trust && (await prisma.post.findUniqueOrThrow({ where: { id: ytJson.id } })).approval === "CHANGES_REQUESTED");
+  const evAgain = await prisma.approvalEvent.findFirstOrThrow({ where: { postId: ytJson.id }, orderBy: { createdAt: "desc" } });
+  check("…and the event says it was confirmed with a code", evAgain.verifiedBy === "code" && evAgain.actorEmail === "approver@client.test");
 
   // Too many attempts.
   await setCode("654321");
   for (let i = 0; i < 5; i++) {
-    await decideWithCode({ token, code: "111111", decision: "APPROVED", expectedHash: review.hash }).catch(() => {});
+    await decideOnLink({ token, code: "111111", decision: "APPROVED", expectedHash: review.hash }).catch(() => {});
   }
-  await rejects("five wrong codes lock the code", () => decideWithCode({ token, code: "654321", decision: "APPROVED", expectedHash: review.hash }), /Too many/);
+  await rejects("five wrong codes lock the code", () => decideOnLink({ token, code: "654321", decision: "APPROVED", expectedHash: review.hash }), /Too many/);
 
   // Request changes through a second link.
   const share2 = await createApprovalLink(user, created.id, "lead@client.test");
@@ -230,9 +240,43 @@ async function main() {
     where: { id: link2.id },
     data: { codeHash: createHash("sha256").update(`${link2.id}:222222`).digest("hex"), codeExpiresAt: new Date(Date.now() + 600_000) },
   });
-  await decideWithCode({ token: token2, code: "222222", decision: "CHANGES_REQUESTED", note: "Shorter title, please.", expectedHash: review2.hash });
+  await decideOnLink({ token: token2, code: "222222", decision: "CHANGES_REQUESTED", note: "Shorter title, please.", expectedHash: review2.hash });
   const changed = await prisma.post.findUniqueOrThrow({ where: { id: created.id } });
   check("link can request changes", changed.approval === "CHANGES_REQUESTED" && changed.approvedHash === null);
+
+  // ---- Hybrid: one click from the emailed button ----
+  console.log("Emailed button");
+  const logged: string[] = [];
+  const info = console.info;
+  console.info = (...a: unknown[]) => void logged.push(a.join(" "));
+  const share3 = await createApprovalLink(user, created.id, "owner@client.test");
+  console.info = info;
+  const token3 = share3.link.split("/approve/")[1];
+  const emailed = logged.join("\n").match(/\/approve\/e\/([A-Za-z0-9_-]+)/)?.[1] ?? "";
+  check("the email gets its own link, not the copyable one", emailed.length >= 24 && emailed !== token3);
+  const link3 = await prisma.approvalLink.findFirstOrThrow({ where: { postId: created.id, email: "owner@client.test" } });
+  check("only a hash of the email link is stored", !!link3.emailTokenHash && !JSON.stringify(link3).includes(emailed));
+  const opened = await openEmailedLink(emailed);
+  check("emailed button goes to the normal review page", opened.to === `/approve/${token3}`);
+  check("emailed button trusts this browser for this link only", !!opened.trust && opened.trust.name === trustCookieName(token3) && opened.trust.options.httpOnly && opened.trust.options.path === "/approve");
+  const trust3 = opened.trust!.value;
+  const r3 = (await loadReview(token3, trust3)) as { state: string; verified: string | null; hash: string };
+  check("review page knows it came from the email", r3.state === "open" && r3.verified === "email-link");
+  check("without the cookie the page isn't trusted", ((await loadReview(token3)) as { verified: string | null }).verified === null);
+  await rejects("a tampered cookie is refused", () => decideOnLink({ token: token3, trust: trust3.slice(0, -2) + "xx", decision: "APPROVED", expectedHash: r3.hash }), /6-digit code first/);
+  await rejects("one link's cookie doesn't work on another", () => decideOnLink({ token, trust: trust3, decision: "APPROVED", expectedHash: review.hash }), /6-digit code first/);
+  await rejects("the copied link's token can't pose as the email link", async () => {
+    const r = await openEmailedLink(token3);
+    if (!r.trust) throw new Error("no trust");
+  }, /no trust/);
+  const one = await decideOnLink({ token: token3, trust: trust3, decision: "APPROVED", expectedHash: r3.hash });
+  check("one click approves from the email", !one.trust && (await prisma.post.findUniqueOrThrow({ where: { id: created.id } })).approval === "APPROVED");
+  const ev3 = await prisma.approvalEvent.findFirstOrThrow({ where: { postId: created.id }, orderBy: { createdAt: "desc" } });
+  check("event records the email and that it came from the email", ev3.actorEmail === "owner@client.test" && ev3.via === "link" && ev3.verifiedBy === "email-link" && ev3.linkId === link3.id);
+  check("garbage email link goes to the invalid page", (await openEmailedLink("nope")).to === "/approve/invalid");
+  await revokeApprovalLink(user, link3.id);
+  check("revoked: emailed button no longer trusts", !(await openEmailedLink(emailed)).trust);
+  await rejects("revoked: the cookie stops working", () => decideOnLink({ token: token3, trust: trust3, decision: "APPROVED", expectedHash: r3.hash }), /no longer works/);
 
   // Revoked and expired links.
   await revokeApprovalLink(user, link2.id);

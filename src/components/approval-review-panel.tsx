@@ -20,12 +20,14 @@ import { cn } from "@/lib/utils";
 
 type Choice = "APPROVED" | "CHANGES_REQUESTED";
 type Status = "PENDING" | "APPROVED" | "CHANGES_REQUESTED";
-type Step = "note" | "send" | "code" | "done";
+type Step = "note" | "send" | "code" | "working" | "done";
 
 interface Props {
   token: string;
   hash: string;
   email: string;
+  /** This browser is trusted for the link (emailed button, or a right code before): no code needed. */
+  verified: boolean;
   closed: boolean;
   approval: Status;
   clientName: string;
@@ -35,8 +37,9 @@ interface Props {
 /**
  * The reviewer's decision. A sticky bar keeps Approve / Ask for changes in
  * reach while they look through the preview (bottom of the screen on a phone,
- * top right on a computer); each opens a short dialog that confirms the
- * reviewer's email with a 6-digit code before the decision counts.
+ * top right on a computer). In a trusted browser (opened from Cue's email, or
+ * after one right code) Approve is one click and changes need only the note.
+ * Otherwise a short dialog confirms the reviewer's email with a 6-digit code.
  */
 export function ApprovalDecision(props: Props) {
   const router = useRouter();
@@ -55,8 +58,14 @@ export function ApprovalDecision(props: Props) {
   function open(c: Choice) {
     setChoice(c);
     setError(null);
+    if (c === "CHANGES_REQUESTED") return setStep("note");
+    if (props.verified) {
+      // One click: the dialog only shows progress and the result.
+      setStep("working");
+      return decide(c);
+    }
     // A code already sent is still good for the other button.
-    setStep(c === "CHANGES_REQUESTED" ? "note" : sentTo ? "code" : "send");
+    setStep(sentTo ? "code" : "send");
   }
 
   function sendCode() {
@@ -70,19 +79,19 @@ export function ApprovalDecision(props: Props) {
     });
   }
 
-  function decide() {
-    if (!choice) return;
+  function decide(c: Choice | null = choice) {
+    if (!c) return;
     setError(null);
     start(async () => {
       const r = await submitReviewDecision({
         token: props.token,
-        code,
-        decision: choice,
-        note: choice === "CHANGES_REQUESTED" ? note : undefined,
+        code: props.verified ? undefined : code,
+        decision: c,
+        note: c === "CHANGES_REQUESTED" ? note : undefined,
         hash: props.hash,
       });
       if (r.ok) {
-        setDecided(choice);
+        setDecided(c);
         setStep("done");
         setCode("");
         setSentTo(null);
@@ -168,12 +177,21 @@ export function ApprovalDecision(props: Props) {
                 <DialogTitle>{choice === "APPROVED" ? "Approve this post" : "Ask for changes"}</DialogTitle>
                 <DialogDescription>
                   {choice === "APPROVED"
-                    ? `For ${props.clientName} on ${props.networks}. Once you confirm, it can go out as planned.`
+                    ? props.verified
+                      ? `For ${props.clientName} on ${props.networks}.`
+                      : `For ${props.clientName} on ${props.networks}. Once you confirm, it can go out as planned.`
                     : "Tell the team what to change. They'll send you the new version to review."}
                 </DialogDescription>
               </DialogHeader>
 
-              <Steps choice={choice} step={step} />
+              {!props.verified && <Steps choice={choice} step={step} />}
+
+              {step === "working" && (
+                <p className="text-muted-foreground flex items-center gap-2 text-sm" role="status">
+                  {pending && <Loader2 className="size-4 animate-spin" aria-hidden />}
+                  {pending ? "Approving…" : "That didn't go through."}
+                </p>
+              )}
 
               {step === "note" && (
                 <div className="space-y-2">
@@ -242,9 +260,19 @@ export function ApprovalDecision(props: Props) {
                 <Button variant="outline" onClick={() => setChoice(null)} disabled={pending}>
                   Cancel
                 </Button>
-                {step === "note" && (
+                {step === "note" && props.verified && (
+                  <Button onClick={() => decide()} disabled={pending || !note.trim()}>
+                    {pending ? <Loader2 className="animate-spin" /> : <X />} Send changes
+                  </Button>
+                )}
+                {step === "note" && !props.verified && (
                   <Button onClick={() => setStep(sentTo ? "code" : "send")} disabled={!note.trim()}>
                     Continue
+                  </Button>
+                )}
+                {step === "working" && !pending && (
+                  <Button onClick={() => decide()}>
+                    <Check /> Try again
                   </Button>
                 )}
                 {step === "send" && (
@@ -270,7 +298,7 @@ export function ApprovalDecision(props: Props) {
 /** Where the reviewer is in the 2- or 3-step flow. */
 function Steps({ choice, step }: { choice: Choice | null; step: Step }) {
   const steps = choice === "CHANGES_REQUESTED" ? ["Your notes", "Get a code", "Confirm"] : ["Get a code", "Confirm"];
-  const at = choice === "CHANGES_REQUESTED" ? ({ note: 0, send: 1, code: 2, done: 3 } as const)[step] : ({ note: 0, send: 0, code: 1, done: 2 } as const)[step];
+  const at = choice === "CHANGES_REQUESTED" ? ({ note: 0, send: 1, code: 2, working: 2, done: 3 } as const)[step] : ({ note: 0, send: 0, code: 1, working: 1, done: 2 } as const)[step];
   return (
     <ol className="flex items-center gap-2 text-xs" aria-label="Steps">
       {steps.map((s, i) => (

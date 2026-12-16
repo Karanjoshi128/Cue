@@ -55,6 +55,11 @@ CREATE TABLE IF NOT EXISTS "ApprovalEvent" (
 );
 CREATE INDEX IF NOT EXISTS "ApprovalEvent_postId_createdAt_idx" ON "ApprovalEvent"("postId", "createdAt");
 
+-- One-click approval from the emailed button, and how each decision was verified.
+ALTER TABLE "ApprovalLink" ADD COLUMN IF NOT EXISTS "emailTokenHash" TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS "ApprovalLink_emailTokenHash_key" ON "ApprovalLink"("emailTokenHash");
+ALTER TABLE "ApprovalEvent" ADD COLUMN IF NOT EXISTS "verifiedBy" TEXT;
+
 ALTER TABLE "ApprovalLink" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "ApprovalEvent" ENABLE ROW LEVEL SECURITY;
 

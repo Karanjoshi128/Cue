@@ -30,6 +30,8 @@ export interface ApprovalDecisionLite {
   decision: "PENDING" | "APPROVED" | "CHANGES_REQUESTED";
   actor: string;
   via: string;
+  /** For links: "email-link" or "code". */
+  verifiedBy?: string | null;
   note: string | null;
   at: string;
 }
@@ -96,9 +98,9 @@ export function ApprovalShareButton({
           <DialogHeader>
             <DialogTitle>Share for approval</DialogTitle>
             <DialogDescription>
-              Send a private link to the person who approves this post. They see a preview, confirm their
-              email with a code, then approve it or ask for changes. The post waits until it&apos;s approved,
-              and any edit after that needs a new approval.
+              Email a private link to the person who approves this post. From that email they approve or ask
+              for changes in one click. A copied link asks them for a 6-digit code first. The post waits until
+              it&apos;s approved, and any edit after that needs a new approval.
             </DialogDescription>
           </DialogHeader>
 
@@ -127,7 +129,9 @@ export function ApprovalShareButton({
           {created && (
             <div className="bg-muted/50 min-w-0 rounded-xl border p-3 text-sm">
               <p className="mb-2 font-medium">
-                {created.emailed ? `Emailed to ${created.email}.` : `Link for ${created.email}. Email isn't set up, so send it yourself.`}
+                {created.emailed
+                  ? `Emailed to ${created.email}. To share it another way, copy this link; it asks them for a code.`
+                  : `Link for ${created.email}. Email isn't set up, so send it yourself; it asks them for a code.`}
               </p>
               <div className="flex min-w-0 items-center gap-2">
                 <code className="bg-background min-w-0 flex-1 truncate rounded-md border px-2 py-1 text-xs">{created.link}</code>
@@ -190,7 +194,13 @@ export function ApprovalDecisionNote({ decision }: { decision: ApprovalDecisionL
       <span>
         <strong className="font-semibold">{decision.actor}</strong>{" "}
         {approved ? "approved this" : "asked for changes"}
-        {decision.via === "link" ? " through an approval link" : ""}{" "}
+        {decision.via === "link"
+          ? decision.verifiedBy === "email-link"
+            ? " from the approval email"
+            : decision.verifiedBy === "code"
+              ? " through an approval link (email confirmed with a code)"
+              : " through an approval link"
+          : ""}{" "}
         {formatDistanceToNow(new Date(decision.at), { addSuffix: true })}.
         {decision.note && <span className="mt-1 block whitespace-pre-wrap">&ldquo;{decision.note}&rdquo;</span>}
       </span>

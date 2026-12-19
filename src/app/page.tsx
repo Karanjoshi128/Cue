@@ -129,12 +129,12 @@ function Hero() {
           <span className="sr-only">Cue, social media scheduling for agencies: </span>
           {/* The Cue mark in 3D, leading the first line (a still on phones). */}
           <HeroLogo3D className="mr-[0.14em] size-[1.12em] align-[-0.24em]" />
-          Your clients&apos; social, <br className="hidden sm:block" />
-          finally in one <span className="text-[#a397ff]">happy place.</span>
+          Schedule every client&apos;s social <br className="hidden sm:block" />
+          from one <span className="text-[#a397ff]">happy place.</span>
         </h1>
         <p className="max-w-[700px] text-lg leading-[1.55] text-white/90 sm:text-xl">
-          Connect each client&apos;s LinkedIn, Instagram and YouTube once. Then plan the week, get approvals and let
-          Cue post everything right on time, with no more logging in and out.
+          Connect each client&apos;s LinkedIn, Instagram and YouTube once. Plan the week and get approvals. Cue posts
+          everything on time.
         </p>
         <div className="flex flex-wrap justify-center gap-3 pt-2">
           <AccountCta
@@ -354,6 +354,7 @@ function MultiPlatform() {
             </li>
           ))}
         </ul>
+        <p className="text-sm font-medium text-white/70">Instagram is in early access.</p>
       </div>
     </PhotoBand>
   );
@@ -532,6 +533,9 @@ function Automations() {
         <p className="flex items-center gap-2 text-[15px] font-medium text-white/80">
           <InstagramIcon className="size-4" />
           Instagram comment and DM automations
+          <span className="shrink-0 rounded-full border border-white/30 bg-white/12 px-2.5 py-0.5 text-xs font-bold tracking-wide whitespace-nowrap text-white">
+            Early access
+          </span>
         </p>
         <h2 className={cn(DISPLAY, "text-[clamp(2.75rem,8vw,4.75rem)] leading-[0.92] tracking-[-0.04em]")}>
           Comment “GUIDE”.
@@ -540,7 +544,7 @@ function Automations() {
         </h2>
         <p className="max-w-[560px] text-lg leading-[1.55] text-white/88 sm:text-[19px]">
           When someone comments a keyword on a client&apos;s post, Cue replies under the comment and sends them the link
-          by DM, in seconds. Every lead is saved, and anything odd waits for you.
+          by DM, in seconds. Every lead is saved, and anything unusual waits for your OK.
         </p>
       </div>
 
@@ -564,7 +568,7 @@ function Automations() {
         ))}
       </div>
       <p className="mt-8 text-[13px] font-medium text-white/60 xl:absolute xl:top-[calc(var(--u)*880)] xl:mt-0">
-        Northwind Gym · last 30 days
+        Example: Northwind Gym · last 30 days
       </p>
     </PhotoBand>
   );

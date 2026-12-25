@@ -17,6 +17,7 @@ import {
   setSiteTheme,
   setUserRole,
   setEarlyFeature,
+  setOptInFeature,
   setYoutubeRuleExempt,
   setWorkspaceFeature,
   setWorkspacePlan,
@@ -303,12 +304,14 @@ export function RoleSelect({
 export function FeatureSwitch({
   workspaceId,
   feature,
+  optIn = false,
   enabled,
   label,
   description,
 }: {
   workspaceId: string;
   feature: string;
+  optIn?: boolean;
   enabled: boolean;
   label: string;
   description: string;
@@ -325,7 +328,7 @@ export function FeatureSwitch({
         id={fieldId}
         checked={enabled}
         disabled={pending}
-        onCheckedChange={(on) => run(() => setWorkspaceFeature(workspaceId, feature, on))}
+        onCheckedChange={(on) => run(() => (optIn ? setOptInFeature : setWorkspaceFeature)(workspaceId, feature, on))}
         aria-label={label}
       />
     </div>

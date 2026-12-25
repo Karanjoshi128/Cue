@@ -21,7 +21,9 @@ import {
   getWorkspaceUsage,
   isEarlyFeature,
   isFeatureKey,
+  isOptInFeature,
   LIMIT_LABELS,
+  OPT_IN_FEATURES,
   overLimits,
   PLAN_ORDER,
   PLANS,
@@ -215,6 +217,32 @@ export async function setEarlyFeature(
     revalidatePath("/privacy");
     revalidatePath("/data-deletion");
     return done(`${FEATURES[feature].label} ${on ? "unlocked for" : "locked again for"} ${ws.name}.`);
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function setOptInFeature(
+  workspaceId: string,
+  feature: string,
+  enabled: boolean,
+): Promise<AdminResult> {
+  const actor = await getPlatformAdminEmail();
+  if (!actor) return NOT_ALLOWED;
+  try {
+    const key = z.string().parse(feature);
+    if (!isOptInFeature(key)) return { ok: false, error: "Unknown feature." };
+    const on = z.boolean().parse(enabled);
+    const ws = await prisma.workspace.findUniqueOrThrow({
+      where: { id: id.parse(workspaceId) },
+      select: { id: true, name: true, earlyFeatures: true },
+    });
+    const features = new Set(ws.earlyFeatures);
+    if (on) features.add(key);
+    else features.delete(key);
+    await prisma.workspace.update({ where: { id: ws.id }, data: { earlyFeatures: [...features] } });
+    await audit({ actor, action: on ? "workspace.feature_on" : "workspace.feature_off", targetType: "workspace", targetId: ws.id, workspaceId: ws.id, details: { feature } });
+    return done(`${OPT_IN_FEATURES[key].label} is ${on ? "on" : "off"} for ${ws.name}.`);
   } catch (e) {
     return fail(e);
   }

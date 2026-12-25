@@ -1,3 +1,4 @@
+import { cache } from "react";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type {
@@ -12,10 +13,10 @@ import { requireAdmin, requireUser, requireWorkspaceId } from "@/lib/auth";
 // requireWorkspaceId(), so a page can never accidentally read another tenant's
 // data. Posts / accounts are reached through their Client's workspaceId.
 
-export async function getWorkspace() {
+export const getWorkspace = cache(async () => {
   const workspaceId = await requireWorkspaceId();
   return prisma.workspace.findUnique({ where: { id: workspaceId } });
-}
+});
 
 /**
  * API keys for Settings (admins only). Selects explicitly so the hash never

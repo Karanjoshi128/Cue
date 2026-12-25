@@ -7,6 +7,7 @@ import { CalendarClock, Info } from "lucide-react";
 import { PlatformIcon, PLATFORM_META } from "@/components/post-bits";
 import { PlatformMockups, type MockPost } from "@/components/approval-mockups";
 import { ApprovalDecision } from "@/components/approval-review-panel";
+import { Files, LinkCard, OtherTexts } from "@/components/post-review";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,8 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
   const video = content.find((m) => m.type === "VIDEO")?.url;
   const doc = content.find((m) => m.type === "DOCUMENT");
   const cover = post.media.find((m) => m.role === "COVER")?.url;
+  // The previews show one video, or some of the pictures, or a document's first page.
+  const showFiles = content.length > 1 || doc !== undefined;
   const mocks: MockPost[] = post.targets.map((t) => ({
     platform: t.platform,
     name: post.client.name,
@@ -54,15 +57,15 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
     color: post.client.color,
     body: t.body,
     title: post.title ?? undefined,
-    privacy: post.youtubePrivacy ?? undefined,
+    privacy: post.youtubePrivacy,
     images,
     videoUrl: video,
     coverUrl: cover,
     documentTitle: doc ? (doc.title ?? "Document") : undefined,
     documentUrl: doc?.url,
     link: post.link ?? undefined,
-    poll: post.poll ? { question: post.poll.question, options: post.poll.options } : undefined,
-    firstComment: post.firstComment ?? undefined,
+    poll: post.poll ?? undefined,
+    firstComment: t.firstComment ?? undefined,
   }));
 
   const networks = [...new Set(post.targets.map((t) => PLATFORM_META[t.platform].label))];
@@ -101,10 +104,17 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
                 {PLATFORM_META[t.platform].label}
                 <span className="text-muted-foreground">
                   · {t.handle}
-                  {t.platform === "YOUTUBE" && post.youtubePrivacy ? ` · ${post.youtubePrivacy.toLowerCase()}` : ""}
+                  {t.platform === "YOUTUBE" ? ` · ${post.youtubePrivacy}` : ""}
                 </span>
               </li>
             ))}
+            {post.targets.length > 1 && post.targets.some((t) => t.platform === "YOUTUBE") && (
+              <li className="bg-card inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1">
+                <PlatformIcon platform="YOUTUBE" brand className="size-3.5" />
+                YouTube
+                <span className="text-muted-foreground">· {post.youtubePrivacy}</span>
+              </li>
+            )}
           </ul>
           {post.approval === "APPROVED" && post.approvedBy && (
             <Callout tone="good">
@@ -119,6 +129,17 @@ export default async function ApprovePage({ params }: { params: Promise<{ token:
         <div className="-mx-5 sm:mx-0">
           <PlatformMockups posts={mocks} />
         </div>
+
+        {(showFiles || post.link || post.otherTexts.length > 0 || post.otherSettings.length > 0) && (
+          <section aria-label="Also part of this post" className="max-w-3xl space-y-2.5 [overflow-wrap:anywhere]">
+            {showFiles && <Files files={post.media} />}
+            {post.link && <LinkCard link={post.link} />}
+            <OtherTexts items={post.otherTexts} />
+            {post.otherSettings.length > 0 && (
+              <p className="text-muted-foreground text-sm">Also set: {post.otherSettings.join(" · ")}</p>
+            )}
+          </section>
+        )}
 
         <footer className="text-muted-foreground max-w-3xl space-y-1.5 text-xs leading-relaxed">
           <p>

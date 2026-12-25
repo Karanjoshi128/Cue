@@ -22,6 +22,7 @@ import {
   ThumbsUp,
 } from "lucide-react";
 import { PlatformIcon, PLATFORM_META } from "@/components/post-bits";
+import { POLL_RUNS } from "@/components/post-review";
 import { cn } from "@/lib/utils";
 
 // Look-alikes of each network for the approval page. Only the post under
@@ -48,7 +49,7 @@ export interface MockPost {
   documentTitle?: string;
   documentUrl?: string;
   link?: { url: string; title?: string; description?: string };
-  poll?: { question: string; options: string[] };
+  poll?: { question: string; options: string[]; duration?: string };
   firstComment?: string;
 }
 
@@ -491,6 +492,7 @@ function LinkedInMedia({ post }: { post: MockPost }) {
             {o}
           </div>
         ))}
+        {post.poll.duration && <div className="text-xs text-[#666]">Runs for {POLL_RUNS[post.poll.duration]}</div>}
       </div>
     );
   }
@@ -501,9 +503,14 @@ function LinkedInMedia({ post }: { post: MockPost }) {
     } catch {}
     return (
       <div className="border-y border-[#e8e8e8]">
-        <div className="grid aspect-[1.91/1] w-full place-items-center bg-[#eef3f8] text-[#56687a]">
-          <Link2 className="size-8" aria-hidden />
-        </div>
+        {post.coverUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={post.coverUrl} alt="" className="aspect-[1.91/1] w-full object-cover" />
+        ) : (
+          <div className="grid aspect-[1.91/1] w-full place-items-center bg-[#eef3f8] text-[#56687a]">
+            <Link2 className="size-8" aria-hidden />
+          </div>
+        )}
         <div className="bg-[#eef3f8] px-4 py-2.5">
           <div className="truncate text-sm font-semibold">{post.link.title || domain}</div>
           <div className="text-xs text-[#666]">{domain}</div>
@@ -568,7 +575,7 @@ function LinkedInScreen({ post }: { post: MockPost }) {
           </div>
         </aside>
 
-        <main className="min-w-0 space-y-2 sm:space-y-3">
+        <div className="min-w-0 space-y-2 sm:space-y-3">
           <div className={cn(card, "hidden items-center gap-3 p-4 sm:flex")} aria-hidden>
             <Sk className="size-12 shrink-0 rounded-full" />
             <Sk className="h-11 flex-1 rounded-full" />
@@ -638,7 +645,7 @@ function LinkedInScreen({ post }: { post: MockPost }) {
             <Sk className="h-2.5 w-4/5" />
             <Sk className="h-48 w-full" />
           </div>
-        </main>
+        </div>
 
         <aside className="hidden lg:block" aria-hidden>
           <div className={cn(card, "space-y-4 p-4")}>

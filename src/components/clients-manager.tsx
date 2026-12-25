@@ -110,6 +110,10 @@ const CONNECT_ERRORS: Record<string, string> = {
   youtube_denied: "YouTube connection was cancelled.",
   youtube_token: "YouTube (Google) didn't return a valid token. Please try again.",
   youtube_profile: "Couldn't read that Google account. Please try again.",
+  youtube_upload_unticked:
+    "Cue can't upload to that channel yet. Connect it again and tick every box on Google's screen.",
+  youtube_comments_unticked:
+    "The channel is connected for uploads only. To use comments, click Allow comments in Reply Desk again and tick every box on Google's screen.",
 };
 
 // Distinct, mid-saturation brand colours that read on both themes.

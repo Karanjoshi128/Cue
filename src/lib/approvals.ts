@@ -7,6 +7,8 @@ import { publishingOptionsSchema } from "@/lib/publishing-options";
 import { DEFAULT_YOUTUBE_CATEGORY, YOUTUBE_CATEGORIES } from "@/lib/youtube-tags";
 import { ApiError } from "@/lib/api";
 import { appUrl, escapeHtml } from "@/lib/invites";
+import { anyFileReplaced } from "@/lib/media";
+import { COMMENT_PLATFORMS } from "@/lib/platforms";
 
 // Post approvals.
 //
@@ -29,6 +31,11 @@ import { appUrl, escapeHtml } from "@/lib/invites";
 
 export type PostOrigin = "app" | "api" | "connector";
 export type ApprovalMode = "direct" | "approve";
+
+/** A post can be edited, approved or sent back only before it starts going out. */
+const EDITABLE = ["DRAFT", "SCHEDULED"] as const;
+/** None of it has gone out or is going out. A post stays SCHEDULED until a run is done with all its accounts. */
+const NOT_STARTED = { none: { status: { in: ["PROCESSING", "PUBLISHED"] } } } satisfies Prisma.PostTargetListRelationFilter;
 
 export const APPROVAL_LINK_DAYS = 7;
 const CODE_MINUTES = 10;
@@ -57,6 +64,11 @@ export function mustApprove(
 export function approvalLocked(via: string, platforms: readonly Platform[], exempt = false): boolean {
   return !exempt && via !== "app" && platforms.includes("YOUTUBE");
 }
+
+/** Made by the API or the connector. The API's idempotency key marks the posts older than Post.createdVia. */
+const madeOutsideCue = {
+  OR: [{ createdVia: { not: "app" } }, { idempotencyKey: { not: null } }],
+} satisfies Prisma.PostWhereInput;
 
 /** Whether YouTube data is hidden from this person's API key and AI connector. */
 export function hidesYoutubeData(user: { youtubeRuleExempt: boolean }): boolean {
@@ -100,9 +112,27 @@ const hashSelect = {
 
 type HashablePost = Prisma.PostGetPayload<{ select: typeof hashSelect }>;
 
-/** A fingerprint of everything a post will publish. The time it goes out isn't part of it. */
+/** hashSelect, plus when each file was added to the post (for anyFileReplaced). */
+const checkSelect = {
+  ...hashSelect,
+  media: { ...hashSelect.media, select: { ...hashSelect.media.select, createdAt: true } },
+} satisfies Prisma.PostSelect;
+
+const pick = <T extends object>(from: T, keys: object) =>
+  Object.fromEntries(Object.keys(keys).map((key) => [key, from[key as keyof T]]));
+
+/**
+ * A fingerprint of everything a post will publish. The time it goes out isn't
+ * part of it. Only hashSelect's fields count, so a post loaded with more can be
+ * passed as it is, with its media and accounts in hashSelect's order.
+ */
 export function hashPostContent(post: HashablePost): string {
-  return crypto.createHash("sha256").update(stable(post)).digest("hex");
+  const content = {
+    ...pick(post, hashSelect),
+    media: post.media.map((m) => pick(m, hashSelect.media.select)),
+    targets: post.targets.map((t) => pick(t, hashSelect.targets.select)),
+  };
+  return crypto.createHash("sha256").update(stable(content)).digest("hex");
 }
 
 export async function contentHash(postId: string): Promise<string | null> {
@@ -132,34 +162,105 @@ export async function resetApprovalIfChanged(postId: string): Promise<boolean> {
 }
 
 /**
- * The publish-time check. Of these posts, the ones that need approval but
- * whose current content isn't the approved content are sent back to PENDING
- * and returned, so the publisher skips them.
+ * The publish-time check: which of these posts can't go out now, and why.
+ * "approval": the current content or files aren't the approved ones, so the
+ * post went back to PENDING. "storage": storage didn't answer, so nobody knows
+ * whether the files are still the approved ones. The approval stays.
  */
-export async function postsHeldForApproval(postIds: string[]): Promise<Set<string>> {
-  const held = new Set<string>();
+export async function postsHeldForApproval(postIds: string[]): Promise<Map<string, "approval" | "storage">> {
+  const held = new Map<string, "approval" | "storage">();
   if (postIds.length === 0) return held;
   const posts = await prisma.post.findMany({
-    where: { id: { in: postIds }, requiresApproval: true },
-    select: { id: true, approvedHash: true, ...hashSelect },
+    where: {
+      id: { in: postIds },
+      OR: [
+        { requiresApproval: true },
+        // Set to "Publish directly", but someone was asked to approve it.
+        { approvedHash: { not: null } },
+        // The YouTube rule, however the post came to be due.
+        { AND: [madeOutsideCue, { targets: { some: { platform: "YOUTUBE" } }, author: { youtubeRuleExempt: false } }] },
+      ],
+    },
+    select: {
+      ...checkSelect,
+      id: true,
+      status: true,
+      updatedAt: true,
+      approvedHash: true,
+      approvedAt: true,
+    },
   });
-  for (const p of posts) {
-    const { id, approvedHash, ...content } = p;
-    if (approvedHash && approvedHash === hashPostContent(content)) continue;
-    held.add(id);
-    await prisma.post.update({
-      where: { id },
-      data: { approval: "PENDING", approvedHash: null, approvedAt: null, approvedBy: null },
+  // All at once: slow storage must not eat the publishing run's time.
+  const checks = await Promise.all(posts.map(async (post) => ({
+    post,
+    replaced: await anyFileReplaced(post.media, post.approvedAt).catch((e) => {
+      console.error(`[approvals] couldn't check the files of post ${post.id}:`, e);
+      return null;
+    }),
+  })));
+  for (const { post, replaced } of checks) {
+    const approved = post.approvedHash !== null && post.approvedHash === hashPostContent(post);
+    if (approved && replaced === false) continue;
+    if (approved && replaced === null) {
+      held.set(post.id, "storage");
+      continue;
+    }
+    if (replaced) console.warn(`[approvals] post ${post.id} held: a file was replaced after it was added or approved`);
+    held.set(post.id, "approval");
+    await prisma.$transaction(async (tx) => {
+      // Changed since it was read: the next run looks at it again.
+      const { count } = await tx.post.updateMany({
+        where: { id: post.id, updatedAt: post.updatedAt },
+        data: { approval: "PENDING", approvedHash: null, approvedAt: null, approvedBy: null },
+      });
+      if (count === 0 || (post.status !== "PUBLISHING" && post.status !== "FAILED")) return;
+      // Held on a retry: back to where it can be approved again, with new tries.
+      // Never an account another run has sent it to, or is sending it to now.
+      const unsent = { in: ["SCHEDULED", "FAILED"] } satisfies Prisma.PostTargetWhereInput["status"];
+      if (await tx.postTarget.count({ where: { postId: post.id, NOT: { status: unsent } } })) return;
+      await tx.postTarget.updateMany({
+        where: { postId: post.id, status: unsent },
+        data: { status: "SCHEDULED", attempts: 0, error: null },
+      });
+      await tx.post.update({ where: { id: post.id }, data: { status: "SCHEDULED" } });
+    }).catch((e) => {
+      // One post's trouble must not end the run for the others. It's held
+      // either way, and the next run tries this again.
+      console.error(`[approvals] couldn't send post ${post.id} back for approval:`, e);
     });
   }
   return held;
+}
+
+/**
+ * Puts a person's waiting YouTube posts from the API and the connector under
+ * the approval rule, when an admin ends their exemption from it. The publisher
+ * would hold them anyway; this way they can be approved before they're due.
+ */
+export async function holdExemptedPosts(authorId: string): Promise<number> {
+  const { count } = await prisma.post.updateMany({
+    where: {
+      ...madeOutsideCue,
+      authorId,
+      status: { in: [...EDITABLE] },
+      requiresApproval: false,
+      approval: "APPROVED",
+      approvedHash: null, // nobody has approved it
+      targets: { some: { platform: "YOUTUBE" }, ...NOT_STARTED },
+    },
+    data: { requiresApproval: true, approval: "PENDING" },
+  });
+  return count;
 }
 
 // ---------------------------------------------------------------------------
 // Decisions
 // ---------------------------------------------------------------------------
 
-const EDITABLE = ["DRAFT", "SCHEDULED"] as const;
+const CHANGED = "This post changed while you were looking at it. Reload to see the latest version.";
+
+/** Storage that doesn't answer doesn't stop an approval: the publisher checks the files again. */
+const replacedSinceAdded = (files: Parameters<typeof anyFileReplaced>[0]) => anyFileReplaced(files).catch(() => false);
 
 /** Records a decision and applies it to the post. `expectedHash` guards against approving content the person didn't see. */
 export async function applyDecision(args: {
@@ -173,14 +274,33 @@ export async function applyDecision(args: {
   note?: string | null;
   expectedHash?: string;
 }): Promise<void> {
-  const hash = await contentHash(args.postId);
-  if (!hash) throw new ApiError(404, "Post not found.");
-  if (args.expectedHash && args.expectedHash !== hash) {
-    throw new ApiError(409, "This post changed while you were looking at it. Reload to see the latest version.");
-  }
+  const post = await prisma.post.findUnique({
+    where: { id: args.postId },
+    select: { ...checkSelect, updatedAt: true },
+  });
+  if (!post) throw new ApiError(404, "Post not found.");
+  const hash = hashPostContent(post);
+  if (args.expectedHash && args.expectedHash !== hash) throw new ApiError(409, CHANGED);
   const approved = args.decision === "APPROVED";
-  await prisma.$transaction([
-    prisma.approvalEvent.create({
+  if (approved && (await replacedSinceAdded(post.media))) {
+    throw new ApiError(
+      409,
+      "A file in this post was replaced after it was added, so it can't be approved yet. Someone on the team has to open the post in Cue, check the file and save the post.",
+    );
+  }
+  await prisma.$transaction(async (tx) => {
+    // Nothing may have been saved, and the post may not have gone out, since the read above.
+    const { count } = await tx.post.updateMany({
+      where: { id: args.postId, updatedAt: post.updatedAt, status: { in: [...EDITABLE] }, targets: NOT_STARTED },
+      data: {
+        approval: args.decision,
+        approvedHash: approved ? hash : null,
+        approvedAt: approved ? new Date() : null,
+        approvedBy: approved ? args.actorName || args.actorEmail : null,
+      },
+    });
+    if (count !== 1) throw new ApiError(409, CHANGED);
+    await tx.approvalEvent.create({
       data: {
         postId: args.postId,
         linkId: args.linkId,
@@ -192,17 +312,8 @@ export async function applyDecision(args: {
         contentHash: hash,
         note: args.note?.trim() || null,
       },
-    }),
-    prisma.post.update({
-      where: { id: args.postId },
-      data: {
-        approval: args.decision,
-        approvedHash: approved ? hash : null,
-        approvedAt: approved ? new Date() : null,
-        approvedBy: approved ? args.actorName || args.actorEmail : null,
-      },
-    }),
-  ]);
+    });
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -230,32 +341,58 @@ function pendingScheduled(workspaceId: string, clientId?: string) {
 /** Someone outside was asked to decide and still can. */
 const openLink = () => ({ revokedAt: null, expiresAt: { gt: new Date() } }) satisfies Prisma.ApprovalLinkWhereInput;
 
+/** Unreadable options fail when the post publishes. They shouldn't take the Queue down. */
+const readOptions = (post: Pick<HashablePost, "publishOptions">) =>
+  publishingOptionsSchema.safeParse(post.publishOptions ?? {}).data ?? {};
+
+const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
+
+/** Longer texts that go out too: the YouTube title and description in other languages, and LinkedIn's captions file. */
+function otherTexts(post: Pick<HashablePost, "publishOptions">): { label: string; text: string }[] {
+  const { youtube, linkedin } = readOptions(post);
+  const texts = Object.entries(youtube?.localizations ?? {}).map(([code, { title, description }]) => {
+    let language: string | undefined;
+    try {
+      language = languageNames.of(code);
+    } catch {
+      // The options accept some codes that Intl doesn't.
+    }
+    return { label: `In ${language ?? code}`, text: [title, description].filter(Boolean).join("\n") };
+  });
+  if (linkedin?.captionsSrt) texts.push({ label: "LinkedIn captions", text: linkedin.captionsSrt });
+  return texts;
+}
+
 /**
  * Everything else the approval covers, in plain words: each setting that
  * changes what goes out and isn't already spelled out in the list.
  */
 function otherSettings(post: Pick<HashablePost, "publishOptions" | "youtubeTags" | "youtubeCategoryId" | "media">): string[] {
-  // Unreadable options fail when the post publishes. They shouldn't take the Queue down.
-  const options = publishingOptionsSchema.safeParse(post.publishOptions ?? {}).data ?? {};
-  const { instagram: ig, youtube: yt, linkedin: li } = options;
+  const { instagram: ig, youtube: yt, linkedin: li } = readOptions(post);
   const names = (list: string[]) => [...new Set(list)].map((name) => `@${name}`).join(", ");
-  const tagged = post.media.flatMap((m) => (m.userTags as { username: string }[] | null) ?? []).map((t) => t.username);
-  const tags = post.youtubeTags.length;
+  // What belongs to one file says which, by the number on its tile.
+  const files = post.media.filter((m) => m.role !== "COVER");
+  const perFile = files.flatMap((m, i) => {
+    const file = files.length > 1 ? `file ${i + 1}: ` : "";
+    const tagged = ((m.userTags as { username: string }[] | null) ?? []).map((t) => t.username);
+    return [
+      tagged.length && `${file}people tagged ${names(tagged)}`,
+      m.type === "IMAGE" && m.altText && `${file}image description "${m.altText}"`,
+    ];
+  });
   const category = post.youtubeCategoryId ?? DEFAULT_YOUTUBE_CATEGORY;
   return [
     ig?.placement === "STORY" && "Instagram Story",
     ig?.trialReel && "trial Reel",
     ig?.shareToFeed === false && "Reel not shared to feed",
     ig?.collaborators?.length && `collaborators ${names(ig.collaborators)}`,
-    tagged.length && `people tagged ${names(tagged)}`,
+    ...perFile,
     ig?.locationId && "a location",
     ig?.audioName && `audio name "${ig.audioName}"`,
     ig?.thumbOffset !== undefined && "a chosen cover frame",
-    post.media.some((m) => m.altText) && "image descriptions",
     (ig?.aiGenerated || yt?.containsSyntheticMedia) && "AI-made label",
     yt?.madeForKids && "made for kids",
-    yt?.localizations && `translations (${Object.keys(yt.localizations).join(", ")})`,
-    tags && `${tags} YouTube tag${tags === 1 ? "" : "s"}`,
+    post.youtubeTags.length && `YouTube tags ${post.youtubeTags.join(", ")}`,
     category !== DEFAULT_YOUTUBE_CATEGORY &&
       `YouTube category ${YOUTUBE_CATEGORIES.find((c) => c.id === category)?.label ?? category}`,
     yt?.license === "creativeCommon" && "Creative Commons license",
@@ -267,9 +404,44 @@ function otherSettings(post: Pick<HashablePost, "publishOptions" | "youtubeTags"
     li?.visibility === "CONNECTIONS" && "LinkedIn connections only",
     li?.disableReshares && "LinkedIn reshares off",
     li?.videoTitle && `LinkedIn video title "${li.videoTitle}"`,
-    li?.captionsSrt && "captions file",
   ].filter((setting): setting is string => typeof setting === "string" && setting !== "");
 }
+
+/**
+ * What a person has to see to approve a post, with the fingerprint of exactly
+ * that. Both come from one read of the post, so nobody approves a version they
+ * weren't shown. The post's media and accounts have to be in hashSelect's order.
+ */
+export function reviewOf(
+  post: Omit<HashablePost, "targets"> & {
+    targets: (HashablePost["targets"][number] & { platform: Platform; account: { displayName: string } })[];
+  },
+) {
+  const preview = post.media.find((m) => m.role === "COVER") ?? post.media.find((m) => m.role === "CONTENT");
+  const file = post.media.find((m) => m.type === "DOCUMENT");
+  return {
+    hash: hashPostContent(post),
+    title: post.title,
+    body: post.body,
+    firstComment: post.targets.some((t) => COMMENT_PLATFORMS.includes(t.platform)) ? post.firstComment : null,
+    link: post.link as { url: string; title?: string; description?: string } | null,
+    poll: post.poll as { question: string; options: string[]; duration?: string } | null,
+    document: file ? file.title || "Document" : null,
+    otherTexts: otherTexts(post),
+    otherSettings: otherSettings(post),
+    mediaCount: post.media.filter((m) => m.role !== "COVER").length,
+    youtubePrivacy: post.youtubePrivacy ?? "public", // what the YouTube adapter uses when it isn't set
+    accounts: post.targets.map(({ platform, account, bodyOverride }) => ({
+      platform,
+      displayName: account.displayName,
+      bodyOverride: bodyOverride !== post.body ? bodyOverride : null,
+    })),
+    preview: preview ? { type: preview.type, url: preview.url } : null,
+    files: post.media.map(({ type, url, role }) => ({ type, url, role })),
+  };
+}
+
+export type PostReview = ReturnType<typeof reviewOf>;
 
 /**
  * The posts "Approve all" would release, soonest first, with everything the
@@ -297,45 +469,21 @@ export async function waitingForApproval(workspaceId: string, clientId?: string)
     prisma.post.count({ where }),
   ]);
 
-  const items = posts.map(({ id, scheduledAt, client, targets, approvalLinks, ...content }) => {
-    // Strip display-only fields so the fingerprint matches the publish-time check.
-    const hash = hashPostContent({
-      ...content,
-      targets: targets.map(({ accountId, bodyOverride }) => ({ accountId, bodyOverride })),
-    });
-    const preview = content.media.find((m) => m.role === "COVER") ?? content.media.find((m) => m.role === "CONTENT");
-    const file = content.media.find((m) => m.type === "DOCUMENT");
-    return {
-      id,
-      hash,
-      title: content.title,
-      body: content.body,
-      firstComment: content.firstComment,
-      link: content.link as { url: string; title?: string; description?: string } | null,
-      poll: content.poll as { question: string; options: string[]; duration?: string } | null,
-      document: file ? file.title || "Document" : null,
-      otherSettings: otherSettings(content),
-      sentTo: [...new Set(approvalLinks.map((l) => l.email))],
-      mediaCount: content.media.filter((m) => m.role !== "COVER").length,
-      client,
-      scheduledAt: scheduledAt!,
-      youtubePrivacy: content.youtubePrivacy ?? "public", // what the YouTube adapter uses when it isn't set
-      accounts: targets.map(({ platform, account, bodyOverride }) => ({
-        platform,
-        displayName: account.displayName,
-        bodyOverride: bodyOverride !== content.body ? bodyOverride : null,
-      })),
-      preview: preview ? { type: preview.type, url: preview.url } : null,
-    };
-  });
+  const items = posts.map((post) => ({
+    ...reviewOf(post),
+    id: post.id,
+    client: post.client,
+    scheduledAt: post.scheduledAt!,
+    sentTo: [...new Set(post.approvalLinks.map((l) => l.email))],
+  }));
   return { items, total };
 }
 
 /**
  * Approves each post a signed-in member ticked in "Approve all", one record
  * per post. A post is skipped, never approved, if it isn't theirs, isn't
- * waiting any more, its content or time is no longer what they saw, or a
- * client they weren't told about has been asked to approve it since. Only the
+ * waiting any more, its content, files or time are no longer what they saw, or
+ * a client they weren't told about has been asked to approve it since. Only the
  * Queue's Server Action calls this: the API, the connector and the mobile
  * API must not (a person keeps the final say over YouTube posts).
  */
@@ -354,10 +502,11 @@ export async function approveMany(
   const where = pendingScheduled(user.workspaceId);
   const posts = await prisma.post.findMany({
     where: { ...where, id: { in: items.map((item) => item.id) } },
-    select: { ...hashSelect, id: true, scheduledAt: true, updatedAt: true },
+    select: { ...checkSelect, id: true, scheduledAt: true, updatedAt: true },
   });
-  const current = new Map(posts.map(({ id, scheduledAt, updatedAt, ...content }) => [
-    id, { scheduledAt, updatedAt, hash: hashPostContent(content) },
+  const replaced = await Promise.all(posts.map((post) => replacedSinceAdded(post.media)));
+  const current = new Map(posts.filter((_, i) => !replaced[i]).map((post) => [
+    post.id, { scheduledAt: post.scheduledAt, updatedAt: post.updatedAt, hash: hashPostContent(post) },
   ]));
   const approved: string[] = [];
   const skipped: string[] = [];
@@ -412,8 +561,13 @@ export async function approveMany(
   return { approved, skipped, failed };
 }
 
-/** A member's decision in Cue. */
-export async function decideInApp(user: User, postId: string, decision: ApprovalStatus): Promise<void> {
+/** A member's decision in Cue. `expectedHash` is the fingerprint of what they were shown. */
+export async function decideInApp(
+  user: User,
+  postId: string,
+  decision: ApprovalStatus,
+  expectedHash?: string,
+): Promise<void> {
   const post = await prisma.post.findFirst({
     where: { id: postId, client: { workspaceId: user.workspaceId } },
     select: { id: true, status: true },
@@ -425,6 +579,7 @@ export async function decideInApp(user: User, postId: string, decision: Approval
     actorEmail: user.email,
     actorName: user.name,
     via: "app",
+    expectedHash,
   });
 }
 
@@ -469,6 +624,16 @@ export async function createApprovalLink(
     throw new ApiError(429, "This post already has 10 open approval links. Revoke one first.");
   }
 
+  if (post.approval === "APPROVED") {
+    const { count } = await prisma.post.updateMany({
+      where: { id: postId, status: { in: [...EDITABLE] }, targets: NOT_STARTED },
+      data: { approval: "PENDING", approvedHash: null, approvedAt: null, approvedBy: null },
+    });
+    if (count === 0) {
+      throw new ApiError(409, "This post is being published right now, so it can't be sent for approval.");
+    }
+  }
+
   const token = crypto.randomBytes(24).toString("base64url");
   const emailToken = crypto.randomBytes(24).toString("base64url");
   const row = await prisma.approvalLink.create({
@@ -484,12 +649,6 @@ export async function createApprovalLink(
       expiresAt: new Date(Date.now() + APPROVAL_LINK_DAYS * 86_400_000),
     },
   });
-  if (post.approval === "APPROVED") {
-    await prisma.post.update({
-      where: { id: postId },
-      data: { approval: "PENDING", approvedHash: null, approvedAt: null, approvedBy: null },
-    });
-  }
 
   const link = `${appUrl()}/approve/${token}`;
   // Only ever in the email: it lets the approver decide without a code.
@@ -681,11 +840,10 @@ export async function loadReview(token: string, trust?: string | null) {
     select: { decision: true, actorEmail: true, actorName: true, note: true, createdAt: true },
   });
   const { client, targets } = post;
-  const hash = (await contentHash(post.id)) as string;
   const decided = !(EDITABLE as readonly string[]).includes(post.status);
   return {
     state: "open" as const,
-    hash,
+    hash: hashPostContent(post), // of the same read that's shown
     email: link.email,
     verified: verifyTrust(link, trust),
     from: link.createdByName || link.createdByEmail,
@@ -699,16 +857,18 @@ export async function loadReview(token: string, trust?: string | null) {
       approvedAt: post.approvedAt,
       title: post.title,
       body: post.body,
-      youtubePrivacy: post.youtubePrivacy,
+      youtubePrivacy: post.youtubePrivacy ?? "public", // what the YouTube adapter uses when it isn't set
       link: post.link as { url: string; title?: string; description?: string } | null,
       poll: post.poll as { question: string; options: string[]; duration?: string } | null,
-      firstComment: post.firstComment,
+      otherTexts: otherTexts(post),
+      otherSettings: otherSettings(post),
       client: { name: client.name, color: client.color },
       media: post.media.map((m) => ({ type: m.type, url: m.url, title: m.title, role: m.role })),
       targets: targets.map((t) => ({
         platform: t.platform,
         handle: t.account.displayName,
         body: t.bodyOverride ?? post.body,
+        firstComment: COMMENT_PLATFORMS.includes(t.platform) ? post.firstComment : null,
       })),
     },
     lastEvent,

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { mustApprove, type PostOrigin } from "@/lib/approvals";
+import { hidesYoutubeData, mustApprove, type PostOrigin } from "@/lib/approvals";
 import { Prisma, type Platform, type Post, type User } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { publishPostNow } from "@/lib/publish";
@@ -365,7 +365,15 @@ export async function createPostForUser(
   }
 
   const accounts = await resolveAccounts(user, data);
-  assertPostIsPublishable(accounts, data);
+  // Its error messages name the account, and a YouTube name must not reach the
+  // API or the AI connector.
+  const hideName = via !== "app" && hidesYoutubeData(user);
+  assertPostIsPublishable(
+    accounts.map((a) =>
+      hideName && a.platform === "YOUTUBE" ? { ...a, displayName: YOUTUBE_ACCOUNT_LABEL } : a,
+    ),
+    data,
+  );
 
   if (data.action === "now" && (await isPublishingPaused())) {
     throw new ApiError(503, PAUSED_MESSAGE);

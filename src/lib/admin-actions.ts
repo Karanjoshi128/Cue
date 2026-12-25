@@ -34,6 +34,7 @@ import { SITE_THEME_TAG } from "@/lib/site-theme-server";
 import { getPlanPricesFresh, PLAN_PRICES_TAG } from "@/lib/plan-prices";
 import { formatRupees, MAX_MONTHLY_PRICE, PRICING, STANDARD_PRICES, type PaidPricingPlan } from "@/lib/pricing";
 import { checkoutPlanId, paymentsConfigured } from "@/lib/razorpay";
+import { holdExemptedPosts } from "@/lib/approvals";
 import { MAX_ATTEMPTS, rollUpPostStatus, staleProcessingWhere } from "@/lib/publish";
 import { STUCK_AFTER_MS } from "@/lib/admin-data";
 import { settingsFromConfig } from "@/lib/storage";
@@ -601,15 +602,19 @@ export async function setYoutubeRuleExempt(userId: string, exempt: boolean): Pro
     const on = z.boolean().parse(exempt);
     const u = await userForAction(userId);
     await prisma.user.update({ where: { id: u.id }, data: { youtubeRuleExempt: on } });
+    // The rule also covers what they already have waiting.
+    const held = on ? 0 : await holdExemptedPosts(u.id);
     await audit({
       actor,
       action: on ? "user.youtube_rule_off" : "user.youtube_rule_on",
       targetType: "user",
       targetId: u.id,
       workspaceId: u.workspaceId,
-      details: { email: u.email },
+      details: { email: u.email, ...(held > 0 && { postsSentForApproval: held }) },
     });
-    return done(on ? `${u.email} now skips the YouTube rule.` : `${u.email} follows the YouTube rule again.`);
+    if (on) return done(`${u.email} now skips the YouTube rule.`);
+    const sent = held > 0 ? ` ${held} waiting ${held === 1 ? "post now needs" : "posts now need"} approval in the Queue.` : "";
+    return done(`${u.email} follows the YouTube rule again.${sent}`);
   } catch (e) {
     return fail(e);
   }

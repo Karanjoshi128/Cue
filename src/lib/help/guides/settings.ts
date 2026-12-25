@@ -209,8 +209,8 @@ export const apiKeys: HelpGuide = {
         rows: [
           ["`GET /clients`", "Lists clients and their connected accounts (use the account ids when posting)."],
           ["`POST /media/presign`", "Gives a short-lived link to upload a file, then you PUT the file to it."],
-          ["`POST /posts`", "Creates a post. `action` is `draft`, `schedule` or `now`."],
-          ["`GET /posts/:id`", "A post and the status of each account."],
+          ["`POST /posts`", "Creates a post. `action` is `draft`, `schedule` or `now`. A YouTube post always waits for approval."],
+          ["`GET /posts/:id`", "A post and the status of each account. YouTube links and ids aren't included."],
           ["`GET /posts?clientId=&status=&limit=`", "Lists posts (up to 100)."],
           ["`DELETE /posts/:id`", "Deletes a draft or scheduled post."],
         ],
@@ -230,6 +230,7 @@ export const apiKeys: HelpGuide = {
   }'`,
       },
       tips: [
+        "YouTube is different: nothing uploads until a person approves the post in Cue's Queue or through an approval link, and the API never returns YouTube channel names, video links or viewers' comments.",
         "`scheduledAt` must include a time zone, like `+05:30`.",
         "Send an `Idempotency-Key` with each new post. If a request is retried, Cue returns the first post instead of publishing twice.",
       ],

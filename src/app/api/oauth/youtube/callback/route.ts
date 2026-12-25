@@ -58,7 +58,18 @@ async function connect(req: NextRequest): Promise<NextResponse> {
     access_token: string;
     refresh_token?: string;
     expires_in: number;
+    scope?: string;
   };
+
+  // Google's screen has a tick box per permission, and people can leave one
+  // empty. Go by what was granted, not by what was asked for. An answer
+  // without a scope means exactly what was asked for (RFC 6749, 5.1).
+  const granted = token.scope?.split(" ");
+  const has = (name: "youtube.upload" | "youtube.force-ssl") =>
+    granted ? granted.includes(`https://www.googleapis.com/auth/${name}`) : name === "youtube.upload" || comments;
+  if (!has("youtube.upload")) {
+    return NextResponse.redirect(publicUrl("/clients?error=youtube_upload_unticked", req));
+  }
 
   // Identify the Google account (openid/email/profile).
   const meRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
@@ -78,18 +89,21 @@ async function connect(req: NextRequest): Promise<NextResponse> {
 
   const displayName = me.name ?? me.email ?? "YouTube";
   const tokenExpires = new Date(Date.now() + token.expires_in * 1000);
+  const where = {
+    clientId_platform_externalId: { clientId, platform: "YOUTUBE" as const, externalId: me.sub },
+  };
+  // A plain reconnect keeps the comment access this connection already had, as
+  // long as Google still grants it. Google also returns access that was allowed
+  // for another client, and that alone doesn't switch comments on here.
+  const before = await prisma.socialAccount.findUnique({ where, select: { scopes: true } });
+  const canComment =
+    has("youtube.force-ssl") && (comments || !!before?.scopes?.includes("youtube.force-ssl"));
   // Written on reconnect too: publish.ts reads it to tell an account
   // connected before comment access was requested.
-  const scopes = `youtube.upload${comments ? " youtube.force-ssl" : ""} openid email profile`;
+  const scopes = `youtube.upload${canComment ? " youtube.force-ssl" : ""} openid email profile`;
 
   await prisma.socialAccount.upsert({
-    where: {
-      clientId_platform_externalId: {
-        clientId,
-        platform: "YOUTUBE",
-        externalId: me.sub,
-      },
-    },
+    where,
     update: {
       accessToken: encrypt(token.access_token),
       // Google only returns a refresh token on first consent - keep the old one
@@ -113,5 +127,10 @@ async function connect(req: NextRequest): Promise<NextResponse> {
     },
   });
 
-  return NextResponse.redirect(publicUrl("/clients?connected=youtube", req));
+  return NextResponse.redirect(
+    publicUrl(
+      comments && !canComment ? "/clients?error=youtube_comments_unticked" : "/clients?connected=youtube",
+      req,
+    ),
+  );
 }

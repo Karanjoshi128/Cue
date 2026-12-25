@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { format } from "date-fns";
-import { BarChart3, FileText, Link2, Loader2, MessageSquare, type LucideIcon } from "lucide-react";
+import { FileText, Loader2, Play } from "lucide-react";
 import { toast } from "sonner";
 import { approveWaiting } from "@/lib/actions";
 import type { waitingForApproval } from "@/lib/approvals";
 import { zoned } from "@/lib/timezone";
 import { PlatformIcon, PLATFORM_META } from "@/components/post-bits";
+import { Caption, Files, ReviewExtras } from "@/components/post-review";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,18 +24,11 @@ import {
 export type WaitingList = Awaited<ReturnType<typeof waitingForApproval>>;
 type WaitingPost = WaitingList["items"][number];
 
-const POLL_RUNS: Record<string, string> = {
-  ONE_DAY: "1 day",
-  THREE_DAYS: "3 days",
-  SEVEN_DAYS: "1 week",
-  FOURTEEN_DAYS: "2 weeks",
-};
-
 function postCount(n: number) {
   return `${n} post${n === 1 ? "" : "s"}`;
 }
 
-function Preview({ media }: { media: WaitingPost["preview"] }) {
+function Still({ media }: { media: WaitingPost["preview"] }) {
   const style = "bg-muted size-14 shrink-0 rounded-lg border object-cover sm:size-20";
   if (media?.type === "IMAGE") {
     // eslint-disable-next-line @next/next/no-img-element
@@ -51,45 +45,26 @@ function Preview({ media }: { media: WaitingPost["preview"] }) {
   );
 }
 
-function Caption({ body }: { body: string }) {
-  const [expanded, setExpanded] = useState(false);
-  const text = useRef<HTMLParagraphElement>(null);
-  const [clipped, setClipped] = useState(false);
-
-  useEffect(() => {
-    const caption = text.current;
-    if (!caption || expanded) return;
-    const observer = new ResizeObserver(() => setClipped(caption.scrollHeight > caption.clientHeight));
-    observer.observe(caption);
-    return () => observer.disconnect();
-  }, [expanded]);
-
+/** The cover or first file. For a post with a video, it plays the video in a new tab. */
+function Preview({ post }: { post: WaitingPost }) {
+  const still = <Still media={post.preview} />;
+  const video = post.files.find((file) => file.type === "VIDEO");
+  if (!video) return still;
   return (
-    <div>
-      <p ref={text} className={expanded ? "whitespace-pre-wrap" : "line-clamp-2 whitespace-pre-wrap"}>{body}</p>
-      <button
-        hidden={!expanded && !clipped}
-        type="button"
-        className="text-primary text-xs font-semibold hover:underline"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-      >
-        {expanded ? "Show less" : "Show all"}
-      </button>
-    </div>
-  );
-}
-
-/** Something besides the caption that goes out with the post. */
-function Extra({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
-  return (
-    <div className="bg-muted/50 flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-xs">
-      <Icon className="text-muted-foreground mt-0.5 size-3.5 shrink-0" aria-hidden />
-      <div className="min-w-0">
-        <span className="font-semibold">{label}</span>
-        {children}
-      </div>
-    </div>
+    <a
+      href={video.url}
+      target="_blank"
+      rel="noreferrer"
+      aria-label="Play the video"
+      className="group focus-visible:ring-ring/30 relative shrink-0 rounded-lg outline-none focus-visible:ring-3"
+    >
+      {still}
+      <span className="absolute inset-0 grid place-items-center" aria-hidden>
+        <span className="grid size-7 place-items-center rounded-full bg-black/60 text-white transition-colors group-hover:bg-black/80">
+          <Play className="size-3.5 fill-current" />
+        </span>
+      </span>
+    </a>
   );
 }
 
@@ -112,28 +87,14 @@ function ReviewRow({ post, checked, toggle, pending, timeZone, overdue }: {
         onChange={toggle}
         disabled={pending}
       />
-      <Preview media={post.preview} />
+      <Preview post={post} />
       <div className="min-w-0 flex-1 space-y-1.5 [overflow-wrap:anywhere]">
         <label htmlFor={label} className={post.title ? "block cursor-pointer font-semibold" : "sr-only"}>
           {post.title || post.body.slice(0, 60) || post.client.name}
         </label>
         {post.body && <Caption body={post.body} />}
-        {post.link && (
-          <Extra icon={Link2} label="Link card">
-            <Caption body={[post.link.url, post.link.title, post.link.description].filter(Boolean).join("\n")} />
-          </Extra>
-        )}
-        {post.poll && (
-          <Extra icon={BarChart3} label="Poll">
-            <p>{post.poll.question}</p>
-            <ul className="list-disc pl-4">{post.poll.options.map((option, i) => <li key={i}>{option}</li>)}</ul>
-            {post.poll.duration && <p className="text-muted-foreground">Runs for {POLL_RUNS[post.poll.duration]}</p>}
-          </Extra>
-        )}
-        {post.document && <Extra icon={FileText} label="Document"><p>{post.document}</p></Extra>}
-        {post.firstComment && (
-          <Extra icon={MessageSquare} label="First comment"><Caption body={post.firstComment} /></Extra>
-        )}
+        {post.mediaCount > 1 && <Files files={post.files} />}
+        <ReviewExtras post={post} />
         <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
             <span className="bg-muted-foreground size-2 shrink-0 rounded-full" style={{ backgroundColor: post.client.color ?? undefined }} />

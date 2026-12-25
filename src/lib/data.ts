@@ -158,8 +158,9 @@ export async function getPosts(filter?: {
     orderBy: { createdAt: "desc" },
     include: {
       client: true,
+      // Media and accounts in the order the approval fingerprint uses (reviewOf).
       media: { orderBy: { sortOrder: "asc" } },
-      targets: { include: { account: true } },
+      targets: { orderBy: { accountId: "asc" }, include: { account: true } },
       comments: {
         include: { author: true },
         orderBy: { createdAt: "asc" },

@@ -1,5 +1,6 @@
-import { getPosts } from "@/lib/data";
-import { approvalActivity } from "@/lib/approvals";
+import { optInFeatureOn } from "@/lib/plans";
+import { getPosts, getWorkspace } from "@/lib/data";
+import { approvalActivity, waitingForApproval } from "@/lib/approvals";
 import { getScopeClientId } from "@/lib/client-scope";
 import { getCurrentUser } from "@/lib/auth";
 import { POST_FILTERS, type PostFilter } from "@/lib/post-filters";
@@ -24,14 +25,18 @@ export default async function QueuePage({
     : "ALL";
 
   const clientId = await getScopeClientId();
-  const [posts, user, timeZone] = await Promise.all([
+  const [posts, user, timeZone, workspace] = await Promise.all([
     getPosts({ clientId }),
     getCurrentUser(),
     getTimeZone(),
+    getWorkspace(),
   ]);
-  const activity = user
-    ? await approvalActivity(user.workspaceId, posts.map((p) => p.id))
-    : { links: [], events: [] };
+  const [activity, waiting] = await Promise.all([
+    user ? approvalActivity(user.workspaceId, posts.map((p) => p.id)) : { links: [], events: [] },
+    workspace && optInFeatureOn(workspace, "bulk_approve")
+      ? waitingForApproval(workspace.id, clientId)
+      : null,
+  ]);
   const plain = posts.map((p) => ({
     id: p.id,
     body: p.body,
@@ -115,6 +120,7 @@ export default async function QueuePage({
         currentUserId={user?.id ?? ""}
         currentUserName={user?.name ?? user?.email ?? ""}
         timeZone={timeZone}
+        waiting={waiting}
       />
     </div>
   );

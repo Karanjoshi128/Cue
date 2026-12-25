@@ -28,6 +28,7 @@ import {
   type ApprovalLinkLite,
 } from "@/components/approval-share";
 import { POST_FILTERS, type PostFilter } from "@/lib/post-filters";
+import { ApproveAll, type WaitingList } from "@/components/approve-all";
 import { zoned } from "@/lib/timezone";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -270,6 +271,7 @@ export function QueueList({
   currentUserId,
   currentUserName,
   timeZone,
+  waiting,
 }: {
   posts: PostLite[];
   initialFilter?: Filter;
@@ -277,6 +279,7 @@ export function QueueList({
   /** Shown on a note while it's being saved. */
   currentUserName: string;
   timeZone: string;
+  waiting?: WaitingList | null;
 }) {
   const router = useRouter();
   // Every action below shows its result at once (see QueueChange).
@@ -459,6 +462,8 @@ export function QueueList({
           />
         </div>
       </div>
+
+      <ApproveAll waiting={waiting} timeZone={timeZone} disabled={pending} />
 
       {shown.length === 0 ? (
         <div className="bg-card relative overflow-hidden rounded-2xl border px-6 py-20 text-center">

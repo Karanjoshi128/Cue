@@ -2,6 +2,9 @@ import crypto from "crypto";
 import type { ApprovalStatus, Platform, Prisma, User } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { decrypt, encrypt } from "@/lib/crypto";
+import { optInFeatureOn } from "@/lib/plans";
+import { publishingOptionsSchema } from "@/lib/publishing-options";
+import { DEFAULT_YOUTUBE_CATEGORY, YOUTUBE_CATEGORIES } from "@/lib/youtube-tags";
 import { ApiError } from "@/lib/api";
 import { appUrl, escapeHtml } from "@/lib/invites";
 
@@ -164,7 +167,7 @@ export async function applyDecision(args: {
   decision: ApprovalStatus;
   actorEmail: string;
   actorName?: string | null;
-  via: "app" | "link";
+  via: "app" | "link" | "bulk";
   linkId?: string;
   verifiedBy?: Verification;
   note?: string | null;
@@ -200,6 +203,213 @@ export async function applyDecision(args: {
       },
     }),
   ]);
+}
+
+// ---------------------------------------------------------------------------
+// Approve all (admin-switched per workspace: OPT_IN_FEATURES.bulk_approve)
+// ---------------------------------------------------------------------------
+
+/** How many posts one "Approve all" can show and approve. */
+export const BULK_APPROVE_MAX = 100;
+
+/**
+ * Waiting to go out, held only by the missing approval. Not drafts, not posts
+ * someone asked to change, and not posts with no account left to publish to.
+ */
+function pendingScheduled(workspaceId: string, clientId?: string) {
+  return {
+    client: { workspaceId },
+    clientId,
+    status: "SCHEDULED",
+    approval: "PENDING",
+    scheduledAt: { not: null },
+    targets: { some: { status: "SCHEDULED" } },
+  } satisfies Prisma.PostWhereInput;
+}
+
+/** Someone outside was asked to decide and still can. */
+const openLink = () => ({ revokedAt: null, expiresAt: { gt: new Date() } }) satisfies Prisma.ApprovalLinkWhereInput;
+
+/**
+ * Everything else the approval covers, in plain words: each setting that
+ * changes what goes out and isn't already spelled out in the list.
+ */
+function otherSettings(post: Pick<HashablePost, "publishOptions" | "youtubeTags" | "youtubeCategoryId" | "media">): string[] {
+  // Unreadable options fail when the post publishes. They shouldn't take the Queue down.
+  const options = publishingOptionsSchema.safeParse(post.publishOptions ?? {}).data ?? {};
+  const { instagram: ig, youtube: yt, linkedin: li } = options;
+  const names = (list: string[]) => [...new Set(list)].map((name) => `@${name}`).join(", ");
+  const tagged = post.media.flatMap((m) => (m.userTags as { username: string }[] | null) ?? []).map((t) => t.username);
+  const tags = post.youtubeTags.length;
+  const category = post.youtubeCategoryId ?? DEFAULT_YOUTUBE_CATEGORY;
+  return [
+    ig?.placement === "STORY" && "Instagram Story",
+    ig?.trialReel && "trial Reel",
+    ig?.shareToFeed === false && "Reel not shared to feed",
+    ig?.collaborators?.length && `collaborators ${names(ig.collaborators)}`,
+    tagged.length && `people tagged ${names(tagged)}`,
+    ig?.locationId && "a location",
+    ig?.audioName && `audio name "${ig.audioName}"`,
+    ig?.thumbOffset !== undefined && "a chosen cover frame",
+    post.media.some((m) => m.altText) && "image descriptions",
+    (ig?.aiGenerated || yt?.containsSyntheticMedia) && "AI-made label",
+    yt?.madeForKids && "made for kids",
+    yt?.localizations && `translations (${Object.keys(yt.localizations).join(", ")})`,
+    tags && `${tags} YouTube tag${tags === 1 ? "" : "s"}`,
+    category !== DEFAULT_YOUTUBE_CATEGORY &&
+      `YouTube category ${YOUTUBE_CATEGORIES.find((c) => c.id === category)?.label ?? category}`,
+    yt?.license === "creativeCommon" && "Creative Commons license",
+    yt?.notifySubscribers === false && "subscribers not notified",
+    yt?.embeddable === false && "embedding off",
+    yt?.publicStatsViewable === false && "public statistics off",
+    yt?.defaultLanguage && `language ${yt.defaultLanguage}`,
+    yt?.recordingDate && `recorded ${yt.recordingDate.slice(0, 10)}`,
+    li?.visibility === "CONNECTIONS" && "LinkedIn connections only",
+    li?.disableReshares && "LinkedIn reshares off",
+    li?.videoTitle && `LinkedIn video title "${li.videoTitle}"`,
+    li?.captionsSrt && "captions file",
+  ].filter((setting): setting is string => typeof setting === "string" && setting !== "");
+}
+
+/**
+ * The posts "Approve all" would release, soonest first, with everything the
+ * person needs to see before approving and the fingerprint of what they saw.
+ */
+export async function waitingForApproval(workspaceId: string, clientId?: string) {
+  const where = pendingScheduled(workspaceId, clientId);
+  const [posts, total] = await prisma.$transaction([
+    prisma.post.findMany({
+      where,
+      orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
+      take: BULK_APPROVE_MAX,
+      select: {
+        ...hashSelect,
+        id: true,
+        scheduledAt: true,
+        client: { select: { name: true, color: true } },
+        targets: {
+          orderBy: hashSelect.targets.orderBy,
+          select: { ...hashSelect.targets.select, platform: true, account: { select: { displayName: true } } },
+        },
+        approvalLinks: { where: openLink(), orderBy: { createdAt: "asc" }, select: { email: true } },
+      },
+    }),
+    prisma.post.count({ where }),
+  ]);
+
+  const items = posts.map(({ id, scheduledAt, client, targets, approvalLinks, ...content }) => {
+    // Strip display-only fields so the fingerprint matches the publish-time check.
+    const hash = hashPostContent({
+      ...content,
+      targets: targets.map(({ accountId, bodyOverride }) => ({ accountId, bodyOverride })),
+    });
+    const preview = content.media.find((m) => m.role === "COVER") ?? content.media.find((m) => m.role === "CONTENT");
+    const file = content.media.find((m) => m.type === "DOCUMENT");
+    return {
+      id,
+      hash,
+      title: content.title,
+      body: content.body,
+      firstComment: content.firstComment,
+      link: content.link as { url: string; title?: string; description?: string } | null,
+      poll: content.poll as { question: string; options: string[]; duration?: string } | null,
+      document: file ? file.title || "Document" : null,
+      otherSettings: otherSettings(content),
+      sentTo: [...new Set(approvalLinks.map((l) => l.email))],
+      mediaCount: content.media.filter((m) => m.role !== "COVER").length,
+      client,
+      scheduledAt: scheduledAt!,
+      youtubePrivacy: content.youtubePrivacy ?? "public", // what the YouTube adapter uses when it isn't set
+      accounts: targets.map(({ platform, account, bodyOverride }) => ({
+        platform,
+        displayName: account.displayName,
+        bodyOverride: bodyOverride !== content.body ? bodyOverride : null,
+      })),
+      preview: preview ? { type: preview.type, url: preview.url } : null,
+    };
+  });
+  return { items, total };
+}
+
+/**
+ * Approves each post a signed-in member ticked in "Approve all", one record
+ * per post. A post is skipped, never approved, if it isn't theirs, isn't
+ * waiting any more, its content or time is no longer what they saw, or a
+ * client they weren't told about has been asked to approve it since. Only the
+ * Queue's Server Action calls this: the API, the connector and the mobile
+ * API must not (a person keeps the final say over YouTube posts).
+ */
+export async function approveMany(
+  user: User,
+  items: { id: string; hash: string; scheduledAt: Date; sentTo: string[] }[],
+) {
+  const workspace = await prisma.workspace.findUnique({
+    where: { id: user.workspaceId },
+    select: { earlyFeatures: true },
+  });
+  if (!workspace || !optInFeatureOn(workspace, "bulk_approve")) {
+    throw new ApiError(403, "Approve all is switched off for this workspace.");
+  }
+
+  const where = pendingScheduled(user.workspaceId);
+  const posts = await prisma.post.findMany({
+    where: { ...where, id: { in: items.map((item) => item.id) } },
+    select: { ...hashSelect, id: true, scheduledAt: true, updatedAt: true },
+  });
+  const current = new Map(posts.map(({ id, scheduledAt, updatedAt, ...content }) => [
+    id, { scheduledAt, updatedAt, hash: hashPostContent(content) },
+  ]));
+  const approved: string[] = [];
+  const skipped: string[] = [];
+  const failed: string[] = [];
+  for (const { id, hash, scheduledAt, sentTo } of items) {
+    const post = current.get(id);
+    // The fingerprint leaves the time out, so a post moved to another time is caught here.
+    if (!post || post.hash !== hash || post.scheduledAt?.getTime() !== scheduledAt.getTime()) {
+      skipped.push(id);
+      continue;
+    }
+
+    try {
+      const changed = await prisma.$transaction(async (tx) => {
+        // Also guard against an edit between the fingerprint check and the
+        // write, and against a client link the person didn't see on the list.
+        const result = await tx.post.updateMany({
+          where: {
+            ...where,
+            id,
+            updatedAt: post.updatedAt,
+            approvalLinks: { none: { ...openLink(), email: { notIn: sentTo } } },
+          },
+          data: {
+            approval: "APPROVED",
+            approvedHash: hash,
+            approvedAt: new Date(),
+            approvedBy: user.name || user.email,
+          },
+        });
+        if (result.count !== 1) return false;
+        await tx.approvalEvent.create({
+          data: {
+            postId: id,
+            decision: "APPROVED",
+            actorEmail: user.email,
+            actorName: user.name,
+            via: "bulk",
+            contentHash: hash,
+          },
+        });
+        return true;
+      });
+      if (changed) approved.push(id);
+      else skipped.push(id);
+    } catch (e) {
+      // This post's transaction rolled back. Continue with the rest of the selection.
+      console.error(`[approvals] approve all: post ${id} failed`, e);
+      failed.push(id);
+    }
+  }
+  return { approved, skipped, failed };
 }
 
 /** A member's decision in Cue. */

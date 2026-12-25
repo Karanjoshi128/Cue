@@ -14,7 +14,7 @@ import {
   unbanUser,
   unsuspendWorkspace,
 } from "@/lib/admin-actions";
-import { ADMIN_FEATURE_KEYS, FEATURES, formatBytes, LIMIT_LABELS, PLANS, type LimitKey } from "@/lib/plans";
+import { ADMIN_FEATURE_KEYS, FEATURES, formatBytes, LIMIT_LABELS, OPT_IN_FEATURES, optInFeatureOn, PLANS, type LimitKey, type OptInFeature } from "@/lib/plans";
 import { PlatformIcon, StatusBadge } from "@/components/post-bits";
 import {
   ActionButton,
@@ -206,6 +206,19 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
                 enabled={!ws.disabledFeatures.includes(key)}
                 label={FEATURES[key].label}
                 description={FEATURES[key].description}
+              />
+            ))}
+          </div>
+          <h3 className="mt-3 border-t pt-4 text-sm font-semibold">Off unless you switch it on</h3>
+          <div className="divide-y">
+            {(Object.keys(OPT_IN_FEATURES) as OptInFeature[]).map((key) => (
+              <FeatureSwitch
+                key={key}
+                workspaceId={ws.id}
+                feature={key}
+                optIn
+                enabled={optInFeatureOn(ws, key)}
+                {...OPT_IN_FEATURES[key]}
               />
             ))}
           </div>

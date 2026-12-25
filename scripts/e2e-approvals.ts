@@ -6,6 +6,7 @@
  * Outbound HTTP is blocked: nothing reaches a real platform or Resend.
  */
 import { createHash } from "crypto";
+import { readdirSync, readFileSync } from "fs";
 
 const dbUrl = process.env.DATABASE_URL ?? "";
 if (!/@(127\.0\.0\.1|localhost):\d+\/cue_t_[a-z_]*approval/.test(dbUrl)) {
@@ -17,9 +18,12 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
 
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/crypto";
-import { generateApiKey } from "@/lib/api";
+import { ApiError, generateApiKey } from "@/lib/api";
 import {
   applyDecision,
+  approveMany,
+  BULK_APPROVE_MAX,
+  waitingForApproval,
   approvalLocked,
   contentHash,
   createApprovalLink,
@@ -35,8 +39,9 @@ import {
   verifyTrust,
 } from "@/lib/approvals";
 import { createPostForUser, postSchema } from "@/lib/posts";
+import { publishingOptionsSchema } from "@/lib/publishing-options";
 import { publishDueTargets } from "@/lib/publish";
-import { findTool } from "@/lib/connector/tools";
+import { findTool, TOOLS } from "@/lib/connector/tools";
 import { GET as listClients } from "@/app/api/v1/clients/route";
 import { POST as createPost } from "@/app/api/v1/posts/route";
 import { GET as getPost } from "@/app/api/v1/posts/[id]/route";
@@ -346,6 +351,239 @@ async function main() {
     api("/posts", { method: "POST", body: JSON.stringify({ clientId: client.id, accountIds: [yt.id], body: "Still held", title: "S", action: "draft" }) }),
   )).json()) as { approval: string };
   check("non-exempt teammate is still held", still.approval === "PENDING", still);
+
+  // ---- Approve all ----
+  console.log("Approve all");
+  check("no connector tool is named like an approval", TOOLS.every((tool) => !/approv/i.test(tool.name)));
+  const reaches = ["src/app/api", "src/lib/connector", "src/lib/mobile"].flatMap((dir) =>
+    readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f)).map((f) => `${dir}/${f}`));
+  const deciders = reaches.filter((f) =>
+    /approveMany|approveWaiting|applyDecision|decideInApp|decideOnLink|submitReviewDecision|setApproval|updatePost\b/.test(readFileSync(f, "utf8")));
+  check("nothing in the API, connector or mobile API refers to a function that approves", reaches.length > 20 && deciders.length === 0, deciders);
+  const otherClient = await prisma.client.create({ data: { workspaceId: ws.id, name: "Second client" } });
+  const foreignClient = await prisma.client.create({ data: { workspaceId: ws2.id, name: "Outside" } });
+  const page = async (clientId: string, platform: "LINKEDIN" | "YOUTUBE", displayName: string) =>
+    prisma.socialAccount.create({
+      data: { clientId, platform, displayName, externalId: `${displayName}-${run}`, accessToken: encrypt("tok") },
+    });
+  const secondLi = await page(otherClient.id, "LINKEDIN", "Second Inc");
+  const secondYt = await page(otherClient.id, "YOUTUBE", "Second Channel");
+  const outsideLi = await page(foreignClient.id, "LINKEDIN", "Outside Inc");
+  const scheduled = (clientId: string, minutes: number) =>
+    prisma.post.create({
+      data: {
+        clientId,
+        authorId: clientId === foreignClient.id ? intruder.id : user.id,
+        body: `Scheduled ${minutes}`,
+        status: "SCHEDULED",
+        scheduledAt: new Date(Date.now() + minutes * 60_000),
+        approval: "PENDING",
+        requiresApproval: true,
+        targets: { create: { accountId: clientId === foreignClient.id ? outsideLi.id : secondLi.id, platform: "LINKEDIN" } },
+      },
+    });
+  const later = await scheduled(otherClient.id, 30);
+  const earlier = await scheduled(otherClient.id, 10);
+  const edited = await scheduled(otherClient.id, 20);
+  const foreign = await scheduled(foreignClient.id, 5);
+  const item = async (id: string) => ({
+    id,
+    hash: (await contentHash(id))!,
+    scheduledAt: (await prisma.post.findUniqueOrThrow({ where: { id } })).scheduledAt!,
+    sentTo: [] as string[],
+  });
+  const first = await item(earlier.id);
+  const outside = await item(foreign.id);
+  try {
+    await approveMany(user, [first]);
+    check("off by default refuses approval", false);
+  } catch (e) {
+    check("off by default refuses approval with 403", e instanceof ApiError && e.status === 403);
+  }
+  const untouched = await prisma.post.findUniqueOrThrow({ where: { id: earlier.id }, include: { approvalEvents: true } });
+  check("flag off leaves the post and history alone", untouched.approval === "PENDING" && untouched.approvalEvents.length === 0);
+
+  await prisma.workspace.update({ where: { id: ws.id }, data: { earlyFeatures: ["bulk_approve"] } });
+  const excluded = await scheduled(otherClient.id, 1);
+  const done = await scheduled(otherClient.id, 2);
+  await decideInApp(user, excluded.id, "CHANGES_REQUESTED");
+  await decideInApp(user, done.id, "APPROVED");
+  const draft = await scheduled(otherClient.id, 3);
+  await prisma.post.update({ where: { id: draft.id }, data: { status: "DRAFT" } });
+  const unscheduled = await scheduled(otherClient.id, 4);
+  await prisma.post.update({ where: { id: unscheduled.id }, data: { scheduledAt: null } });
+  const disconnected = await scheduled(otherClient.id, 6);
+  await prisma.postTarget.deleteMany({ where: { postId: disconnected.id } });
+
+  const all = await waitingForApproval(ws.id);
+  check("only scheduled, dated, pending posts with an account, across this workspace", all.total === 5 && all.items.length === 5 &&
+    all.items.every((p) => [earlier.id, edited.id, later.id, row.id, heldNow.id].includes(p.id)), all.items.map((p) => p.id));
+  const list = await waitingForApproval(ws.id, otherClient.id);
+  check("client filter and soonest first", list.total === 3 &&
+    list.items.map((p) => p.id).join() === [earlier.id, edited.id, later.id].join());
+  check("the display fields do not change a fingerprint", list.items[0].hash === first.hash);
+  check("another workspace's client returns nothing", (await waitingForApproval(ws.id, foreignClient.id)).total === 0);
+  const original = (await waitingForApproval(ws.id, client.id)).items;
+  const latest = await prisma.post.findUniqueOrThrow({ where: { id: row.id } });
+  check("review includes the account and the full caption", original.some((p) =>
+    p.id === row.id && p.body === latest.body && p.accounts[0]?.displayName === li.displayName));
+
+  await prisma.post.update({ where: { id: edited.id }, data: { body: "Edited while reviewing" } });
+  const selection = [...list.items, ...original, outside];
+  const batch = await approveMany(user, selection);
+  check("only the changed and foreign posts are skipped", batch.approved.length === 4 && batch.skipped.length === 2 &&
+    batch.skipped.includes(edited.id) && batch.skipped.includes(foreign.id), batch);
+  const skipped = await prisma.post.findMany({
+    where: { id: { in: [edited.id, foreign.id] } }, include: { approvalEvents: true },
+  });
+  check("both skipped posts stay pending with no event", skipped.length === 2 &&
+    skipped.every((p) => p.approval === "PENDING" && !p.approvedHash && !p.approvalEvents.length));
+  const approvedRows = await prisma.post.findMany({
+    where: { id: { in: batch.approved } }, include: { approvalEvents: { where: { via: "bulk" } } },
+  });
+  const reviewed = new Map(selection.map((p) => [p.id, p.hash]));
+  check("approvals store the actor, time and reviewed fingerprint", approvedRows.length === 4 && approvedRows.every((p) =>
+    p.approval === "APPROVED" && p.approvedBy === (user.name || user.email) && p.approvedAt && p.approvedHash === reviewed.get(p.id)));
+  check("one bulk event per approval with the same actor and fingerprint", approvedRows.every((p) =>
+    p.approvalEvents.length === 1 && p.approvalEvents[0].actorEmail === user.email &&
+    p.approvalEvents[0].decision === "APPROVED" && p.approvalEvents[0].contentHash === p.approvedHash));
+  check("bulk-approved posts pass the publish check", (await postsHeldForApproval(batch.approved)).size === 0);
+
+  const moved = await scheduled(otherClient.id, 40);
+  const seen = await item(moved.id);
+  await prisma.post.update({ where: { id: moved.id }, data: { scheduledAt: new Date(Date.now() + 5 * 60_000) } });
+  const late = await approveMany(user, [seen]);
+  const movedNow = await prisma.post.findUniqueOrThrow({ where: { id: moved.id }, include: { approvalEvents: true } });
+  check("a post moved to another time since is skipped, not approved", late.approved.length === 0 &&
+    late.skipped.join() === moved.id && movedNow.approval === "PENDING" && movedNow.approvalEvents.length === 0, late);
+
+  const shared = await scheduled(otherClient.id, 42);
+  const beforeShare = await item(shared.id);
+  await createApprovalLink(user, shared.id, "late@brand.test");
+  const early = await approveMany(user, [beforeShare]);
+  check("a post sent to a client since is skipped, not approved over them", early.skipped.join() === shared.id &&
+    (await prisma.post.findUniqueOrThrow({ where: { id: shared.id } })).approval === "PENDING", early);
+  const knowing = await approveMany(user, [{ ...beforeShare, sentTo: ["late@brand.test"] }]);
+  check("once the list says who it's with, the person can still approve it", knowing.approved.join() === shared.id, knowing);
+
+  // A database error on one post: rolled back and reported, and the others still go through.
+  const broken = await scheduled(otherClient.id, 41);
+  await prisma.$executeRawUnsafe(`create function fail_one() returns trigger language plpgsql as $$ begin
+    if new."postId" = '${broken.id}' then raise exception 'test failure'; end if; return new; end $$`);
+  await prisma.$executeRawUnsafe(`create trigger fail_one before insert on "ApprovalEvent" for each row execute function fail_one()`);
+  const partial = await approveMany(user, [await item(broken.id), await item(moved.id)]);
+  await prisma.$executeRawUnsafe(`drop trigger fail_one on "ApprovalEvent"`);
+  await prisma.$executeRawUnsafe(`drop function fail_one()`);
+  check("a post that can't be saved is reported as failed, not skipped, and the rest go through",
+    partial.failed.join() === broken.id && partial.approved.join() === moved.id && partial.skipped.length === 0, partial);
+  const undone = await prisma.post.findUniqueOrThrow({ where: { id: broken.id } });
+  check("the failed post is still waiting, not half approved", undone.approval === "PENDING" && !undone.approvedHash);
+  await prisma.post.delete({ where: { id: broken.id } });
+
+  // Everything that will be published has to be on the list.
+  const longBody = `Start ${"word ".repeat(400)}end`;
+  const full = await prisma.post.create({
+    data: {
+      clientId: otherClient.id, authorId: user.id, body: longBody, title: "Full", firstComment: "First!",
+      status: "SCHEDULED", scheduledAt: new Date(Date.now() + 7 * 60_000), approval: "PENDING", requiresApproval: true,
+      youtubeTags: ["a", "b"],
+      publishOptions: { youtube: { defaultLanguage: "en", localizations: { hi: { title: "T", description: "D" } } } },
+      targets: { create: [
+        { accountId: secondYt.id, platform: "YOUTUBE" },
+        { accountId: secondLi.id, platform: "LINKEDIN", bodyOverride: "For LinkedIn" },
+      ] },
+      media: { create: [
+        { type: "VIDEO", url: "https://m.test/v.mp4", storageKey: "v.mp4", sortOrder: 0 },
+        { type: "IMAGE", url: "https://m.test/c.jpg", storageKey: "c.jpg", role: "COVER", sortOrder: 1 },
+      ] },
+    },
+  });
+  const typed = (minutes: number, data: object) =>
+    scheduled(otherClient.id, minutes).then((p) => prisma.post.update({ where: { id: p.id }, data }));
+  const linked = await typed(8, { link: { url: "https://example.com/guide", title: "Guide" } });
+  const polled = await typed(9, { poll: { question: "Tea or coffee?", options: ["Tea", "Coffee"] } });
+  const pdf = await typed(11, { media: { create: { type: "DOCUMENT", url: "https://m.test/d.pdf", storageKey: "d.pdf", title: "Deck.pdf" } } });
+  const untitled = await typed(12, { media: { create: { type: "DOCUMENT", url: "https://m.test/e.pdf", storageKey: "e.pdf" } } });
+  await createApprovalLink(user, linked.id, "client@brand.test");
+  await createApprovalLink(user, polled.id, "gone@brand.test");
+  await prisma.approvalLink.updateMany({ where: { postId: polled.id }, data: { revokedAt: new Date() } });
+  await createApprovalLink(user, pdf.id, "old@brand.test");
+  await prisma.approvalLink.updateMany({ where: { postId: pdf.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+  const shown = new Map((await waitingForApproval(ws.id, otherClient.id)).items.map((p) => [p.id, p]));
+  const f = shown.get(full.id)!;
+  check("the list's fingerprint matches the publisher's on a post with accounts, a cover and options", f.hash === await contentHash(full.id));
+  check("the list has the whole caption, the per-account text, the first comment and the cover", f.body === longBody &&
+    f.firstComment === "First!" && f.preview?.url === "https://m.test/c.jpg" && f.mediaCount === 1 &&
+    f.accounts.find((a) => a.platform === "LINKEDIN")?.bodyOverride === "For LinkedIn" &&
+    f.accounts.find((a) => a.platform === "YOUTUBE")?.bodyOverride === null, f);
+  check("YouTube visibility left unset shows as public, and other settings are named", f.youtubePrivacy === "public" &&
+    f.otherSettings.join("|") === "translations (hi)|2 YouTube tags|language en", f.otherSettings);
+  check("a link card, a poll and a document are on the list", shown.get(linked.id)?.link?.url === "https://example.com/guide" &&
+    shown.get(polled.id)?.poll?.options.join() === "Tea,Coffee" && shown.get(pdf.id)?.document === "Deck.pdf" &&
+    shown.get(untitled.id)?.document === "Document");
+  check("only an open link counts as waiting for someone outside", shown.get(linked.id)?.sentTo.join() === "client@brand.test" &&
+    shown.get(polled.id)?.sentTo.length === 0 && shown.get(pdf.id)?.sentTo.length === 0);
+  // One value per publishing option that changes something. A new option has to be added here and named on the list.
+  const optionSamples: Record<string, Record<string, unknown>> = {
+    instagram: {
+      trialReel: "MANUAL", aiGenerated: true, placement: "STORY", shareToFeed: false, thumbOffset: 0,
+      audioName: "Song", collaborators: ["ann"], locationId: "123",
+    },
+    youtube: {
+      madeForKids: true, containsSyntheticMedia: true, notifySubscribers: false, publicStatsViewable: false,
+      embeddable: false, license: "creativeCommon", defaultLanguage: "en", recordingDate: "2026-12-01T00:00:00.000Z",
+      localizations: { hi: { title: "T", description: "D" } },
+    },
+    linkedin: {
+      visibility: "CONNECTIONS", disableReshares: true, videoTitle: "Video",
+      captionsSrt: "1\n00:00:00,000 --> 00:00:01,000\nHi",
+    },
+  };
+  const options = Object.entries(publishingOptionsSchema.shape).flatMap(([platform, group]) =>
+    Object.keys(group.unwrap().shape).map((key) => ({ platform, key })));
+  const settingsOf = async (data: object) => {
+    await prisma.post.update({ where: { id: full.id }, data: { youtubeTags: [], ...data } });
+    return (await waitingForApproval(ws.id, otherClient.id)).items.find((p) => p.id === full.id)!.otherSettings;
+  };
+  const unnamed: string[] = [];
+  for (const { platform, key } of options) {
+    const value = optionSamples[platform]?.[key];
+    const names = value === undefined ? [] : await settingsOf({ publishOptions: { [platform]: { [key]: value } } });
+    if (names.length !== 1) unnamed.push(`${platform}.${key}`);
+  }
+  check("every publishing option is named on the list", options.length > 0 && unnamed.length === 0, unnamed);
+  check("a category other than the default is named, and the default isn't",
+    (await settingsOf({ publishOptions: {}, youtubeCategoryId: "24" })).join() === "YouTube category Entertainment" &&
+    (await settingsOf({ publishOptions: {}, youtubeCategoryId: "22" })).length === 0);
+  await prisma.post.update({ where: { id: full.id }, data: { publishOptions: { unknown: true } } });
+  check("options that can't be read don't break the list", (await waitingForApproval(ws.id, otherClient.id)).items.some((p) => p.id === full.id));
+  await prisma.post.deleteMany({ where: { id: { in: [full.id, linked.id, polled.id, pdf.id, untitled.id] } } });
+
+  const repeat = await approveMany(user, selection);
+  check("a repeat approves nothing", repeat.approved.length === 0 && repeat.skipped.length === selection.length);
+  check("a repeat adds no events", await prisma.approvalEvent.count({
+    where: { postId: { in: selection.map((p) => p.id) }, via: "bulk" },
+  }) === 4);
+  await prisma.post.update({ where: { id: earlier.id }, data: { body: "Edited after bulk approval" } });
+  check("editing a bulk-approved post resets it", await resetApprovalIfChanged(earlier.id));
+  const reset = await prisma.post.findUniqueOrThrow({ where: { id: earlier.id } });
+  check("the edit is pending again", reset.approval === "PENDING" && reset.approvedHash === null);
+
+  await prisma.post.createMany({
+    data: Array.from({ length: BULK_APPROVE_MAX }, (_, i) => ({
+      clientId: otherClient.id,
+      authorId: user.id,
+      body: `Pending ${i}`,
+      status: "SCHEDULED" as const,
+      approval: "PENDING" as const,
+      scheduledAt: new Date(Date.now() + (60 + i) * 60_000),
+    })),
+  });
+  const bare = await prisma.post.findMany({ where: { body: { startsWith: "Pending " }, clientId: otherClient.id }, select: { id: true } });
+  await prisma.postTarget.createMany({ data: bare.map((p) => ({ postId: p.id, accountId: secondLi.id, platform: "LINKEDIN" as const })) });
+  const capped = await waitingForApproval(ws.id, otherClient.id);
+  check("the list stops at 100 and counts all waiting posts",
+    capped.items.length === 100 && capped.total === 102 && capped.items[0].id === earlier.id);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   await prisma.$disconnect();

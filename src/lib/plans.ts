@@ -135,6 +135,23 @@ export function hasFeature(
   return !workspace.disabledFeatures.includes(feature);
 }
 
+/** Off by default. Only a platform admin can enable these for a workspace. */
+export const OPT_IN_FEATURES = {
+  bulk_approve: {
+    label: "Approve all",
+    description: "A button in the Queue that shows every scheduled post waiting for approval and approves them together.",
+  },
+} as const;
+export type OptInFeature = keyof typeof OPT_IN_FEATURES;
+
+export function isOptInFeature(v: string): v is OptInFeature {
+  return Object.hasOwn(OPT_IN_FEATURES, v);
+}
+
+export function optInFeatureOn(workspace: Pick<Workspace, "earlyFeatures">, key: OptInFeature): boolean {
+  return workspace.earlyFeatures.includes(key);
+}
+
 /**
  * Built, but waiting on Meta or Google to approve the permissions they need.
  * Each is off everywhere until its flag is on (automations/config.ts,

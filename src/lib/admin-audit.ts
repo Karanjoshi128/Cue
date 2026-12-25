@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { FEATURES, PLANS } from "@/lib/plans";
+import { FEATURES, isOptInFeature, OPT_IN_FEATURES, PLANS } from "@/lib/plans";
 import { siteTheme, SITE_THEME_KEYS } from "@/lib/site-themes";
 
 // Plain-language versions of admin audit entries, so the log reads as
@@ -34,8 +34,10 @@ function str(v: unknown): string | null {
 }
 
 const plan = (p: unknown) => (typeof p === "string" && p in PLANS ? PLANS[p as keyof typeof PLANS].label : str(p) ?? "?");
-const feature = (f: unknown) =>
-  typeof f === "string" && f in FEATURES ? FEATURES[f as keyof typeof FEATURES].label : str(f) ?? "a feature";
+const feature = (f: unknown) => {
+  if (typeof f === "string" && isOptInFeature(f)) return OPT_IN_FEATURES[f].label;
+  return typeof f === "string" && f in FEATURES ? FEATURES[f as keyof typeof FEATURES].label : str(f) ?? "a feature";
+};
 const themeName = (t: unknown) =>
   typeof t === "string" && (SITE_THEME_KEYS as readonly string[]).includes(t)
     ? siteTheme(t as (typeof SITE_THEME_KEYS)[number]).name

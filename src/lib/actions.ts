@@ -1,7 +1,16 @@
 "use server";
 
 import { publishingOptions, instagramUserTagSchema } from "@/lib/publishing-options";
-import { approvalLocked, createApprovalLink, decideInApp, resetApprovalIfChanged, revokeApprovalLink, type PostOrigin } from "@/lib/approvals";
+import {
+  approvalLocked,
+  approveMany,
+  BULK_APPROVE_MAX,
+  createApprovalLink,
+  decideInApp,
+  resetApprovalIfChanged,
+  revokeApprovalLink,
+  type PostOrigin,
+} from "@/lib/approvals";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { after } from "next/server";
@@ -970,6 +979,32 @@ export async function setApproval(
   );
   revalidatePath("/queue");
   revalidatePath("/calendar");
+}
+
+const waitingItems = z.array(z.object({
+  id: idSchema,
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+  scheduledAt: z.date(),
+  sentTo: z.array(z.string().max(254)).max(20),
+})).min(1).max(BULK_APPROVE_MAX);
+
+/** "Approve all" in the Queue: approves the posts the person ticked, as they saw them. */
+export async function approveWaiting(
+  items: { id: string; hash: string; scheduledAt: Date; sentTo: string[] }[],
+): Promise<ActionResult<{ approved: number; skipped: number; failed: number }>> {
+  return toResult(async () => {
+    const user = await requireUser();
+    const parsed = waitingItems.parse(items);
+    const unique = new Map(parsed.map((item) => [item.id, item]));
+    const result = await approveMany(user, [...unique.values()]);
+    revalidatePath("/queue");
+    revalidatePath("/calendar");
+    revalidatePath("/dashboard");
+    return { approved: result.approved.length, skipped: result.skipped.length, failed: result.failed.length };
+  }).catch((e) => {
+    console.error("[approvals] approve all failed", e);
+    return { ok: false as const, error: "Couldn't confirm the approvals. Reload the Queue to check." };
+  });
 }
 
 const approverEmailSchema = z.string().trim().toLowerCase().email("Enter a valid email address.").max(254);

@@ -194,6 +194,7 @@ export function ApprovalDecisionNote({ decision }: { decision: ApprovalDecisionL
       <span>
         <strong className="font-semibold">{decision.actor}</strong>{" "}
         {approved ? "approved this" : "asked for changes"}
+        {decision.via === "bulk" && " with Approve all"}
         {decision.via === "link"
           ? decision.verifiedBy === "email-link"
             ? " from the approval email"

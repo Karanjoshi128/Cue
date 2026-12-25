@@ -26,8 +26,7 @@ model Workspace {
   // workspace with every feature on and not suspended.
   plan             Plan      @default(FREE)
   disabledFeatures String[]  @default([]) // feature keys from src/lib/plans.ts
-  // Features still waiting on Meta/Google approval (EARLY_FEATURES in
-  // src/lib/plans.ts), unlocked here by a platform admin before launch.
+  // Platform admin switches for EARLY_FEATURES and OPT_IN_FEATURES in src/lib/plans.ts.
   earlyFeatures    String[]  @default([])
   suspendedAt      DateTime? // set = members locked out, API refused, nothing publishes
   suspendedReason  String?
@@ -452,7 +451,7 @@ model ApprovalEvent {
   decision    ApprovalStatus
   actorEmail  String
   actorName   String?
-  via         String // "app" | "link"
+  via         String // "app" | "link" | "bulk"
   // For "link": how the approver proved the email was theirs:
   // "email-link" (opened the emailed button) or "code" (6-digit code).
   verifiedBy  String?

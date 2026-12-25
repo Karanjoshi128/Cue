@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 // Operating entity: Karan Joshi (individual). Governing law: India.
 // Describes Cue's actual data practices for Meta / LinkedIn / Google review.
 // The YouTube API Services section is required for Google OAuth verification.
-const UPDATED = "December 11, 2026";
+const UPDATED = "December 25, 2026";
 const ENTITY = `${CUE_OPERATOR} (“Cue”, “we”, “us”)`;
 
 export default async function PrivacyPage() {
@@ -219,8 +219,10 @@ export default async function PrivacyPage() {
             <p>
               Cue uses{" "}
               <strong className="text-foreground">YouTube API Services</strong>{" "}
-              to upload videos to the channel you connect. By connecting a
-              YouTube channel you agree to the{" "}
+              to upload videos to the channel you connect and, if you allow
+              comment access, to show and answer the comments on that
+              channel&apos;s videos. By connecting a YouTube channel you agree
+              to the{" "}
               <a
                 className="text-primary underline"
                 href="https://www.youtube.com/t/terms"
@@ -243,10 +245,37 @@ export default async function PrivacyPage() {
             <ul className="list-disc space-y-2 pl-5">
               <li>
                 <strong className="text-foreground">What we access.</strong>{" "}
-                Your Google account id, email address, and name - used only to
-                label the connected channel - plus permission to upload videos on
-                your behalf. We do not read your existing videos, comments,
-                subscribers, or analytics.
+                Your Google account id, email address, and name, used only to
+                recognise and label the connected channel, and permission to
+                upload the videos you compose in Cue. If you also allow comment
+                access, Cue reads recent comments on your own channel&apos;s
+                videos so your team can answer them in the Reply Desk. It
+                stores each comment&apos;s id, text, date, author name and
+                author channel id, the video&apos;s id, title and link, and the
+                reply your team posts from Cue. These are deleted 30 days after
+                the comment was posted, or when you disconnect the channel. With
+                the same access, Cue posts the first comment and the replies
+                you write, and checks that an uploaded video has finished
+                processing before it sets the thumbnail you chose. It does not
+                read your subscribers or analytics, and it does not edit or
+                delete videos or comments on your channel.
+              </li>
+              <li>
+                <strong className="text-foreground">
+                  YouTube is not available through Cue&apos;s public API or AI
+                  connector.
+                </strong>{" "}
+                Cue&apos;s public API and its connector for AI assistants (such
+                as Claude or ChatGPT) never receive YouTube data, such as
+                channel details, videos, comments, or links, and they cannot
+                upload, publish, or reply on YouTube. They can only draft a
+                YouTube post in your own Cue workspace, or delete one that has
+                not gone out. Cue holds the draft until a person approves it, in
+                Cue or through a private approval link, and records who approved
+                it and when. If the video, title, description, visibility, or
+                any other content changes after that, it needs a new approval.
+                {ai &&
+                  " In the Reply Desk, AI may draft a reply, but it goes out only when a person on your team posts it."}
               </li>
               <li>
                 <strong className="text-foreground">Limited Use.</strong>{" "}
@@ -261,8 +290,9 @@ export default async function PrivacyPage() {
                   Google API Services User Data Policy
                 </a>
                 , including its Limited Use requirements. We do not sell this
-                data, use it for advertising, or let humans read it except where
-                required for security or by law.
+                data, use it for advertising, or let people outside your
+                workspace read it, except with your agreement, for security, or
+                where the law requires it.
               </li>
               <li>
                 <strong className="text-foreground">Revoking access.</strong>{" "}

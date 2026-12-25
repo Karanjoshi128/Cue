@@ -196,6 +196,49 @@ export async function assertWorkspaceMedia(
 }
 
 /**
+ * What Cue's storage says about a file, or null: not in Cue's storage, or not
+ * uploaded (or gone). Throws when storage doesn't answer.
+ */
+async function headCueFile(url: string, abortSignal?: AbortSignal) {
+  const loc = cueMediaLocation(url);
+  const cue = loc && cueStorage(loc.store);
+  if (!cue) return null;
+  try {
+    return await cue.client.send(new HeadObjectCommand({ Bucket: cue.bucket, Key: loc.key }), { abortSignal });
+  } catch (e) {
+    const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    if (status && status < 500 && status !== 429) return null;
+    throw e;
+  }
+}
+
+// Storage gives upload times in whole seconds, and R2's clock isn't this server's.
+const CLOCK_SLACK_MS = 2_000;
+
+/**
+ * Whether any of a post's files was written again after it was added to the
+ * post or, with `approvedAt`, after the approval. An upload link works for a
+ * few minutes, so the file behind an address can still change, and an approval
+ * covers the file the person saw. A missing file isn't reported: the post can't
+ * publish without it either. Throws when storage doesn't answer.
+ */
+export async function anyFileReplaced(
+  files: { url: string; createdAt: Date }[],
+  approvedAt?: Date | null,
+): Promise<boolean> {
+  const signal = AbortSignal.timeout(10_000);
+  const replaced = await Promise.all(
+    files.map(async ({ url, createdAt }) => {
+      const written = (await headCueFile(url, signal))?.LastModified?.getTime();
+      if (written === undefined) return false;
+      if (written > createdAt.getTime() + CLOCK_SLACK_MS) return true;
+      return !!approvedAt && written >= Math.floor(approvedAt.getTime() / 1000) * 1000;
+    }),
+  );
+  return replaced.includes(true);
+}
+
+/**
  * The real size of each media item stored in Cue's own storage, read from the
  * store rather than taken from the caller, since it counts toward the plan.
  * Items elsewhere (a workspace's own bucket) keep what they were given.
@@ -206,20 +249,9 @@ export async function measureMedia<T extends { url: string; sizeBytes?: number }
   if (!items?.length) return items;
   return Promise.all(
     items.map(async (m) => {
-      const loc = cueMediaLocation(m.url);
-      if (!loc) return m;
-      const cue = cueStorage(loc.store);
-      // A store this server doesn't have: nothing it can measure, or count.
-      if (!cue) return { ...m, sizeBytes: undefined };
-      try {
-        const head = await cue.client.send(
-          new HeadObjectCommand({ Bucket: cue.bucket, Key: loc.key }),
-        );
-        return { ...m, sizeBytes: head.ContentLength ?? undefined };
-      } catch {
-        // Not uploaded (or gone): nothing stored, so nothing to count.
-        return { ...m, sizeBytes: undefined };
-      }
+      if (!cueMediaLocation(m.url)) return m;
+      // Nothing there (or a store this server doesn't have): nothing to count.
+      return { ...m, sizeBytes: (await headCueFile(m.url).catch(() => null))?.ContentLength ?? undefined };
     }),
   );
 }

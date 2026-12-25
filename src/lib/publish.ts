@@ -126,23 +126,27 @@ export async function publishDueTargets(
 
   let published = 0;
   let failed = 0;
+  const touched = new Set<string>();
   // Posts that need approval publish only the exact content that was
   // approved. Anything edited since goes back to PENDING and waits.
   const held = await postsHeldForApproval([...new Set(due.map((t) => t.postId))]);
 
   for (const target of due) {
-    if (held.has(target.postId)) continue;
+    if (held.get(target.postId) === "approval") continue;
     // Out of time: leave the rest SCHEDULED for the next run.
     if (Date.now() - startedAt > RUN_BUDGET_MS) break;
 
-    // Claim the target (optimistic lock on status).
+    // Claim the target (optimistic lock on status, and on the post as this run
+    // read it: it may have been moved or sent back for review meanwhile).
     const claim = await prisma.postTarget.updateMany({
-      where: { id: target.id, status: "SCHEDULED" },
+      where: { id: target.id, status: "SCHEDULED", post: { updatedAt: target.post.updatedAt } },
       data: { status: "PROCESSING", attempts: { increment: 1 }, claimedAt: new Date() },
     });
-    if (claim.count === 0) continue; // someone else grabbed it
+    if (claim.count === 0) continue; // changed, or someone else grabbed it
+    touched.add(target.postId);
 
     try {
+      if (held.has(target.postId)) throw new Error("Cue couldn't read this post's files from storage.");
       const adapter = getAdapter(target.platform);
       const result = await adapter.publish({
         deadline: startedAt + RUN_BUDGET_MS,
@@ -223,7 +227,6 @@ export async function publishDueTargets(
   }
 
   // Roll up parent post statuses for any posts touched.
-  const touched = [...new Set(due.map((t) => t.postId))];
   for (const id of touched) {
     await rollUpPostStatus(id).catch((e) =>
       console.error(`[publish] rolling up post ${id}:`, e),
@@ -409,24 +412,38 @@ export function staleProcessingWhere(now: Date, ageMs: number): Prisma.PostTarge
 }
 
 export async function rollUpPostStatus(postId: string): Promise<void> {
-  const targets = await prisma.postTarget.findMany({ where: { postId } });
-  if (targets.length === 0) return;
+  // Read again if the post changes before the write, for example because
+  // another run sent it back for approval.
+  for (let tries = 0; tries < 5; tries++) {
+    const post = await prisma.post.findUnique({
+      where: { id: postId },
+      select: { updatedAt: true, approval: true, targets: { select: { status: true } } },
+    });
+    if (!post || post.targets.length === 0) return;
 
-  const statuses = targets.map((t) => t.status);
-  const allPublished = statuses.every((s) => s === "PUBLISHED");
-  const anyPublished = statuses.some((s) => s === "PUBLISHED");
-  const anyPending = statuses.some(
-    (s) => s === "SCHEDULED" || s === "PROCESSING",
-  );
+    const statuses = post.targets.map((t) => t.status);
+    const allPublished = statuses.every((s) => s === "PUBLISHED");
+    const anyPublished = statuses.some((s) => s === "PUBLISHED");
+    const anyPending = statuses.some(
+      (s) => s === "SCHEDULED" || s === "PROCESSING",
+    );
+    // Waits for approval, and none of it went out: as PUBLISHING nobody could approve it.
+    const waiting =
+      post.approval !== "APPROVED" && !anyPublished && !statuses.includes("PROCESSING");
 
-  let status: Post["status"];
-  if (allPublished) status = "PUBLISHED";
-  else if (anyPending) status = "PUBLISHING";
-  else if (anyPublished) status = "PARTIAL";
-  else status = "FAILED";
+    let status: Post["status"];
+    if (allPublished) status = "PUBLISHED";
+    else if (anyPending) status = waiting ? "SCHEDULED" : "PUBLISHING";
+    else if (anyPublished) status = "PARTIAL";
+    else status = "FAILED";
 
-  // updateMany: the post may have been deleted since its targets were read.
-  await prisma.post.updateMany({ where: { id: postId }, data: { status } });
+    // updateMany: the post may have been deleted since it was read.
+    const { count } = await prisma.post.updateMany({
+      where: { id: postId, updatedAt: post.updatedAt },
+      data: { status },
+    });
+    if (count > 0) return;
+  }
 }
 
 /** Publish a single post immediately ("Post now"). */
@@ -434,22 +451,21 @@ export async function publishPostNow(postId: string): Promise<void> {
   if (await isPublishingPaused()) throw new ApiError(503, PAUSED_MESSAGE);
   // Never bypass the approval gate - otherwise the post flips to PUBLISHING but
   // publishDueTargets skips it, leaving it stuck with no recovery in the UI.
-  const post = await prisma.post.findUnique({
-    where: { id: postId },
-    select: { approval: true },
-  });
-  const stale = (await postsHeldForApproval([postId])).has(postId);
-  if (post && (post.approval !== "APPROVED" || stale)) {
+  // Checked in the write itself: the approval may be taken back meanwhile.
+  const held = (await postsHeldForApproval([postId])).get(postId) === "approval";
+  const { count } = held
+    ? { count: 0 }
+    : await prisma.post.updateMany({
+        where: { id: postId, approval: "APPROVED" },
+        data: { status: "PUBLISHING", scheduledAt: new Date() },
+      });
+  if (count === 0) {
     throw new ApiError(
       409,
       "This post is awaiting approval - approve it before publishing.",
     );
   }
 
-  await prisma.post.update({
-    where: { id: postId },
-    data: { status: "PUBLISHING", scheduledAt: new Date() },
-  });
   // Reset attempts so previously-FAILED targets actually re-enter the due set.
   await prisma.postTarget.updateMany({
     where: { postId, status: { in: ["SCHEDULED", "FAILED"] } },

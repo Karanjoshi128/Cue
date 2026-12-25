@@ -9,9 +9,12 @@ Cue requests one sensitive scope:
   `profile`, which are non-sensitive)
 
 > **Since first comments (branch `feat/first-comment`), Cue also requests
-> `https://www.googleapis.com/auth/youtube.force-ssl`.** It is used only for
-> `commentThreads.insert`, to post the first comment the user wrote under the
-> video Cue just uploaded for them. It is a second sensitive scope, not covered
+> `https://www.googleapis.com/auth/youtube.force-ssl`, but only when the user
+> clicks "Allow comments" (or reconnects a channel that already has it).** It is used for the first comment
+> (`commentThreads.insert`), the Reply Desk (`commentThreads.list`,
+> `comments.insert`, `channels.list`, `videos.list`) and to check that a video
+> has finished processing before its thumbnail is set. The three comment
+> methods accept no narrower scope. It is a second sensitive scope, not covered
 > by the `youtube.upload` verification, so any verification submission must
 > declare it, justify it and show it in the demo video. The texts in §3.2 and
 > §4 predate it (they say Cue doesn't use force-ssl): update them before
@@ -37,7 +40,7 @@ There are **two independent processes**. Do them in this order.
 | Branding verification | **Verified 13 Oct 2026** (app name Cue, wordmark logo `cue-app-icon-wordmark-1024.png` uploaded, trycue.space verified in Search Console under the project owner's account, developer contacts ytkaranbusiness006@gmail.com + karan@trycue.space). **Published** the same day: the consent screen now shows "Cue". |
 | OAuth clients in the project | Only `cue-web` since 14 Oct 2026. youtubechannel1's tools moved to their own project **yt-tools-511605** (number 796517867282, Desktop client `796517867282-gfveb…`, In production, unverified); old `Desktop client 1` deleted. |
 | Data access | **Verified 16 Oct 2026** (Google email "OAuth Verification Request Acknowledgement", approved for `.../auth/youtube.upload`). Submitted 14 Oct with justification §3.2 and demo https://youtu.be/dZuFv-WN87w. **Any change to the consent screen (branding, logo, links, scopes) needs a new verification**, so don't edit it casually; adding a scope (e.g. youtube.readonly for analytics) means a new review. |
-| Comment scope (`youtube.force-ssl`) | **Submitted 9 Dec 2026, under review.** Demo https://youtu.be/csvZWvk9Ppg (first comment, Reply Desk read + reply, disconnect). Until approved it stays opt-in (`&comments=1`). |
+| Comment scope (`youtube.force-ssl`) | **Submitted 9 Dec 2026; Google asked for more on 11 Dec, full reply due 31 Dec.** It wants a new demo video (the first one, https://youtu.be/csvZWvk9Ppg, hid part of the consent screen: every permission has to be expanded and readable), why a narrower scope can't do the job, test access, and how the API and the AI connector treat YouTube. Our public statements are the homepage FAQ "Can an AI assistant or the API post for me?" and "YouTube API Services" in the privacy policy. Keep both true. Our reply also says Cue sends no YouTube data to an AI model, which holds while the AI helpers are off (no `ANTHROPIC_API_KEY`): with them on, the Reply Desk sends comments to Claude, so leave YouTube out of it or tell Google first. Until approved the scope stays opt-in (`&comments=1`). |
 | Quota extension | **Next step.** Not requested. 10,000 units/day is about 6 uploads/day across all clients (HiBeRNaTe alone uses 2). Apply via §4 once real usage approaches the ceiling. |
 
 ---

@@ -29,6 +29,8 @@ import {
 } from "@/components/approval-share";
 import { POST_FILTERS, type PostFilter } from "@/lib/post-filters";
 import { ApproveAll, type WaitingList } from "@/components/approve-all";
+import { ReviewDetails } from "@/components/post-review";
+import type { PostReview } from "@/lib/approvals";
 import { zoned } from "@/lib/timezone";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -84,6 +86,8 @@ interface PostLite {
   approval: ApprovalStatus;
   createdVia: string;
   requiresApproval: boolean;
+  /** What the approver has to see; null when there's nothing to approve. */
+  review: PostReview | null;
   approvalLinks: ApprovalLinkLite[];
   lastDecision: ApprovalDecisionLite | null;
   scheduledAt: string | null;
@@ -332,14 +336,16 @@ export function QueueList({
 
   // The actions revalidate /queue, so their response carries the fresh list:
   // no router.refresh() (a second round trip) after them.
-  function onApproval(id: string, approval: ApprovalStatus, ok: string) {
+  function onApproval(id: string, approval: ApprovalStatus, ok: string, hash?: string) {
     startTransition(async () => {
       applyOptimistic({ kind: "approval", id, approval });
       try {
-        await setApproval(id, approval);
+        unwrap(await setApproval(id, approval, hash));
         toast.success(ok);
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Failed");
+        // Refused: most likely the post changed, so show how it is now.
+        router.refresh();
       }
     });
   }
@@ -594,16 +600,20 @@ export function QueueList({
                         )}
                       </div>
 
-                      <p className="mt-3 line-clamp-4 text-[0.9375rem] leading-relaxed wrap-break-word whitespace-pre-wrap">
-                        {post.body}
-                      </p>
+                      {post.review ? (
+                        <ReviewDetails review={post.review} />
+                      ) : (
+                        <p className="mt-3 line-clamp-4 text-[0.9375rem] leading-relaxed wrap-break-word whitespace-pre-wrap">
+                          {post.body}
+                        </p>
+                      )}
                       <ApprovalDecisionNote decision={post.lastDecision} />
 
                       <div className="mt-4 flex flex-wrap items-center gap-2">
-                        {post.targets.map((tg) => (
+                        {post.targets.map((tg, i) => (
                           <span
                             key={tg.id}
-                            className="bg-background flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs shadow-[0_0_0_1px_var(--border)]"
+                            className="bg-background flex h-7 max-w-full items-center gap-1.5 rounded-lg px-2 text-xs shadow-[0_0_0_1px_var(--border)]"
                             title={tg.error ?? tg.status.toLowerCase()}
                           >
                             <PlatformIcon platform={tg.platform} brand className="size-3.5" />
@@ -618,9 +628,15 @@ export function QueueList({
                                 View <ArrowUpRight className="size-3" />
                               </a>
                             ) : (
-                              <span className="text-muted-foreground">
+                              <span className="text-muted-foreground truncate">
                                 {PLATFORM_META[tg.platform].label}
+                                {/* Same order as targets: both come from one read. */}
+                                {post.review && ` · ${post.review.accounts[i]?.displayName}`}
                               </span>
+                            )}
+                            {/* On its own, so a long channel name never cuts it off. */}
+                            {post.review && tg.platform === "YOUTUBE" && (
+                              <span className="text-muted-foreground shrink-0">· {post.review.youtubePrivacy}</span>
                             )}
                           </span>
                         ))}
@@ -648,10 +664,10 @@ export function QueueList({
                           <Button
                             size="sm"
                             variant="ghost"
-                            disabled={pending}
+                            disabled={pending || !post.review}
                             className="text-live-ink"
                             onClick={() =>
-                              onApproval(post.id, "APPROVED", "Approved")
+                              onApproval(post.id, "APPROVED", "Approved", post.review?.hash)
                             }
                           >
                             <Check /> Approve

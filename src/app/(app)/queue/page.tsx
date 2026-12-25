@@ -1,6 +1,6 @@
 import { optInFeatureOn } from "@/lib/plans";
 import { getPosts, getWorkspace } from "@/lib/data";
-import { approvalActivity, waitingForApproval } from "@/lib/approvals";
+import { approvalActivity, reviewOf, waitingForApproval } from "@/lib/approvals";
 import { getScopeClientId } from "@/lib/client-scope";
 import { getCurrentUser } from "@/lib/auth";
 import { POST_FILTERS, type PostFilter } from "@/lib/post-filters";
@@ -44,6 +44,9 @@ export default async function QueuePage({
     approval: p.approval,
     createdVia: p.createdVia,
     requiresApproval: p.requiresApproval,
+    // Everything the approver has to see, while the card offers Approve.
+    review:
+      p.approval !== "APPROVED" && (p.status === "DRAFT" || p.status === "SCHEDULED") ? reviewOf(p) : null,
     approvalLinks: activity.links
       .filter((l) => l.postId === p.id)
       .map((l) => ({

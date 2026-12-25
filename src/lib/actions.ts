@@ -755,9 +755,12 @@ export async function updatePost(
   if (existing.status !== "DRAFT" && existing.status !== "SCHEDULED") {
     throw new ApiError(409, "Only drafts and scheduled posts can be edited.");
   }
-  // The post stays SCHEDULED while a run uploads it. Replacing its targets
-  // then would publish it a second time once the edit is saved.
-  if (await isBeingPublished(existing.id)) {
+  // The post stays SCHEDULED until a run is done with all its accounts.
+  // Replacing its targets before that would publish it a second time.
+  const started = await prisma.postTarget.count({
+    where: { postId: existing.id, status: { in: ["PROCESSING", "PUBLISHED"] } },
+  });
+  if (started > 0) {
     throw new ApiError(409, "This post is being published right now and can't be edited.");
   }
 
@@ -965,25 +968,34 @@ export async function duplicatePost(
 // Approval + comments
 // ---------------------------------------------------------------------------
 
+/** The fingerprint of what the person was shown (reviewOf). */
+const shownHash = z.string("Reload the Queue and try again.").regex(/^[0-9a-f]{64}$/, "Reload the Queue and try again.");
+
 export async function setApproval(
   postId: string,
   approval: "PENDING" | "APPROVED" | "CHANGES_REQUESTED",
-) {
-  const user = await requireUser();
-  // Recorded with who decided and the exact content they approved; the
-  // lookup inside is workspace-scoped, so no cross-tenant writes.
-  await decideInApp(
-    user,
-    idSchema.parse(postId),
-    z.enum(["PENDING", "APPROVED", "CHANGES_REQUESTED"]).parse(approval),
-  );
-  revalidatePath("/queue");
-  revalidatePath("/calendar");
+  /** Needed to approve: an approval covers exactly what the person saw. */
+  hash?: string,
+): Promise<ActionResult> {
+  return toResult(async () => {
+    const user = await requireUser();
+    const decision = z.enum(["PENDING", "APPROVED", "CHANGES_REQUESTED"]).parse(approval);
+    // Recorded with who decided and the exact content they approved; the
+    // lookup inside is workspace-scoped, so no cross-tenant writes.
+    await decideInApp(
+      user,
+      idSchema.parse(postId),
+      decision,
+      decision === "APPROVED" ? shownHash.parse(hash) : undefined,
+    );
+    revalidatePath("/queue");
+    revalidatePath("/calendar");
+  });
 }
 
 const waitingItems = z.array(z.object({
   id: idSchema,
-  hash: z.string().regex(/^[0-9a-f]{64}$/),
+  hash: shownHash,
   scheduledAt: z.date(),
   sentTo: z.array(z.string().max(254)).max(20),
 })).min(1).max(BULK_APPROVE_MAX);

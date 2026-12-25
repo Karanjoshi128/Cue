@@ -373,7 +373,7 @@ export function YoutubeRuleSwitch({ userId, email, exempt }: { userId: string; e
   return (
     <label
       className="flex cursor-pointer items-center gap-2 text-xs whitespace-nowrap"
-      title="On: this person's API key and AI connector can schedule YouTube posts without approval, and see YouTube channel names and links."
+      title="On: this person's API key and AI connector can schedule YouTube posts without approval, and see YouTube channel names and links. Turning it off sends the ones still waiting for approval."
     >
       <Switch
         size="sm"

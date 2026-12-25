@@ -186,7 +186,7 @@ export const approvalsAndNotes: HelpGuide = {
         { text: "Open **Queue** and find the post." },
         { text: "Click **Send for approval**. It now shows **In review**, and it won't publish.", shot: {"id": "queue-approval", "path": "/queue", "alt": "A post in the queue marked In review, with Approve and Request changes buttons.", "crop": {"css": "li.bg-card:has-text('commercial lease')"}, "highlight": [{"role": "button", "name": "Approve"}]} },
         {
-          text: "The reviewer clicks **Approve** to let it go out at its time, or **Request changes** to send it back.",
+          text: "The post shows everything that will go out: title, text, files, first comment and, for YouTube, the visibility. The reviewer clicks **Approve** to let it go out at its time, or **Request changes** to send it back.",
         },
         {
           text: "After changes are made, anyone can click **Approve**.",
@@ -196,7 +196,7 @@ export const approvalsAndNotes: HelpGuide = {
         "Posts **In review** or with **Changes requested** never publish, even at their scheduled time, and **Post now** and **Retry** are blocked. Remember to approve them.",
       ],
       points: [
-        "New posts start as approved. Review only starts when someone clicks **Send for approval**.",
+        "A new post set to **Publish directly** starts as approved, and review starts when someone clicks **Send for approval**. One set to **Approve first** starts **In review**, and so does every YouTube post made through the API or by an AI assistant.",
         "Any member can approve, including the post's author.",
         "Posts waiting for approval are listed under **Needs attention** in the queue and on the dashboard.",
       ],

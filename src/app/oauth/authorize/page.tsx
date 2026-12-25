@@ -8,6 +8,7 @@ import { featureAvailable, hasFeature } from "@/lib/plans";
 import { AUTHORIZE_PATH } from "@/lib/connector/config";
 import { checkAuthorizeRequest, hostOf } from "@/lib/connector/oauth";
 import { requestOrigin } from "@/lib/connector/origin";
+import { hidesYoutubeData } from "@/lib/approvals";
 import { answerAuthorization } from "@/lib/connector/actions";
 import { AuthShell } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
@@ -113,7 +114,7 @@ export default async function AuthorizePage({
     "See your clients, their connected accounts and their posts",
     "Write drafts and schedule posts, and publish when you ask it to",
     "Delete drafts and scheduled posts",
-    ...(desk ? ["Read comments waiting for a reply, and reply as the client"] : []),
+    ...(desk ? ["Read Instagram comments waiting for a reply, and reply as the client"] : []),
   ];
 
   return (
@@ -146,8 +147,10 @@ export default async function AuthorizePage({
         ))}
       </ul>
       <p className="text-muted-foreground mt-5 text-xs leading-relaxed">
-        It can&apos;t change your team, billing or connected social accounts. Disconnect it any
-        time in Settings.
+        It can&apos;t change your team, billing or connected social accounts.
+        {hidesYoutubeData(user) &&
+          " On YouTube it can't upload, publish or reply, and it can't see your channel, its videos or their comments. A YouTube post it writes waits in Cue until a person approves it."}{" "}
+        Disconnect it any time in Settings.
       </p>
       {local && (
         <p className="bg-standby/10 text-standby-ink mt-5 flex gap-2.5 rounded-xl p-3 text-xs leading-relaxed">

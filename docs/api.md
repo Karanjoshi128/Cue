@@ -226,7 +226,9 @@ It also accepts the composer's LinkedIn-only fields, `link`, `poll` and
   least **300 s**. The response reports where publishing landed: `PUBLISHED` on
   success. If the first attempt failed and a retry is queued, you get
   `PUBLISHING`, and the sweep retries it (up to 3 attempts total). Poll
-  `GET /posts/:id` to see the outcome.
+  `GET /posts/:id` to see the outcome. A post that includes YouTube doesn't
+  publish in the request: it
+  [waits for approval](#youtube-posts-wait-for-approval).
 
 `status` is one of `DRAFT`, `SCHEDULED`, `PUBLISHING`, `PUBLISHED`,
 `PARTIAL` (some targets published, some failed), `FAILED`.
@@ -247,7 +249,7 @@ It also accepts the composer's LinkedIn-only fields, `link`, `poll` and
   should stay on top.
 - Up to **3 attempts**, on later sweeps. A failed comment **never changes the
   post's or the target's status**: the post stays `PUBLISHED`, and the
-  target's `commentError` says what went wrong.
+  target's `commentError` says what went wrong (on YouTube, only to look in Cue).
 - **Connect the account with comments on, once.** Comments need a permission
   that a normal connect doesn't ask for: YouTube `youtube.force-ssl` and
   Instagram `instagram_business_manage_comments`. Asking for them by default
@@ -257,8 +259,9 @@ It also accepts the composer's LinkedIn-only fields, `link`, `poll` and
   `/api/oauth/youtube/start?clientId=<client id>&comments=1` (and the same
   with `instagram` in place of `youtube`). The client id comes from
   `GET /clients`. That reconnects the account with the extra permission.
-  Until then its comments fail, with a `commentError` that starts
-  `Reconnect this account to allow comments:`.
+  Until then its comments fail, and the post in Cue says
+  `Reconnect this account to allow comments:`. So does `commentError` on an
+  Instagram target.
 - On YouTube, each comment costs 50 units of the daily API quota (see
   [Limits](#retention)).
 
@@ -282,11 +285,11 @@ curl -s "$CUE/posts/$POST_ID" -H "Authorization: Bearer $CUE_KEY"
       "id": "cmj...",
       "platform": "YOUTUBE",
       "status": "PUBLISHED",
-      "permalink": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-      "externalPostId": "dQw4w9WgXcQ",
+      "permalink": null,
+      "externalPostId": null,
       "error": null,
       "publishedAt": "2026-10-01T13:02:11.000Z",
-      "commentId": "UgzM3c...",
+      "commentId": null,
       "commentError": null,
       "commentedAt": "2026-10-01T13:05:04.000Z"
     }
@@ -297,8 +300,11 @@ curl -s "$CUE/posts/$POST_ID" -H "Authorization: Bearer $CUE_KEY"
 Target `status` is `SCHEDULED`, `PROCESSING` (uploading now), `PUBLISHED` or
 `FAILED`. On failure, `error` holds the platform's message. Timestamps are UTC.
 
+On a YouTube target, `permalink`, `externalPostId` and `commentId` are always
+`null`, and `error` and `commentError` only say to look in Cue.
+
 `firstComment` is `null` when the post has none. On each target, `commentId`
-(YouTube's comment thread id, or Instagram's comment id) and `commentedAt` are
+(Instagram's comment id) and `commentedAt` are
 set once the [first comment](#first-comment) is posted, and `commentError`
 holds the last failed attempt's message. All three stay `null` until then, and
 always on LinkedIn targets. The post's `status` doesn't wait for the comment.
@@ -342,8 +348,10 @@ what's published. So, through this API:
   It publishes only after a person approves it in Cue (Queue → Approve) or through an approval link sent from Cue (Queue →
   Share for approval). `action: "now"` makes it due immediately; it goes out on
   the first publishing run after the approval.
-- The approval covers the exact content. If the post is edited afterwards, it
-  goes back to `PENDING`.
+- The approval covers the exact content, files included. If the post is edited
+  afterwards, it goes back to `PENDING`.
+- Upload each file before you create the post. If a file is uploaded again after
+  that, nobody can approve the post until someone opens it in Cue and saves it.
 - YouTube channel names aren't returned (`displayName` is `"YouTube channel"`),
   and a YouTube target's `permalink`, `externalPostId`, `commentId` and YouTube
   error text are left out of `GET /posts/:id`.
@@ -409,11 +417,12 @@ POST=$(curl -sf -X POST "$CUE/posts" \
   -H "Idempotency-Key: $IDEM" -d "$BODY")
 ID=$(jq -r .id <<<"$POST")
 
-# 4. Poll until it settles
+# 4. Approve it in Cue (Queue -> Approve): a YouTube post waits for a person.
+#    Then poll until it settles.
 while :; do
   S=$(curl -sf "$CUE/posts/$ID" -H "Authorization: Bearer $CUE_KEY")
   case "$(jq -r .status <<<"$S")" in
-    PUBLISHED) jq -r '.targets[0].permalink' <<<"$S"; break ;;
+    PUBLISHED) echo "Published. The video link is in Cue."; break ;;
     FAILED|PARTIAL) jq '.targets' <<<"$S"; exit 1 ;;
     *) sleep 60 ;;
   esac

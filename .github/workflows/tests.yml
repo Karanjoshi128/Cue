@@ -17,10 +17,11 @@ concurrency:
   group: tests-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+# A fixed Ubuntu, not "latest": a new image must not be able to stop a deploy.
 jobs:
   code:
     name: Lint and types
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,7 +33,7 @@ jobs:
 
   suites:
     name: Test suites
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres: &postgres
@@ -57,7 +58,7 @@ jobs:
 
   browser:
     name: Production build and browser
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       PLAYWRIGHT: "1.58.0"

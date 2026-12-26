@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { safeNext } from "@/lib/safe-next";
@@ -14,7 +15,15 @@ export async function GET(req: NextRequest) {
   }
   if (isSupabaseConfigured()) {
     const supabase = await createClient();
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      // The sign-in service didn't answer, so the session lives on there and
+      // the library kept its cookies. Whoever signs out still has to end up
+      // signed out in this browser.
+      console.error("[logout] signed out in this browser only:", error.message);
+      const jar = await cookies();
+      for (const { name } of jar.getAll()) if (name.startsWith("sb-")) jar.delete(name);
+    }
   }
   // ?next= lets the invite page send a wrong-account visitor back to sign in.
   const next = safeNext(req.nextUrl.searchParams.get("next")) ?? "/login";

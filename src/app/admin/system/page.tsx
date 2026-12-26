@@ -114,7 +114,7 @@ export default async function AdminSystemPage() {
 
       <Panel
         title="Background jobs"
-        description="A job is late after three missed runs, the nightly backup after 26 hours. The platform admins get an email when one stops."
+        description="A job is late after three missed runs (the backup: 26 hours). Then the admins get an email."
         actions={problems ? <Pill tone="bad">{problems} need a look</Pill> : <Pill tone="good">All running</Pill>}
         flush
       >

@@ -46,7 +46,7 @@ interface Mail {
 }
 /** What the two programs export; they are plain JavaScript. `on` is the world around them. */
 interface State {
-  problems: Record<string, unknown>;
+  problems: Record<string, { seen: number; told: boolean }>;
 }
 interface Watcher {
   NOTHING_YET: State;
@@ -96,7 +96,10 @@ async function main() {
         site: "https://trycue.space",
         run: async () => units.map((u) => server.stopped[u] ?? "active").join("\n") + "\n",
         lookup: async () => ({ address: server.address, family: 4 }),
-        statfs: async (disk: string) => ({ blocks: 1000, bavail: Math.round(1000 * (1 - server.used[disk])) }),
+        statfs: async (disk: string) => {
+          if (!(disk in server.used)) throw new Error("ENOENT");
+          return { blocks: 1000, bavail: Math.round(1000 * (1 - server.used[disk])) };
+        },
         load: async () => structuredClone(server.state),
         // Through JSON, as on the server.
         save: async (state: State) => {
@@ -199,6 +202,7 @@ async function main() {
   check("one that keeps crashing isn't", (await alone((x) => (x.stopped["cue-auth"] = "activating"))) === "Cue alert: Sign-in server (cue-auth) stopped (activating)");
   check("no answer at all", (await alone((x) => (x.app = "ECONNREFUSED"))) === "Cue alert: Cue doesn't answer");
   check("the system disk at 84% is fine, at 86% it isn't", (await alone((x) => (x.used["/"] = 0.84))) === "" && (await alone((x) => (x.used["/"] = 0.86))) === "Cue alert: System disk 86% full");
+  check("a disk that can't be read isn't called full", (await alone((x) => void delete x.used["/srv/garage"])) === "");
   // As big as the real one. From this moment on no upload fills it any further.
   const cueLeavesIt = 1 - (15 * 1024 ** 3) / (97.87 * 1024 ** 3);
   check("the media disk is told before Cue stops using it", (await alone((x) => (x.used["/srv/garage"] = 0.79))) === "" && (await alone((x) => (x.used["/srv/garage"] = cueLeavesIt - 0.01))) === "Cue alert: Media disk 83% full");
@@ -303,6 +307,16 @@ async function main() {
   await s.checks(2);
   s.app = 200;
   check("a quiet day later it's as quick as ever", (await s.checks(3)).map((m) => m.subject).join() === "Cue: works again (Cue)");
+
+  s = newServer();
+  let quiet: Mail[] = [];
+  for (const fine of [3, 12, 48, 192, 288]) {
+    s.app = 502;
+    await s.checks(2);
+    s.app = 200;
+    quiet = await s.checks(fine);
+  }
+  check("one that kept coming back: a whole quiet day is enough to say that it works again", quiet.at(-1)?.subject === "Cue: works again (Cue)" && !Object.keys(s.state.problems).length, quiet.map((m) => m.subject));
 
   s = newServer();
   for (let i = 0; i < 120; i++) {
@@ -483,8 +497,10 @@ async function main() {
   // A folder that isn't one can't be written to.
   said = [program(15, { lib: "asked" }), program(20, { lib: "asked" }), program(60, { lib: "asked" })];
   check("the disk is full: memory is enough, and nothing is sent twice", said[1].endsWith("nothing to send") && sent().length === 2 && sent()[1].startsWith("Cue alert: the server was off for 40 minutes"), [said, sent()]);
+  check("the newer of the two counts", program(65).endsWith("nothing to send") && sent().length === 2, sent());
+  const before = kept("lib").problems.app;
   rmSync(at("run", "state.json"));
-  check("after a restart it goes on from the disk", program(15).endsWith("nothing to send") && sent().length === 2, sent());
+  check("after a restart it goes on from the disk", program(70).endsWith("nothing to send") && before.told && kept("run").problems.app.seen === before.seen + 1, [before, kept("run")]);
   writeFileSync(at("lib", "state.json"), "{}");
   writeFileSync(at("run", "state.json"), '{"checkedAt":');
   said = [program(100), program(105)];

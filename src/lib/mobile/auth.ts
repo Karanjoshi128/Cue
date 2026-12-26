@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { after } from "next/server";
 import { z } from "zod";
 import { isPlatformAdminEmail } from "@/lib/platform-admin";
 import { prisma } from "@/lib/prisma";
 import { clientIp, takeLimit } from "@/lib/rate-limit";
-import { isSupabaseConfigured } from "@/lib/supabase/server";
+import { authFetch, isSupabaseConfigured } from "@/lib/supabase/server";
 import { MobileError, readJson, unauthorized } from "./http";
 
 const DAY = 24 * 60 * 60_000;
@@ -107,6 +107,8 @@ function supabaseAuth() {
   // The mobile app owns its bearer session, so OTP must never set web cookies.
   return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    // Longer than on the web: the answer comes after the email has been sent.
+    global: { fetch: authFetch(15_000) },
   }).auth;
 }
 
@@ -132,6 +134,9 @@ export async function verifyCode(email: string, code: string): Promise<boolean> 
   if (!isPlatformAdminEmail(email)) return false;
   if (!isSupabaseConfigured()) return process.env.NODE_ENV !== "production" && code === "000000";
   const { data, error } = await supabaseAuth().verifyOtp({ email, token: code, type: "email" });
+  if (isAuthRetryableFetchError(error)) {
+    throw new MobileError(503, "unavailable", "We can't reach the sign-in service. Try again in a minute.");
+  }
   return !error && data.user?.email?.toLowerCase() === email && isPlatformAdminEmail(email);
 }
 

@@ -3,6 +3,7 @@ import { postsHeldForApproval } from "@/lib/approvals";
 import { publishingOptions, instagramUserTagSchema } from "@/lib/publishing-options";
 import { applyPublishingEnhancements } from "@/lib/publishing-enhancements";
 import { COMMENT_PLATFORMS, getAdapter } from "@/lib/platforms";
+import { failureText } from "@/lib/platforms/failure";
 import { ensureFreshAccessToken } from "@/lib/tokens";
 import { isPublishingPaused, PAUSED_MESSAGE } from "@/lib/platform-settings";
 import { ApiError } from "@/lib/api";
@@ -20,9 +21,11 @@ export const MAX_ATTEMPTS = 3;
 // pick it up again, because only SCHEDULED targets are claimed.
 const STALE_PROCESSING_MS = 20 * 60 * 1000;
 
-// Stop claiming new targets once a run has used this much of its time, so the
-// one in hand can finish and record its result before the function is killed.
+// A run publishes for this long, so the target in hand can still record its
+// result before the function is killed. It claims no new target towards the end:
+// with a few seconds left a post can only fail, and that costs it one of its tries.
 const RUN_BUDGET_MS = 200 * 1000;
+const CLAIM_UNTIL_MS = RUN_BUDGET_MS - 30 * 1000;
 
 export const MAX_COMMENT_ATTEMPTS = 3;
 
@@ -134,7 +137,7 @@ export async function publishDueTargets(
   for (const target of due) {
     if (held.get(target.postId) === "approval") continue;
     // Out of time: leave the rest SCHEDULED for the next run.
-    if (Date.now() - startedAt > RUN_BUDGET_MS) break;
+    if (Date.now() - startedAt > CLAIM_UNTIL_MS) break;
 
     // Claim the target (optimistic lock on status, and on the post as this run
     // read it: it may have been moved or sent back for review meanwhile).
@@ -207,7 +210,7 @@ export async function publishDueTargets(
 
       published++;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = failureText(err);
       console.error(`[publish] target ${target.id} (${target.platform}): ${message}`);
       // Back to SCHEDULED for retry unless we've exhausted attempts. Nothing
       // here may throw: one target's trouble must not end the run for every
@@ -322,7 +325,7 @@ export async function postFirstComments(
         text,
       }));
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = failureText(err);
       console.error(
         `[publish] comment on target ${target.id} (${target.platform}): ${message}`,
       );

@@ -131,7 +131,7 @@ export function ApprovalShareButton({
               <p className="mb-2 font-medium">
                 {created.emailed
                   ? `Emailed to ${created.email}. To share it another way, copy this link; it asks them for a code.`
-                  : `Link for ${created.email}. Email isn't set up, so send it yourself; it asks them for a code.`}
+                  : `Link for ${created.email}. The email may not have gone out, so send it yourself; it asks them for a code.`}
               </p>
               <div className="flex min-w-0 items-center gap-2">
                 <code className="bg-background min-w-0 flex-1 truncate rounded-md border px-2 py-1 text-xs">{created.link}</code>

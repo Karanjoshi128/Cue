@@ -199,7 +199,7 @@ export async function assertWorkspaceMedia(
  * What Cue's storage says about a file, or null: not in Cue's storage, or not
  * uploaded (or gone). Throws when storage doesn't answer.
  */
-async function headCueFile(url: string, abortSignal?: AbortSignal) {
+async function headCueFile(url: string, abortSignal: AbortSignal) {
   const loc = cueMediaLocation(url);
   const cue = loc && cueStorage(loc.store);
   if (!cue) return null;
@@ -241,17 +241,19 @@ export async function anyFileReplaced(
 /**
  * The real size of each media item stored in Cue's own storage, read from the
  * store rather than taken from the caller, since it counts toward the plan.
- * Items elsewhere (a workspace's own bucket) keep what they were given.
+ * Items elsewhere (a workspace's own bucket) keep what they were given. When
+ * storage doesn't answer, the post is saved without its files' sizes.
  */
 export async function measureMedia<T extends { url: string; sizeBytes?: number }>(
   items: T[] | undefined,
 ): Promise<T[] | undefined> {
   if (!items?.length) return items;
+  const signal = AbortSignal.timeout(10_000);
   return Promise.all(
     items.map(async (m) => {
       if (!cueMediaLocation(m.url)) return m;
       // Nothing there (or a store this server doesn't have): nothing to count.
-      return { ...m, sizeBytes: (await headCueFile(m.url).catch(() => null))?.ContentLength ?? undefined };
+      return { ...m, sizeBytes: (await headCueFile(m.url, signal).catch(() => null))?.ContentLength ?? undefined };
     }),
   );
 }
@@ -264,9 +266,8 @@ export async function measureMedia<T extends { url: string; sizeBytes?: number }
  * Media URLs come from the caller (the token API accepts any), so two posts
  * can share a file, and a crafted post must never delete a file another post
  * or workspace still uses: a file goes only when no remaining row points at
- * it. Files in a workspace's own bucket are left to that workspace. Best
- * effort, like the admin workspace delete: a stray object is harmless, a
- * failed action is not.
+ * it. Files in a workspace's own bucket are left to that workspace. Never
+ * fails the action it belongs to: the log names the files that may be left.
  */
 export async function removeUnusedMedia(urls: string[]): Promise<void> {
   // Each file's store, by key (keys are unique across Cue's stores).
@@ -297,7 +298,9 @@ export async function removeUnusedMedia(urls: string[]): Promise<void> {
         console.error(`[media] cleanup: no ${store} store on this server, ${unused.length} file(s) left`);
         continue;
       }
-      await deleteObjects(target, unused);
+      await deleteObjects(target, unused).catch((e) =>
+        console.error(`[media] cleanup failed, some of these files may be left in the ${store} store: ${unused.join(" ")}`, e),
+      );
     }
   } catch (e) {
     console.error("[media] cleanup failed:", e);

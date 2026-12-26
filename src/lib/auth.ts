@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { isPlatformAdminEmail, readViewAsCookie } from "@/lib/platform-admin";
@@ -21,6 +22,8 @@ export interface AuthState {
   email: string | null;
   /** Authenticated but in no workspace (yet, or any more) → the onboarding screen. */
   needsOnboarding: boolean;
+  /** The sign-in service doesn't answer, so nobody can say who this is. They keep their session. */
+  unreachable?: boolean;
   /** Signed in, but locked out by a ban or a suspended workspace. */
   blocked?: { kind: "banned" | "suspended"; reason: string | null };
   /**
@@ -63,7 +66,10 @@ export const getAuth = cache(async (): Promise<AuthState> => {
     // Verifies the session token locally against the project's signing key,
     // instead of asking Supabase's Auth server on every render and prefetch
     // (which ran into its rate limit). src/proxy.ts keeps the token fresh.
-    const { data } = await supabase.auth.getClaims();
+    const { data, error } = await supabase.auth.getClaims();
+    if (isAuthRetryableFetchError(error)) {
+      return { user: null, email: null, needsOnboarding: false, unreachable: true };
+    }
     const claimed = data?.claims.email;
     // Normalize to lowercase so invited rows (stored lowercased) always match.
     email = typeof claimed === "string" && claimed ? claimed.toLowerCase() : null;
@@ -190,6 +196,12 @@ export async function getCurrentUser(): Promise<User | null> {
   return (await getAuth()).user;
 }
 
+/** Why there is no user. */
+const notSignedIn = (auth: AuthState) =>
+  auth.unreachable
+    ? new ApiError(503, "Cue can't check your sign-in right now. You're still signed in, so try again in a minute.")
+    : new Error("UNAUTHENTICATED");
+
 const READ_ONLY_MESSAGE =
   "You're viewing this workspace read-only as Cue support. Exit view mode to make changes.";
 
@@ -200,7 +212,7 @@ const READ_ONLY_MESSAGE =
  */
 export async function requireUser(): Promise<User> {
   const auth = await getAuth();
-  if (!auth.user) throw new Error("UNAUTHENTICATED");
+  if (!auth.user) throw notSignedIn(auth);
   if (auth.viewAs && (await isActionRequest())) {
     throw new ApiError(403, READ_ONLY_MESSAGE);
   }
@@ -227,7 +239,7 @@ async function isActionRequest(): Promise<boolean> {
  */
 export async function requireWritableUser(): Promise<User> {
   const auth = await getAuth();
-  if (!auth.user) throw new Error("UNAUTHENTICATED");
+  if (!auth.user) throw notSignedIn(auth);
   if (auth.viewAs) throw new ApiError(403, READ_ONLY_MESSAGE);
   return auth.user;
 }

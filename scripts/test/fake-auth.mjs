@@ -5,6 +5,8 @@
 // session several times at once. Every code is SIGN_IN_CODE; nothing is sent.
 // TOO_MANY_CODE gets the answer to someone who has tried too many, and the
 // addresses in NO_CODE_FOR the answers to someone who can't have a code now.
+// It fails when CANT_SIGN_OUT signs out, and once DOWN_FOR has signed in it no
+// longer answers about them: their token is one that Cue has to ask about.
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 
 export const SIGN_IN_CODE = "424242";
@@ -15,6 +17,8 @@ const NO_CODE_FOR = {
   "busy-hour@example.com": [429, "over_email_send_rate_limit", "email rate limit exceeded"],
   "mail-is-down@example.com": [500, "unexpected_failure", "Error sending magic link email"],
 };
+const CANT_SIGN_OUT = "cant-sign-out@example.com";
+const DOWN_FOR = "server-is-down@example.com";
 const LIFE_S = 3600;
 const REUSE_S = 10; // GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL on the server
 
@@ -28,7 +32,8 @@ export function createFakeAuth(origin) {
 
   const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   function accessToken({ user, id, signedInAt }, now) {
-    const body = `${part({ alg: "ES256", typ: "JWT", kid })}.${part({
+    const alg = user.email === DOWN_FOR ? "HS256" : "ES256";
+    const body = `${part({ alg, typ: "JWT", kid })}.${part({
       iss: `${origin}/auth/v1`, sub: user.id, aud: "authenticated", role: "authenticated", email: user.email,
       iat: now, exp: now + LIFE_S, session_id: id, aal: "aal1", amr: [{ method: "otp", timestamp: signedInAt }],
       app_metadata: user.app_metadata, user_metadata: {}, is_anonymous: false,
@@ -88,7 +93,11 @@ export function createFakeAuth(origin) {
       token.usedAt ??= Date.now();
       return send(200, open(token.session, used));
     }
-    if (route === "POST /logout") return send(204);
+    if (route === "GET /user") return send(503, {});
+    if (route === "POST /logout") {
+      const { email } = JSON.parse(Buffer.from(req.headers.authorization.split(".")[1], "base64url"));
+      return email === CANT_SIGN_OUT ? send(503, {}) : send(204);
+    }
     return refuse(404, "not_found", `The stand-in sign-in server doesn't know ${route}`);
   };
 }

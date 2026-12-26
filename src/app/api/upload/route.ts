@@ -3,7 +3,7 @@ import { requireWritableUser } from "@/lib/auth";
 import { limitProblem } from "@/lib/plans";
 import { getWorkspaceStorage, putObject } from "@/lib/storage";
 import { uploadType } from "@/lib/media";
-import { ApiError } from "@/lib/api";
+import { ApiError, apiErrorResponse } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -17,11 +17,7 @@ export async function POST(req: NextRequest) {
   try {
     ({ workspaceId } = await requireWritableUser());
   } catch (e) {
-    const readOnly = e instanceof Error && e.message !== "UNAUTHENTICATED";
-    return NextResponse.json(
-      { error: readOnly ? e.message : "Unauthorized" },
-      { status: readOnly ? 403 : 401 },
-    );
+    return e instanceof ApiError ? apiErrorResponse(e) : NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const form = await req.formData();

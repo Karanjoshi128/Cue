@@ -60,5 +60,5 @@ WantedBy=timers.target
 EOF
 done
 systemctl daemon-reload
-systemctl list-timers 'cue-cron-*' --all --no-pager | head -8
+systemctl list-timers 'cue-cron-*' --all --no-pager --no-legend
 echo "== installed; enable at cutover: systemctl enable --now cue-cron-{publish,mailer,automations,reply-desk,media-retention}.timer"

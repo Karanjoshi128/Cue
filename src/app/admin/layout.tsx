@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { requirePlatformAdmin } from "@/lib/admin-guard";
+import { getAuth } from "@/lib/auth";
 import { getPlatformSettings } from "@/lib/platform-settings";
 import { Logo } from "@/components/brand/logo";
+import { SignInUnreachable } from "@/components/sign-in-unreachable";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AdminNav } from "@/components/admin/admin-nav";
 import { AdminCommand } from "@/components/admin/admin-command";
@@ -19,6 +21,8 @@ export const metadata: Metadata = {
 // The platform admin panel. Only platform admins get past requirePlatformAdmin;
 // everyone else sees the ordinary 404. Every page and loader re-checks too.
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
+  // The alert email about the sign-in server links to this panel.
+  if ((await getAuth()).unreachable) return <SignInUnreachable />;
   const email = await requirePlatformAdmin();
   const settings = await getPlatformSettings();
 

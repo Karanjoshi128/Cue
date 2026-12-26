@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { connectingUser, endOAuthState, readOAuthState } from "@/lib/oauth-guard";
+import { answerCallback, connectingUser, PLATFORM_TIMEOUT_MS, readOAuthState } from "@/lib/oauth-guard";
 import { prisma } from "@/lib/prisma";
 import {
   listPostablePages,
@@ -16,8 +16,7 @@ export const dynamic = "force-dynamic";
  * until the user assigns Pages to clients there.
  */
 export async function GET(req: NextRequest) {
-  // Every exit drops the nonce cookie, so a callback link works only once.
-  return endOAuthState(await connect(req), "linkedin-page");
+  return answerCallback(req, "linkedin-page", connect);
 }
 
 async function connect(req: NextRequest): Promise<NextResponse> {
@@ -49,6 +48,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
       client_id: process.env.LINKEDIN_PAGES_CLIENT_ID ?? "",
       client_secret: process.env.LINKEDIN_PAGES_CLIENT_SECRET ?? "",
     }),
+    signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS),
   });
   if (!tokenRes.ok) return back("linkedin_page_token");
   const token = (await tokenRes.json()) as {

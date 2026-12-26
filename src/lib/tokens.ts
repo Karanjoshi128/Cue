@@ -18,11 +18,16 @@ export class ReconnectRequiredError extends Error {}
 
 const YOUTUBE_RECONNECT =
   "YouTube connection expired or was revoked. Reconnect the channel in Clients, then retry this post.";
+const INSTAGRAM_RECONNECT =
+  "Instagram connection expired. Reconnect the account in Clients, then retry this post.";
+
+const REFRESH_TIMEOUT_MS = 15_000;
 
 /**
- * Exchanges a stored refresh token for a fresh access token. Returns null on
- * any failure (caller keeps using the existing token / surfaces a warning),
- * except a dead YouTube refresh token, which throws ReconnectRequiredError.
+ * Exchanges a stored refresh token for a fresh access token. Returns null when
+ * the platform refuses (caller keeps using the existing token / surfaces a
+ * warning), except for a dead YouTube refresh token, which throws
+ * ReconnectRequiredError. Throws too when the platform doesn't answer.
  * Shared by the keepalive cron (proactive, ~5-day cycle) and publish-time
  * refresh (YouTube's Google tokens live ~1h, so they're renewed here).
  * `externalId` picks the LinkedIn app: Pages use the Community Management app.
@@ -43,6 +48,7 @@ export async function refreshAccessToken(
         client_id: app.clientId,
         client_secret: app.clientSecret,
       }),
+      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -62,6 +68,7 @@ export async function refreshAccessToken(
     // refresh credential) on graph.instagram.com, extending another ~60 days.
     const res = await fetch(
       `https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=${refreshToken}`,
+      { signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS) },
     );
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -86,6 +93,7 @@ export async function refreshAccessToken(
         client_id: process.env.GOOGLE_CLIENT_ID ?? "",
         client_secret: process.env.GOOGLE_CLIENT_SECRET ?? "",
       }),
+      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as {
@@ -111,6 +119,15 @@ export async function refreshAccessToken(
   return null;
 }
 
+/**
+ * The token that renews an account's access. Instagram has no separate one: its
+ * access token renews itself, and the refresh token stored when the account was
+ * connected ends after 60 days.
+ */
+export function renewalToken(account: Pick<SocialAccount, "platform" | "accessToken" | "refreshToken">): string {
+  return decrypt(account.platform === "INSTAGRAM" || !account.refreshToken ? account.accessToken : account.refreshToken);
+}
+
 type RefreshableAccount = Pick<
   SocialAccount,
   "id" | "platform" | "externalId" | "accessToken" | "refreshToken" | "tokenExpires"
@@ -122,34 +139,28 @@ type RefreshableAccount = Pick<
  * to the stored token when refresh isn't possible or fails. This is the hook
  * that keeps short-lived YouTube (Google) tokens usable at publish time.
  *
- * A dead YouTube connection throws ReconnectRequiredError instead, so the post
- * fails with a message that says what to do rather than YouTube's bare 401.
+ * It throws when that can't work: a dead YouTube or Instagram connection
+ * (ReconnectRequiredError), or no answer from the platform once the stored
+ * token has run out. The post then says what to do, not the platform's bare 401.
  */
 export async function ensureFreshAccessToken(
   account: RefreshableAccount,
   bufferMs = 5 * 60 * 1000,
 ): Promise<string> {
-  const expiringSoon =
-    account.tokenExpires !== null &&
-    account.tokenExpires.getTime() - Date.now() < bufferMs;
-
-  if (
-    account.platform === "YOUTUBE" &&
-    !account.refreshToken &&
-    account.tokenExpires !== null &&
-    account.tokenExpires.getTime() <= Date.now()
-  ) {
+  const ranOut = account.tokenExpires !== null && account.tokenExpires.getTime() <= Date.now();
+  if (ranOut && account.platform === "YOUTUBE" && !account.refreshToken) {
     throw new ReconnectRequiredError(YOUTUBE_RECONNECT);
   }
+  // Instagram only renews access that still works.
+  if (ranOut && account.platform === "INSTAGRAM") {
+    throw new ReconnectRequiredError(INSTAGRAM_RECONNECT);
+  }
 
-  if (expiringSoon && account.refreshToken) {
+  if (account.refreshToken && account.tokenExpires && account.tokenExpires.getTime() - Date.now() < bufferMs) {
+    const renewWith = renewalToken(account);
     let next: RefreshedToken | null;
     try {
-      next = await refreshAccessToken(
-        account.platform,
-        decrypt(account.refreshToken),
-        account.externalId,
-      );
+      next = await refreshAccessToken(account.platform, renewWith, account.externalId);
     } catch (err) {
       if (err instanceof ReconnectRequiredError) {
         // Drop the dead refresh token: Clients then shows "Reconnect needed"
@@ -158,8 +169,13 @@ export async function ensureFreshAccessToken(
           where: { id: account.id },
           data: { refreshToken: null },
         });
+        throw err;
       }
-      throw err;
+      console.error(`[tokens] refreshing ${account.platform} account ${account.id} failed:`, err);
+      if (ranOut) {
+        throw new Error("The platform didn't answer while Cue renewed this account's access. Try again in a few minutes.");
+      }
+      next = null;
     }
     if (next) {
       await prisma.socialAccount.update({

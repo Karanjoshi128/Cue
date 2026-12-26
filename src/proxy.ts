@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { sessionCookieOptions } from "@/lib/supabase/cookie-options";
-import { isSupabaseConfigured } from "@/lib/supabase/server";
+import { authFetch, isSupabaseConfigured } from "@/lib/supabase/server";
 
 /*
  * Keeps the Supabase session fresh. Access tokens expire after an hour, and a
@@ -25,6 +25,7 @@ export async function proxy(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookieOptions: sessionCookieOptions,
+      global: { fetch: authFetch() },
       cookies: {
         getAll() {
           return request.cookies.getAll();

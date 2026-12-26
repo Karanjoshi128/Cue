@@ -288,11 +288,38 @@ async def no_code_right_now(browser, _states):
         await v.page.wait_for_url("**/onboarding")
 
 
+async def signing_out_when_the_sign_in_server_is_down(browser, _states):
+    async with Visitor(browser) as v:
+        await sign_in(v, "cant-sign-out@example.com")
+        await v.page.wait_for_url("**/onboarding")
+        assert await v.session()
+        await v.page.goto(BASE + "/logout")
+        await v.page.wait_for_url("**/login")
+        assert not await v.session(), "still signed in"
+
+
 async def a_new_person_starts_with_onboarding(browser, _states):
     async with Visitor(browser) as v:
         await sign_in(v, "newcomer@example.com")
         await v.page.wait_for_url("**/onboarding")
         await expect(v.page.locator("h1").first).to_be_visible()
+        v.assert_no_problems()
+
+
+async def while_the_sign_in_server_is_down(browser, _states):
+    async with Visitor(browser) as v:
+        await sign_in(v, "server-is-down@example.com")
+        await v.page.wait_for_url("**/dashboard")
+        for path in ("/queue", "/admin/system"):
+            await v.open(path)
+            await expect(v.page.get_by_role("heading", name="Cue can't check your sign-in")).to_be_visible()
+            assert urlparse(v.page.url).path == path, f"{path} went to {v.page.url}"
+        async with v.page.expect_navigation():
+            await v.page.get_by_role("link", name="Try again").click()
+        assert urlparse(v.page.url).path == "/admin/system", f"trying again went to {v.page.url}"
+        answer = await v.context.request.post(BASE + "/api/upload/presign", data={})
+        assert answer.status == 503 and "You're still signed in" in await answer.text(), f"an upload was answered {answer.status}"
+        assert await v.session(), "it signed them out"
         v.assert_no_problems()
 
 
@@ -332,28 +359,60 @@ CONNECT = {
 }
 
 
+async def ask_to_connect(v, name, client):
+    """Clicks on Clients to connect an account, and returns the address of the platform's page without opening it."""
+    button, choice, _host, _scope = CONNECT[name]
+
+    async def stay_here(route):  # an empty answer leaves the page as it is
+        await route.fulfill(status=204)
+
+    await v.page.route("**/api/oauth/*/start**", stay_here)
+    async with v.page.expect_request("**/api/oauth/*/start**") as sent:
+        await v.page.get_by_label(f"Connect {button} for {client}", exact=True).click(no_wait_after=True)
+        if choice:
+            await v.page.get_by_role("menuitem", name=choice).click(no_wait_after=True)
+    # What the button really asked for, as it is.
+    url = (await sent.value).url
+    assert urlparse(url).path == f"/api/oauth/{name}/start", f"{button} {choice or ''} goes to {url}"
+    answer = await v.context.request.get(url, max_redirects=0)
+    return urlparse(answer.headers["location"])
+
+
 async def connecting_accounts(browser, states):
     async with Visitor(browser, states[OWNER]) as v:
         await v.open("/clients")
-
-        async def stay_here(route):  # an empty answer leaves the page as it is
-            await route.fulfill(status=204)
-
-        await v.page.route("**/api/oauth/**", stay_here)
-        for name, (button, choice, host, scope) in CONNECT.items():
-            async with v.page.expect_request("**/api/oauth/**") as sent:
-                await v.page.get_by_label(f"Connect {button} for Sunmeadow Organics", exact=True).click(no_wait_after=True)
-                if choice:
-                    await v.page.get_by_role("menuitem", name=choice).click(no_wait_after=True)
-            # What the button really asked for, as it is.
-            url = (await sent.value).url
-            assert urlparse(url).path == f"/api/oauth/{name}/start", f"{button} {choice or ''} goes to {url}"
-            answer = await v.context.request.get(url, max_redirects=0)
-            to = urlparse(answer.headers["location"])
+        for name, (_button, _choice, host, scope) in CONNECT.items():
+            to = await ask_to_connect(v, name, "Sunmeadow Organics")
             asked = parse_qs(to.query)
             assert to.hostname == host, f"connecting {name} goes to {to.hostname}"
             assert asked["scope"] == [scope], f"connecting {name} asks for {asked['scope'][0]}"
             assert asked["redirect_uri"] == [f"{BASE}/api/oauth/{name}/callback"]
+
+            # The platform sends the person back, and then doesn't answer.
+            back = f"{BASE}/api/oauth/{name}/callback?code=silent&state={asked['state'][0]}"
+            answer = await v.context.request.get(back, max_redirects=0)
+            assert answer.headers["location"] == f"{BASE}/clients?error=connect_failed", f"{name}: {answer.headers['location']}"
+            answer = await v.context.request.get(back, max_redirects=0)
+            assert answer.headers["location"].endswith("expired"), f"the way back from {name} works twice"
+        await v.page.goto(f"{BASE}/clients?error=connect_failed")
+        await expect(v.page.get_by_text("Connecting didn't finish")).to_be_visible()
+
+
+async def connecting_a_linkedin_page(browser, states):
+    async with Visitor(browser, states[OWNER]) as v:
+        page = v.page
+        await v.open("/clients")
+        # The second time LinkedIn doesn't say what the Page is called: it keeps the name it has.
+        for code, name in (("with-name", "Atlas Fitness Club"), ("no-name", "LinkedIn Page 2414183")):
+            to = await ask_to_connect(v, "linkedin-page", "Atlas Fitness")
+            await page.goto(f"{BASE}/api/oauth/linkedin-page/callback?code={code}&state={parse_qs(to.query)['state'][0]}")
+            assert urlparse(page.url).path == "/clients/linkedin-pages", f"back from LinkedIn at {page.url}"
+            await expect(page.get_by_text(name, exact=True)).to_be_visible()
+            await page.get_by_role("button", name="Connect 1 Page").click()
+            await expect(page.get_by_text("LinkedIn Page connected")).to_be_visible()
+            await expect(page.get_by_label("Disconnect Atlas Fitness Club", exact=True)).to_have_count(1)
+        await expect(page.get_by_label("Disconnect LinkedIn Page 2414183", exact=True)).to_have_count(0)
+        v.assert_no_problems()
 
 
 # --------------------------------------------------------------------- posting
@@ -454,11 +513,14 @@ def all_checks():
         yield f"page {path}", signed_in_page(path)
     yield "strangers are kept out", strangers_are_kept_out
     yield "signing in, staying in, signing out", signing_in
+    yield "signing out when the sign-in server is down", signing_out_when_the_sign_in_server_is_down
+    yield "while the sign-in server is down", while_the_sign_in_server_is_down
     yield "signing in when no code can be sent", no_code_right_now
     yield "sign-in messages on a small phone", messages_leave_room_on_a_small_phone
     yield "a new person starts with onboarding", a_new_person_starts_with_onboarding
     yield "the admin panel is for admins", the_admin_panel_is_for_admins
     yield "connecting accounts asks for the reviewed permissions", connecting_accounts
+    yield "connecting a LinkedIn Page, twice", connecting_a_linkedin_page
     yield "choices are remembered", choices_are_remembered
     yield "compose: draft, schedule, delete", drafts_and_schedules
     yield "compose: post now", post_now

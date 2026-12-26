@@ -7,7 +7,7 @@ Every pull request runs all of these on GitHub ([tests.yml](../.github/workflows
 |---|---|---|
 | `pnpm lint` | Code rules (ESLint) | 20 s |
 | `pnpm typecheck` | Types (TypeScript) | 40 s |
-| `pnpm test` | 21 suites, about 950 checks: publishing, approvals, billing, automations, the API and connector, request limits, the mobile API, alerts, media clean-up, the help guides, the deploy script, the server's watcher and its backup | 1 min |
+| `pnpm test` | 22 suites, about 1,010 checks: publishing, approvals, billing, automations, the API and connector, request limits, time limits, the mobile API, alerts, media clean-up, the help guides, the deploy script, the server's watcher and its backup | 1 min |
 | `pnpm test:browser` | The production build in Chromium: public pages, signing in, every page of the app and admin panel on a computer and a phone, connecting accounts, writing and publishing a post | 4 min |
 
 ## What you need
@@ -48,6 +48,11 @@ it's attached to the failed run as an artifact.
 `PUBLIC_PAGES` and `CONNECT` in browser.py hold what the reviewers at Meta, Google, LinkedIn and Razorpay
 look for: the policy links on every public page, and the exact permissions each Connect button asks for. If
 one of those fails, the change needs a decision, not a new expectation.
+
+A call from the server to another service needs a time limit. A `fetch` gets its own,
+`signal: AbortSignal.timeout(…)`; a library's client (storage, the sign-in server, the AI) gets one where it
+is created. The `timeouts` suite fails when a `fetch` in `src/` has none, or one of the clients it knows. A
+new library has to be added to its list, `makesClient` in [e2e-timeouts.ts](../scripts/e2e-timeouts.ts).
 
 ## Not covered
 

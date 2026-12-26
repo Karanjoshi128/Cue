@@ -18,6 +18,9 @@ const ORG_PREFIX = "urn:li:organization:";
 /** Page roles that can publish as the Page. Analysts, recruiting and sponsored-content posters can't. */
 const POSTING_ROLES = new Set(["ADMINISTRATOR", "CONTENT_ADMINISTRATOR"]);
 
+/** For each of the lookups that list a member's Pages. */
+const LOOKUP_TIMEOUT_MS = 10_000;
+
 // Both cookies must stay under the browser's 4 KB limit, so the list is capped.
 export const MAX_PAGES = 30;
 const MAX_NAME = 50;
@@ -78,7 +81,7 @@ export async function listPostablePages(accessToken: string): Promise<LinkedInPa
   for (let start = 0; start < 1000; start += 100) {
     const res = await fetch(
       `${LINKEDIN_REST}/organizationAcls?q=roleAssignee&state=APPROVED&start=${start}&count=100`,
-      { headers: restHeaders(accessToken), cache: "no-store" },
+      { headers: restHeaders(accessToken), cache: "no-store", signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) },
     );
     if (!res.ok) {
       throw new Error(`organizationAcls ${res.status}: ${await res.text()}`);
@@ -102,37 +105,26 @@ export async function listPostablePages(accessToken: string): Promise<LinkedInPa
   );
 }
 
+/** What a Page is called when LinkedIn doesn't tell its name: it can still be connected. */
+export const namelessPage = (id: string) => `LinkedIn Page ${id}`;
+
 /**
  * A Page's display name. The single lookup is admin-only, so a Content admin
  * falls back to organizationsLookup, which the Development tier may refuse
  * (it's a batch finder), and then to the id.
  */
 async function pageName(accessToken: string, id: string): Promise<string> {
-  const clip = (s: string) => s.trim().slice(0, MAX_NAME);
-  try {
-    const res = await fetch(`${LINKEDIN_REST}/organizations/${id}`, {
+  const ask = <T>(path: string): Promise<T | null> =>
+    fetch(`${LINKEDIN_REST}/${path}`, {
       headers: restHeaders(accessToken),
       cache: "no-store",
-    });
-    if (res.ok) {
-      const org = (await res.json()) as { localizedName?: string };
-      if (org.localizedName) return clip(org.localizedName);
-    }
-    const lookup = await fetch(`${LINKEDIN_REST}/organizationsLookup?ids=List(${id})`, {
-      headers: restHeaders(accessToken),
-      cache: "no-store",
-    });
-    if (lookup.ok) {
-      const data = (await lookup.json()) as {
-        results?: Record<string, { localizedName?: string }>;
-      };
-      const name = data.results?.[id]?.localizedName;
-      if (name) return clip(name);
-    }
-  } catch {
-    // Fall through to the id: a nameless Page can still be connected.
-  }
-  return `LinkedIn Page ${id}`;
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+    }).then((res) => (res.ok ? (res.json() as Promise<T>) : null)).catch(() => null);
+  type Org = { localizedName?: string };
+  const name =
+    (await ask<Org>(`organizations/${id}`))?.localizedName ||
+    (await ask<{ results?: Record<string, Org> }>(`organizationsLookup?ids=List(${id})`))?.results?.[id]?.localizedName;
+  return name?.trim().slice(0, MAX_NAME) || namelessPage(id);
 }
 
 // ---------------------------------------------------------------------------

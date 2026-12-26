@@ -1,8 +1,9 @@
 name: deploy-vm
 
 # Deploys main to the Oracle VM (cue-prod-01) on every merge, with no
-# downtime. The VM builds the commit itself; a failed build or health check
-# leaves the live site untouched. "Run workflow" also offers rollback/status.
+# downtime, once all tests pass. The VM builds the commit itself; a failed
+# build or health check leaves the live site untouched. "Run workflow" also
+# offers rollback/status, which don't wait for tests.
 # Runbook: docs/oracle-vm-runbook.md
 on:
   push:
@@ -18,13 +19,24 @@ on:
 # The VM fetches the (public) repo itself; this job only needs SSH.
 permissions: {}
 
-# One at a time, in order; never cancel a deploy halfway.
+# One at a time, in order; never cancel a deploy halfway. A rollback or status
+# has its own line, so it doesn't wait behind the tests of a deploy (on the VM,
+# cue-deploy still does one thing at a time).
 concurrency:
-  group: deploy-vm
+  group: ${{ (inputs.action || 'deploy') == 'deploy' && 'deploy-vm' || 'deploy-vm-now' }}
   cancel-in-progress: false
 
 jobs:
+  tests:
+    if: ${{ (inputs.action || 'deploy') == 'deploy' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
   deploy:
+    needs: tests
+    # After tests that passed, or without any for a rollback or status.
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && (inputs.action == 'rollback' || inputs.action == 'status'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

@@ -1,7 +1,9 @@
 /*
- * Run against the local schema after prisma db push:
+ * Run it with `pnpm test mobile`. By hand, against a local throwaway database
+ * whose name starts with cue_t_ and that has the current schema:
  * DATABASE_URL=postgresql://postgres@127.0.0.1:55434/cue_t_mobile npx tsx scripts/e2e-mobile.ts
- * Starts a loopback-only Next dev server on 3491, with fake Razorpay and Firebase.
+ * Starts a loopback-only Next dev server on 3491 (or CUE_TEST_APP_PORT), with
+ * fake Razorpay and Firebase.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -14,13 +16,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { Plan } from "@prisma/client";
 
-const DB = "postgresql://postgres@127.0.0.1:55434/cue_t_mobile";
-const ORIGIN = "http://127.0.0.1:3491";
-if (process.env.DATABASE_URL !== DB || (process.env.DIRECT_URL && process.env.DIRECT_URL !== DB)) {
-  throw new Error("This test requires the local cue_t_mobile database.");
+const DB = process.env.DATABASE_URL ?? "";
+const PORT = Number(process.env.CUE_TEST_APP_PORT ?? 3491);
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+if (!/@(127\.0\.0\.1|localhost):\d+\/cue_t_[a-z_]+$/.test(DB) || (process.env.DIRECT_URL && process.env.DIRECT_URL !== DB)) {
+  throw new Error("This test requires a local throwaway database named cue_t_...");
 }
 if ([".env", ".env.local", ".env.development", ".env.development.local"].some((file) => existsSync(file))) {
-  throw new Error("Run in the isolated mobile-api worktree without local environment files.");
+  throw new Error("Run in a checkout without local environment files, such as a new git worktree.");
 }
 
 const run = randomUUID();
@@ -60,7 +63,7 @@ globalThis.fetch = async (input, init) => {
     appendFileSync(join(root, "pushes"), JSON.stringify({ notification, android, data }) + "\n");
     return Response.json({ name: "mock-message" });
   }
-  if (url.origin === "http://127.0.0.1:3491") return localFetch(input, init);
+  if (url.origin === process.env.CUE_MOBILE_TEST_ORIGIN) return localFetch(input, init);
   throw new Error("Unexpected outbound request from the mobile test server.");
 };
 `;
@@ -69,7 +72,7 @@ async function assertPortFree() {
   const probe = createServer();
   await new Promise<void>((ok, fail) => {
     probe.once("error", fail);
-    probe.listen(3491, "127.0.0.1", () => probe.close((error) => error ? fail(error) : ok()));
+    probe.listen(PORT, "127.0.0.1", () => probe.close((error) => error ? fail(error) : ok()));
   });
 }
 
@@ -117,7 +120,7 @@ async function main() {
   const system = Object.fromEntries(["PATH", "SystemRoot", "ComSpec", "TEMP", "TMP", "USERPROFILE", "HOME"]
     .map((key) => [key, process.env[key]]));
   const server = spawn(process.execPath, [
-    resolve("node_modules/next/dist/bin/next"), "dev", "--hostname", "127.0.0.1", "--port", "3491",
+    resolve("node_modules/next/dist/bin/next"), "dev", "--hostname", "127.0.0.1", "--port", String(PORT),
   ], {
     windowsHide: true,
     env: {
@@ -127,6 +130,7 @@ async function main() {
       NEXT_TELEMETRY_DISABLED: "1",
       CUE_NEXT_DIST_DIR: ".next-parity-mobile",
       CUE_MOBILE_TEST_DIR: scratch,
+      CUE_MOBILE_TEST_ORIGIN: ORIGIN,
       DATABASE_URL: DB,
       DIRECT_URL: DB,
       PLATFORM_ADMIN_EMAILS: admin,
@@ -186,13 +190,13 @@ async function main() {
       assert.equal(server.exitCode, null, "Next exited before the mobile test started");
       try {
         await new Promise<void>((ok, fail) => {
-          const socket = createConnection(3491, "127.0.0.1");
+          const socket = createConnection(PORT, "127.0.0.1");
           socket.once("error", fail);
           socket.once("connect", () => { socket.destroy(); ok(); });
         });
         break;
       } catch {
-        assert.ok(tries < 60, "Next did not start on port 3491");
+        assert.ok(tries < 60, `Next did not start on port ${PORT}`);
         await delay(500);
       }
     }

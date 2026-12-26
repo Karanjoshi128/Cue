@@ -93,16 +93,11 @@ pnpm prisma db push
 
 ## Testing locally
 
-Point everything at the throwaway database and a fake Resend, so nothing real is sent:
+`pnpm test mailer` runs the suite against a throwaway database and a fake Resend, so nothing real is sent (see [testing.md](testing.md)).
 
-```bash
-node scripts/fake-resend.mjs 3399
-MAILER_RESEND_BASE_URL=http://127.0.0.1:3399 pnpm tsx --env-file=.env scripts/e2e-mailer.ts
-```
+To try the pages by hand, start the fake with `node scripts/fake-resend.mjs 3399`. It rejects addresses starting with `bad422` and returns 503 for addresses starting with `flaky`, to exercise those paths.
 
-The fake rejects addresses starting with `bad422` and returns 503 for addresses starting with `flaky`, to exercise those paths.
-
-Running the dev server with the same `MAILER_RESEND_BASE_URL` sends everything to the fake. To run the worker by hand, POST to `/api/cron/mailer` with `Authorization: Bearer <CRON_SECRET>`.
+A dev server started with `MAILER_RESEND_BASE_URL=http://127.0.0.1:3399` sends everything to the fake. To run the worker by hand, POST to `/api/cron/mailer` with `Authorization: Bearer <CRON_SECRET>`.
 
 ## Not included
 

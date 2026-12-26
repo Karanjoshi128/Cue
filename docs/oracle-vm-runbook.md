@@ -122,9 +122,11 @@ Each one is safe to re-run, and keeps existing keys and passwords.
 ## Deploying
 
 Merging to `main` deploys automatically: the
-[deploy-vm workflow](../.github/workflows/deploy-vm.yml) SSHes in as `deploy`
-and runs `cue-deploy deploy <sha>`. The `deploy` user's key is locked to that
-script (forced command): it can only `deploy <sha>`, `rollback` or `status`.
+[deploy-vm workflow](../.github/workflows/deploy-vm.yml) first runs every test
+([testing.md](testing.md)), then SSHes in as `deploy` and runs
+`cue-deploy deploy <sha>`. If a test fails, nothing is deployed. The `deploy`
+user's key is locked to that script (forced command): it can only
+`deploy <sha>`, `rollback` or `status`.
 
 What `cue-deploy deploy` does:
 
@@ -152,6 +154,11 @@ production database:
 on the VM. It restarts the newest previous release (already built) and switches to it in seconds.
 It only picks a release built for the current environment. After the stage 2 switch, older
 releases still point at Supabase, so for those it says to deploy an older commit instead.
+A rollback doesn't wait for tests. If the bad commit is still being tested or deployed, cancel
+that run in Actions first, or it goes live again afterwards.
+
+**Deploying without the tests** (GitHub is down, or a test itself is broken and a fix can't wait):
+`sudo cue-deploy deploy <sha>` on the VM. The commit has to be on `main`.
 
 **Status**: `sudo cue-deploy status` (live release, commit, pm2 list).
 

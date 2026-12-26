@@ -67,8 +67,8 @@ export const HELP_GROUPS: HelpGroup[] = [
 /** Guides for options that aren't offered right now: hidden, with links to them. */
 const HIDDEN_GUIDES = new Set<string>(OWN_STORAGE_ENABLED ? [] : ["use-your-own-storage"]);
 
-/** Every guide, in reading order (group by group). */
-export const HELP_GUIDES: HelpGuide[] = [
+/** Every guide that exists, hidden ones included. Pages use HELP_GUIDES. */
+export const ALL_HELP_GUIDES: HelpGuide[] = [
   ...startGuides,
   ...clientGuides,
   ...postingGuides,
@@ -76,7 +76,10 @@ export const HELP_GUIDES: HelpGuide[] = [
   ...teamGuides,
   ...settingsGuides,
   ...troubleshootingGuides,
-]
+];
+
+/** The guides people can read, in reading order (group by group). */
+export const HELP_GUIDES: HelpGuide[] = ALL_HELP_GUIDES
   .filter((g) => !HIDDEN_GUIDES.has(g.slug))
   .map((g) => (g.related?.some((r) => HIDDEN_GUIDES.has(r)) ? { ...g, related: g.related.filter((r) => !HIDDEN_GUIDES.has(r)) } : g));
 

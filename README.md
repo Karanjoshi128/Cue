@@ -276,6 +276,9 @@ docs/     PLAN.md · future_Scope.md
 | `npm run build`      | Production build (runs `prisma generate` first) |
 | `npm run start`      | Start the production server                     |
 | `npm run lint`       | ESLint                                          |
+| `npm run typecheck`  | TypeScript                                      |
+| `npm test`           | Test suites ([`docs/testing.md`](docs/testing.md)) |
+| `npm run test:browser` | Production build, checked in a browser        |
 | `npm run db:push`    | Push the Prisma schema to the database          |
 | `npm run db:migrate` | Create/apply a dev migration                    |
 | `npm run db:seed`    | Seed demo admin + sample clients                |

@@ -191,7 +191,7 @@ export function ApprovalDecisionNote({ decision }: { decision: ApprovalDecisionL
       )}
     >
       {approved ? <Check className="mt-px size-3.5 shrink-0" /> : <X className="mt-px size-3.5 shrink-0" />}
-      <span>
+      <span suppressHydrationWarning>
         <strong className="font-semibold">{decision.actor}</strong>{" "}
         {approved ? "approved this" : "asked for changes"}
         {decision.via === "bulk" && " with Approve all"}

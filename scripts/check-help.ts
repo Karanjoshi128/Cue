@@ -7,7 +7,7 @@
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { HELP_GROUPS, HELP_GUIDES, getGuide } from "../src/lib/help";
+import { ALL_HELP_GUIDES, HELP_GROUPS, HELP_GUIDES, getGuide } from "../src/lib/help";
 import { HELP_SHOTS } from "../src/lib/help/shots.generated";
 
 const problems: string[] = [];
@@ -65,9 +65,14 @@ for (const g of HELP_GUIDES) {
   }
 }
 
+// A hidden guide keeps its screenshots for when it is offered again.
+const usedShots = new Set(
+  ALL_HELP_GUIDES.flatMap((g) => g.sections.flatMap((s) => [s.shot, ...(s.steps ?? []).map((st) => st.shot)]))
+    .flatMap((shot) => (shot ? [shot.id] : [])),
+);
 for (const id of Object.keys(HELP_SHOTS)) {
   if (!existsSync(path.join("public", "help", `${id}.png`))) fail(`listed screenshot missing: public/help/${id}.png`);
-  if (!shotIds.has(id)) fail(`listed screenshot ${id} isn't used by any step`);
+  if (!usedShots.has(id)) fail(`listed screenshot ${id} isn't used by any step`);
 }
 
 if (problems.length) {
@@ -75,5 +80,5 @@ if (problems.length) {
   process.exit(1);
 }
 console.log(
-  `Help OK: ${HELP_GUIDES.length} guides in ${HELP_GROUPS.length} topics, ${shotIds.size} screenshots defined, ${Object.keys(HELP_SHOTS).length} taken.`,
+  `ok  ${HELP_GUIDES.length} guides in ${HELP_GROUPS.length} topics, ${shotIds.size} screenshots defined, ${Object.keys(HELP_SHOTS).length} taken.`,
 );

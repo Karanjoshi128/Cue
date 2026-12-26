@@ -92,9 +92,5 @@ hours.
 
 ## Testing locally
 
-`scripts/e2e-media-retention.ts` runs against the throwaway local database with
-a fake storage call, so nothing real is deleted:
-
-```bash
-DATABASE_URL=postgresql://...@127.0.0.1:55433/cue_test pnpm tsx scripts/e2e-media-retention.ts
-```
+`pnpm test retention` runs against a throwaway local database with a fake storage
+call, so nothing real is deleted (see [testing.md](testing.md)).

@@ -1,0 +1,80 @@
+// A stand-in for Cue's sign-in server (GoTrue, under /auth/v1), with just
+// enough of it for the browser tests. Like the real one it signs its tokens
+// with ES256, publishes the key, and swaps the refresh token at each refresh;
+// the old one keeps working for REUSE_S, because one page view can renew a
+// session several times at once. Every code is SIGN_IN_CODE; nothing is sent.
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+
+export const SIGN_IN_CODE = "424242";
+const LIFE_S = 3600;
+const REUSE_S = 10; // GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL on the server
+
+/** @param {string} origin where the browser finds the site, e.g. http://localhost:3489 */
+export function createFakeAuth(origin) {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const kid = randomUUID();
+  const jwk = { ...publicKey.export({ format: "jwk" }), kid, alg: "ES256", use: "sig", key_ops: ["verify"] };
+  const users = new Map(); // email → user
+  const tokens = new Map(); // refresh token → { session, usedAt }
+
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  function accessToken({ user, id, signedInAt }, now) {
+    const body = `${part({ alg: "ES256", typ: "JWT", kid })}.${part({
+      iss: `${origin}/auth/v1`, sub: user.id, aud: "authenticated", role: "authenticated", email: user.email,
+      iat: now, exp: now + LIFE_S, session_id: id, aal: "aal1", amr: [{ method: "otp", timestamp: signedInAt }],
+      app_metadata: user.app_metadata, user_metadata: {}, is_anonymous: false,
+    })}`;
+    const signature = sign("sha256", Buffer.from(body), { key: privateKey, dsaEncoding: "ieee-p1363" });
+    return `${body}.${signature.toString("base64url")}`;
+  }
+  function open(session, keepRefreshToken = false) {
+    const now = Math.floor(Date.now() / 1000);
+    if (!keepRefreshToken) tokens.set((session.refresh = randomUUID()), { session });
+    return {
+      access_token: accessToken(session, now), token_type: "bearer", expires_in: LIFE_S, expires_at: now + LIFE_S,
+      refresh_token: session.refresh, user: session.user,
+    };
+  }
+  function userFor(email) {
+    if (!users.has(email)) {
+      const at = new Date().toISOString();
+      users.set(email, {
+        id: randomUUID(), aud: "authenticated", role: "authenticated", email, email_confirmed_at: at, confirmed_at: at,
+        last_sign_in_at: at, app_metadata: { provider: "email", providers: ["email"] }, user_metadata: {}, identities: [],
+        created_at: at, updated_at: at, is_anonymous: false,
+      });
+    }
+    return users.get(email);
+  }
+
+  /** Answers one request under /auth/v1. */
+  return async function handle(req, res) {
+    const url = new URL(req.url, origin);
+    const route = `${req.method} ${url.pathname.replace("/auth/v1", "")}`;
+    let raw = "";
+    for await (const chunk of req.setEncoding("utf8")) raw += chunk;
+    const input = raw ? JSON.parse(raw) : {};
+    const send = (status, body) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(body === undefined ? undefined : JSON.stringify(body));
+    };
+    const refuse = (status, error_code, msg) => send(status, { code: status, error_code, msg });
+
+    if (route === "GET /.well-known/jwks.json") return send(200, { keys: [jwk] });
+    if (route === "POST /otp") return send(200, {});
+    if (route === "POST /verify") {
+      if (input.token !== SIGN_IN_CODE) return refuse(403, "otp_expired", "Token has expired or is invalid");
+      return send(200, open({ user: userFor(input.email), id: randomUUID(), signedInAt: Math.floor(Date.now() / 1000) }));
+    }
+    if (route === "POST /token" && url.searchParams.get("grant_type") === "refresh_token") {
+      const token = tokens.get(input.refresh_token);
+      if (!token) return refuse(400, "refresh_token_not_found", "Invalid Refresh Token: Refresh Token Not Found");
+      const used = token.usedAt !== undefined;
+      if (used && Date.now() - token.usedAt > REUSE_S * 1000) return refuse(400, "refresh_token_already_used", "Invalid Refresh Token: Already Used");
+      token.usedAt ??= Date.now();
+      return send(200, open(token.session, used));
+    }
+    if (route === "POST /logout") return send(204);
+    return refuse(404, "not_found", `The stand-in sign-in server doesn't know ${route}`);
+  };
+}

@@ -58,9 +58,9 @@ const accountInput = z.object({
 });
 
 export async function saveMailerAccount(input: z.input<typeof accountInput>): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const a = accountInput.parse(input);
     if (a.apiKey && !/^re_[A-Za-z0-9_]{8,}$/.test(a.apiKey)) {
       return { ok: false, error: "That doesn't look like a Resend API key (it starts with re_)." };
@@ -99,9 +99,9 @@ export async function saveMailerAccount(input: z.input<typeof accountInput>): Pr
 }
 
 export async function deleteMailerAccount(accountId: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const busy = await prisma.mailerCampaign.count({
       where: { accountId: id.parse(accountId), status: { in: ["SCHEDULED", "SENDING"] } },
     });
@@ -116,9 +116,9 @@ export async function deleteMailerAccount(accountId: string): Promise<AdminResul
 
 /** Sends a short test email through the account, to prove the key and domain work. */
 export async function testMailerAccount(accountId: string, to: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const account = await prisma.mailerAccount.findUniqueOrThrow({ where: { id: id.parse(accountId) } });
     const r = await sendTestEmail({
       account,
@@ -152,9 +152,9 @@ const settingsInput = z.object({
 });
 
 export async function saveMailerSettings(input: z.input<typeof settingsInput>): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const s = settingsInput.parse(input);
     await updateMailerSettings({ footerName: s.footerName, footerAddress: s.footerAddress || null, updatedBy: actor });
     await log(actor, "settings.update", null, { footerName: s.footerName, footerAddress: s.footerAddress ?? null });
@@ -165,9 +165,9 @@ export async function saveMailerSettings(input: z.input<typeof settingsInput>): 
 }
 
 export async function setMailerPaused(paused: boolean): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     await updateMailerSettings({ paused: z.boolean().parse(paused), updatedBy: actor });
     await log(actor, paused ? "pause" : "resume");
     return done(paused ? "All email is paused." : "Sending resumed.");
@@ -206,9 +206,9 @@ const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[a-z]{2,}$/i;
  * from getting the new tags when `tagExisting` is on.
  */
 export async function importContacts(input: z.input<typeof importInput>): Promise<ImportResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED as ImportResult;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED as ImportResult;
     const { rows, tags, tagExisting, source } = importInput.parse(input);
     const seen = new Map<string, z.infer<typeof contactRow>>();
     let invalid = 0;
@@ -273,9 +273,9 @@ const contactEdit = z.object({
 });
 
 export async function updateContact(input: z.input<typeof contactEdit>): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const c = contactEdit.parse(input);
     const row = await prisma.mailerContact.update({
       where: { id: c.id },
@@ -290,9 +290,9 @@ export async function updateContact(input: z.input<typeof contactEdit>): Promise
 }
 
 export async function deleteContacts(ids: string[]): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const list = z.array(id).min(1).max(500).parse(ids);
     const r = await prisma.mailerContact.deleteMany({ where: { id: { in: list } } });
     await log(actor, "contacts.delete", null, { count: r.count });
@@ -307,9 +307,9 @@ export async function deleteContacts(ids: string[]): Promise<AdminResult> {
 // ---------------------------------------------------------------------------
 
 export async function addSuppressions(emails: string[], note?: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const list = [...new Set(z.array(email).min(1).max(1000).parse(emails))];
     const n = z.string().trim().max(300).optional().parse(note);
     for (const e of list) await suppress(e, "manual", { note: n || null, createdBy: actor });
@@ -321,9 +321,9 @@ export async function addSuppressions(emails: string[], note?: string): Promise<
 }
 
 export async function removeSuppression(address: string, reason: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const e = email.parse(address);
     const why = z.string().trim().min(3, "Say why; it goes in the audit log.").max(300).parse(reason);
     const row = await prisma.mailerSuppression.delete({ where: { email: e } });
@@ -349,9 +349,9 @@ const templateInput = z.object({ id: id.optional(), name: z.string().trim().min(
 export type SaveResult = { ok: true; id: string; message: string } | { ok: false; error: string };
 
 export async function saveTemplate(input: z.input<typeof templateInput>): Promise<SaveResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED as SaveResult;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED as SaveResult;
     const t = templateInput.parse(input);
     const data = { name: t.name, subject: t.subject, preheader: t.preheader || null, bodyHtml: t.bodyHtml };
     const row = t.id
@@ -366,9 +366,9 @@ export async function saveTemplate(input: z.input<typeof templateInput>): Promis
 }
 
 export async function deleteTemplate(templateId: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const t = await prisma.mailerTemplate.delete({ where: { id: id.parse(templateId) }, select: { name: true } });
     await log(actor, "template.delete", templateId, { name: t.name });
     return done(`${t.name} deleted.`);
@@ -391,9 +391,9 @@ const campaignInput = z.object({
 
 /** Saves a draft. Only drafts (and scheduled campaigns, which go back to draft) can change. */
 export async function saveCampaign(input: z.input<typeof campaignInput>): Promise<SaveResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED as SaveResult;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED as SaveResult;
     const c = campaignInput.parse(input);
     const data = {
       name: c.name,
@@ -425,9 +425,9 @@ export async function saveCampaign(input: z.input<typeof campaignInput>): Promis
 export type AudienceCount = { ok: true; matched: number; suppressed: number; reachable: number } | { ok: false; error: string };
 
 export async function previewAudience(raw: unknown): Promise<AudienceCount> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED as AudienceCount;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED as AudienceCount;
     return { ok: true, ...(await countAudience(audienceSchema.parse(raw))) };
   } catch (e) {
     return fail(e);
@@ -443,9 +443,9 @@ export async function sendCampaignTest(input: {
   to: string;
   asContact?: string;
 }): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const p = z
       .object({
         accountId: id,
@@ -489,9 +489,9 @@ async function readyToSend(campaignId: string) {
  * audience changed since, nothing is sent and they're asked again.
  */
 export async function sendCampaignNow(campaignId: string, expected: number): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const c = await readyToSend(id.parse(campaignId));
     const { reachable } = await countAudience(audienceSchema.parse(c.audience));
     if (reachable === 0) return { ok: false, error: "Nobody in this audience can be emailed." };
@@ -513,9 +513,9 @@ export async function sendCampaignNow(campaignId: string, expected: number): Pro
 }
 
 export async function scheduleCampaign(campaignId: string, at: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const c = await readyToSend(id.parse(campaignId));
     const when = new Date(z.string().max(40).parse(at));
     if (Number.isNaN(when.getTime())) return { ok: false, error: "Pick a date and time." };
@@ -529,9 +529,9 @@ export async function scheduleCampaign(campaignId: string, at: string): Promise<
 }
 
 export async function unscheduleCampaign(campaignId: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const r = await prisma.mailerCampaign.updateMany({
       where: { id: id.parse(campaignId), status: "SCHEDULED" },
       data: { status: "DRAFT", scheduledAt: null },
@@ -546,9 +546,9 @@ export async function unscheduleCampaign(campaignId: string): Promise<AdminResul
 
 /** Stops a campaign that's sending: whatever hasn't gone out yet is skipped. */
 export async function cancelCampaign(campaignId: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const cid = id.parse(campaignId);
     const r = await prisma.mailerCampaign.updateMany({
       where: { id: cid, status: "SENDING" },
@@ -569,9 +569,9 @@ export async function cancelCampaign(campaignId: string): Promise<AdminResult> {
 }
 
 export async function duplicateCampaign(campaignId: string): Promise<SaveResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED as SaveResult;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED as SaveResult;
     const c = await prisma.mailerCampaign.findUniqueOrThrow({ where: { id: id.parse(campaignId) } });
     const row = await prisma.mailerCampaign.create({
       data: {
@@ -593,9 +593,9 @@ export async function duplicateCampaign(campaignId: string): Promise<SaveResult>
 }
 
 export async function deleteCampaign(campaignId: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const cid = id.parse(campaignId);
     const c = await prisma.mailerCampaign.findUniqueOrThrow({ where: { id: cid }, select: { name: true, status: true } });
     if (c.status === "SENDING" || c.status === "SCHEDULED") {
@@ -624,9 +624,9 @@ export type ImageUpload = { ok: true; uploadUrl: string; url: string } | { ok: f
 
 /** A short-lived link to upload one email image straight to Cue's R2 bucket. */
 export async function presignMailerImage(input: { fileName: string; contentType: string; size: number }): Promise<ImageUpload> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED as ImageUpload;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED as ImageUpload;
     const f = z
       .object({ fileName: z.string().max(200), contentType: z.string().max(100), size: z.number().int().positive() })
       .parse(input);

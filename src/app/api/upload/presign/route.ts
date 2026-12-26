@@ -16,11 +16,7 @@ export async function POST(req: NextRequest) {
   try {
     ({ workspaceId } = await requireWritableUser());
   } catch (e) {
-    const readOnly = e instanceof Error && e.message !== "UNAUTHENTICATED";
-    return NextResponse.json(
-      { error: readOnly ? e.message : "Unauthorized" },
-      { status: readOnly ? 403 : 401 },
-    );
+    return apiErrorResponse(e);
   }
 
   try {

@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { ensureFreshAccessToken } from "@/lib/tokens";
 import { isPublishingPaused } from "@/lib/platform-settings";
+import { failureText } from "@/lib/platforms/failure";
 import { fetchMedia } from "@/lib/platforms/fetch-media";
 
 const ATTEMPTS = 3;
@@ -53,7 +54,7 @@ export async function applyPublishingEnhancements(deadline = Date.now() + 45_000
       await prisma.postTarget.update({ where: { id: target.id }, data: { enhancedAt: new Date(), enhancementError: null } });
       enhanced++;
     } catch (err) {
-      await prisma.postTarget.updateMany({ where: { id: target.id }, data: { enhancementError: (err instanceof Error ? err.message : "Thumbnail upload failed.").slice(0, 500) } });
+      await prisma.postTarget.updateMany({ where: { id: target.id }, data: { enhancementError: failureText(err).slice(0, 500) } });
       enhancementsFailed++;
     }
   }

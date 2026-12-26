@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api";
 import { ensureFreshAccessToken } from "@/lib/tokens";
 import { replyToComment as replyOnInstagram } from "@/lib/automations/instagram-api";
+import { failureText } from "@/lib/platforms/failure";
 import { REPLY_LIMIT } from "./config";
 import { replyToYouTubeComment } from "./youtube";
 
@@ -32,7 +33,7 @@ export async function postDeskReply(user: User, id: string, text: string): Promi
         ? await replyOnInstagram(token, comment.externalId, body)
         : await replyToYouTubeComment(token, comment.externalId, body);
   } catch (err) {
-    throw new ApiError(502, err instanceof Error ? err.message : "The reply didn't go.");
+    throw new ApiError(502, failureText(err));
   }
   await prisma.inboxComment.update({
     where: { id: comment.id },

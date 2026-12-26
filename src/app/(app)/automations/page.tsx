@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getScopeClientId } from "@/lib/client-scope";
 import { getTimeZone } from "@/lib/timezone-server";
-import { getAuth } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
 import { workspaceFeatureAvailable } from "@/lib/plans";
 import { getAutomationsPage } from "@/lib/automations/data";
 import { isAutomationsTab } from "@/lib/automations/config";
@@ -16,7 +16,7 @@ export default async function AutomationsPage({
 }) {
   // Hidden until Meta grants comment and message access (lib/automations/config.ts),
   // except in workspaces unlocked early.
-  const { user } = await getAuth();
+  const user = await getCurrentUser();
   if (!user || !(await workspaceFeatureAvailable(user.workspaceId, "ig_automations"))) notFound();
 
   const [{ connected, tab, period, activityPage, leadPage, leadQuery, activityFilter }, clientId, timeZone] = await Promise.all([

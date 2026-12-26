@@ -23,6 +23,9 @@ async function picture(url: string | null): Promise<string | null> {
   }
 }
 
+/** How long drawing may take: emoji, and letters its own font lacks, come from other services meanwhile. */
+const DRAW_TIMEOUT_MS = 5_000;
+
 function initials(name: string): string {
   const words = name.trim().split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w));
   return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? name).slice(0, 2)).toUpperCase();
@@ -33,8 +36,30 @@ export default async function Image({ params }: { params: Promise<{ slug: string
   const page = await getPublicBioMeta(slug);
   const color = page?.color ?? "#2A6FF2";
   const avatar = await picture(page?.avatarUrl ?? null);
-  const host = SITE_URL.replace(/^https?:\/\//, "");
+  const address = `${SITE_URL.replace(/^https?:\/\//, "")}/b/${slug}`;
 
+  const full = draw({ color, avatar, name: page?.name ?? "Cue", title: (page?.title ?? "Link page").slice(0, 60), bio: page?.bio?.slice(0, 120), address });
+  const drawn = await Promise.race([
+    full.arrayBuffer(),
+    new Promise<never>((_, fail) => setTimeout(fail, DRAW_TIMEOUT_MS, new Error("not drawn in time"))),
+  ]).catch((e) => {
+    console.error(`[bio] share picture of ${slug}:`, e);
+    return null;
+  });
+  // Else one of the address alone. Its letters are all in the font.
+  return drawn ? new Response(drawn, { headers: full.headers }) : draw({ color, avatar: null, name: slug, title: slug, address });
+}
+
+interface Card {
+  color: string;
+  avatar: string | null;
+  name: string;
+  title: string;
+  bio?: string;
+  address: string;
+}
+
+function draw({ color, avatar, name, title, bio, address }: Card) {
   return new ImageResponse(
     (
       <div
@@ -68,17 +93,13 @@ export default async function Image({ params }: { params: Promise<{ slug: string
               fontWeight: 700,
             }}
           >
-            {initials(page?.name ?? "Cue")}
+            {initials(name)}
           </div>
         )}
         <div style={{ display: "flex", flexDirection: "column", flex: 1, gap: 20 }}>
-          <div style={{ fontSize: 72, fontWeight: 700, lineHeight: 1.05 }}>
-            {(page?.title ?? "Link page").slice(0, 60)}
-          </div>
-          {page?.bio && (
-            <div style={{ fontSize: 34, color: "#5b5d6b", lineHeight: 1.35 }}>{page.bio.slice(0, 120)}</div>
-          )}
-          <div style={{ fontSize: 26, color: "#5b5d6b", marginTop: 12 }}>{`${host}/b/${slug}`}</div>
+          <div style={{ fontSize: 72, fontWeight: 700, lineHeight: 1.05 }}>{title}</div>
+          {bio && <div style={{ fontSize: 34, color: "#5b5d6b", lineHeight: 1.35 }}>{bio}</div>}
+          <div style={{ fontSize: 26, color: "#5b5d6b", marginTop: 12 }}>{address}</div>
         </div>
       </div>
     ),

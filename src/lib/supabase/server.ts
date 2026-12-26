@@ -9,6 +9,16 @@ export function isSupabaseConfigured(): boolean {
   );
 }
 
+/**
+ * A fetch for the sign-in service, which gives up on a request after `ms`. The
+ * library then tries a renewal again, for half a minute at most, and when that
+ * doesn't work either it keeps the session for the next request.
+ */
+export const authFetch =
+  (ms = 8_000): typeof fetch =>
+  (input, init) =>
+    fetch(input, { ...init, signal: AbortSignal.timeout(ms) });
+
 export async function createClient() {
   const cookieStore = await cookies();
   return createServerClient(
@@ -16,6 +26,7 @@ export async function createClient() {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookieOptions: sessionCookieOptions,
+      global: { fetch: authFetch() },
       cookies: {
         getAll() {
           return cookieStore.getAll();

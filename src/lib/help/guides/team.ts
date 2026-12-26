@@ -68,8 +68,8 @@ export const inviteTeammates: HelpGuide = {
           a: "Find them under **Pending invites** and click **Resend**.",
         },
         {
-          q: "\"Email isn't set up yet, so share the link yourself.\"",
-          a: "The invite was created but not emailed. Click **Copy link** and send it to them.",
+          q: "\"The email may not have gone out, so share the link yourself.\"",
+          a: "The invite was created, but Cue couldn't confirm that its email was sent. Click **Copy link** and send it to them.",
         },
         { q: "\"Only admins can invite admins.\"", a: "Ask an admin, or invite them as a Manager." },
         {

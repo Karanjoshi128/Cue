@@ -51,5 +51,5 @@ systemctl daemon-reload
 systemctl enable --now cue-watch.timer >/dev/null
 systemctl start cue-watch.service
 journalctl -u cue-watch -n 3 --no-pager -o cat
-systemctl list-timers cue-watch.timer --no-pager | head -2
+systemctl list-timers cue-watch.timer --no-pager --no-legend
 echo "== done"

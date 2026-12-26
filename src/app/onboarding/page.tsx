@@ -5,6 +5,7 @@ import { getAuth } from "@/lib/auth";
 import { decrypt } from "@/lib/crypto";
 import { pendingInvitesFor } from "@/lib/invites";
 import { AuthShell } from "@/components/auth-shell";
+import { SignInUnreachable } from "@/components/sign-in-unreachable";
 import { OnboardingForm } from "@/components/onboarding-form";
 import { InviteActions } from "@/components/invite-actions";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,9 @@ export default async function OnboardingPage({
 }: {
   searchParams: Promise<{ create?: string }>;
 }) {
-  const { user, email, needsOnboarding, viewAs } = await getAuth();
+  const auth = await getAuth();
+  if (auth.unreachable) return <SignInUnreachable />;
+  const { user, email, needsOnboarding, viewAs } = auth;
   const { create } = await searchParams;
   if (!email) redirect("/login");
   if (viewAs) redirect("/dashboard");

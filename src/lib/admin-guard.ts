@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getAuth } from "@/lib/auth";
+import { knownAuth } from "@/lib/auth";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { isPlatformAdminEmail } from "@/lib/platform-admin";
 import { mobileAdminPrincipal } from "@/lib/mobile/principal";
@@ -12,7 +12,7 @@ import { mobileAdminPrincipal } from "@/lib/mobile/principal";
 export async function getPlatformAdminEmail(): Promise<string | null> {
   const mobile = mobileAdminPrincipal.getStore();
   if (mobile) return isPlatformAdminEmail(mobile.email) ? mobile.email : null;
-  const { email } = await getAuth();
+  const { email } = await knownAuth();
   return isPlatformAdminEmail(email) ? email : null;
 }
 

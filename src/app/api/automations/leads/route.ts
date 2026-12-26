@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { format } from "date-fns";
+import type { User } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getAuth } from "@/lib/auth";
+import { apiErrorResponse } from "@/lib/api";
+import { requireUser } from "@/lib/auth";
 import { getScopeClientId } from "@/lib/client-scope";
 import { workspaceFeatureAvailable, workspaceHasFeature } from "@/lib/plans";
 
@@ -30,8 +32,12 @@ function slug(s: string): string {
  * ?with=email or ?with=phone keeps only people who shared one.
  */
 export async function GET(req: NextRequest) {
-  const { user } = await getAuth();
-  if (!user) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  let user: User;
+  try {
+    user = await requireUser();
+  } catch (e) {
+    return apiErrorResponse(e);
+  }
   if (
     !(await workspaceFeatureAvailable(user.workspaceId, "ig_automations")) ||
     !(await workspaceHasFeature(user.workspaceId, "ig_automations"))

@@ -604,7 +604,7 @@ export function PricingCheckout({
               ? `The preview applied Cue ${pricing.name} to ${selectedWorkspace?.name}.`
               : result?.signInEmail !== undefined
                 ? result.workspace
-                  ? `${result.workspace} is on Cue ${result.plan}. Sign in with ${result.signInEmail} to start; we've emailed you the details.` +
+                  ? `${result.workspace} is on Cue ${result.plan}. Sign in with ${result.signInEmail} to start${result.emailed ? "; we've emailed you the details" : ""}.` +
                     (result.existingAccount ? " It's in your workspace menu." : "")
                   : `Payment received. We'll email ${result.signInEmail || "you"} as soon as your workspace is ready, usually within minutes.`
                 : result?.active

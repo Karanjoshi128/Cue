@@ -81,8 +81,9 @@ const env = {
   LINKEDIN_PAGES_CLIENT_SECRET: "test-secret",
   GOOGLE_CLIENT_ID: "test-app",
   CRON_SECRET: "test-cron",
-  // The demo workspace's owner also sees the admin panel.
-  PLATFORM_ADMIN_EMAILS: "maya@northwind.example",
+  // The demo workspace's owner also sees the admin panel, and so does the one
+  // whose sign-in server goes down.
+  PLATFORM_ADMIN_EMAILS: "maya@northwind.example,server-is-down@example.com",
 };
 
 /** Builds the app; the build may use the network, for the fonts. */

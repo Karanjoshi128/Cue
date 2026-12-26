@@ -1,16 +1,19 @@
 import { createHash, randomBytes } from "node:crypto";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { after } from "next/server";
 import { z } from "zod";
 import { isPlatformAdminEmail } from "@/lib/platform-admin";
 import { prisma } from "@/lib/prisma";
 import { clientIp, takeLimit } from "@/lib/rate-limit";
-import { isSupabaseConfigured } from "@/lib/supabase/server";
+import { authFetch, isSupabaseConfigured } from "@/lib/supabase/server";
 import { MobileError, readJson, unauthorized } from "./http";
 
 const DAY = 24 * 60 * 60_000;
 const SESSION_MS = 60 * DAY;
 const RENEW_WITHIN_MS = 30 * DAY;
+/** How long it takes to refuse a sign-in, and what the sign-in service gets of it. */
+const REFUSAL_MS = 4_000;
+const VERIFY_MS = 3_000;
 const EMAIL = z.string().trim().max(254).email().toLowerCase();
 const CODE = z.string().trim().regex(/^\d{6}$/, "Enter the six-digit code.");
 export const deviceName = z.string().trim().min(1).max(100);
@@ -103,10 +106,11 @@ function takeAttempt(flow: "start" | "verify", request: Request, email: string):
   return takeLimit(`mobile-${flow}`, ip) || takeLimit(`mobile-${flow}-email`, `${ip}:${sha256(email)}`);
 }
 
-function supabaseAuth() {
+function supabaseAuth(limitMs: number) {
   // The mobile app owns its bearer session, so OTP must never set web cookies.
   return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: authFetch(limitMs) },
   }).auth;
 }
 
@@ -118,7 +122,8 @@ export async function startAuth(request: Request) {
     after(async () => {
       if (!isPlatformAdminEmail(email)) return;
       try {
-        const { error } = await supabaseAuth().signInWithOtp({ email, options: { shouldCreateUser: false } });
+        // Longer than on the web: the answer comes after the email has been sent.
+        const { error } = await supabaseAuth(15_000).signInWithOtp({ email, options: { shouldCreateUser: false } });
         if (error) console.warn("[mobile] Supabase declined an OTP request.");
       } catch {
         console.warn("[mobile] Supabase OTP request failed.");
@@ -131,7 +136,10 @@ export async function startAuth(request: Request) {
 export async function verifyCode(email: string, code: string): Promise<boolean> {
   if (!isPlatformAdminEmail(email)) return false;
   if (!isSupabaseConfigured()) return process.env.NODE_ENV !== "production" && code === "000000";
-  const { data, error } = await supabaseAuth().verifyOtp({ email, token: code, type: "email" });
+  const { data, error } = await supabaseAuth(VERIFY_MS).verifyOtp({ email, token: code, type: "email" });
+  if (isAuthRetryableFetchError(error)) {
+    throw new MobileError(503, "unavailable", "We can't reach the sign-in service. Try again in a minute.");
+  }
   return !error && data.user?.email?.toLowerCase() === email && isPlatformAdminEmail(email);
 }
 
@@ -149,7 +157,19 @@ async function requireCode(request: Request, email: string, code: string) {
 
 export async function verifyAuth(request: Request) {
   const input = z.object({ email: EMAIL, code: CODE, deviceName }).parse(await readJson(request));
-  await requireCode(request, input.email, input.code);
+  const refusedAt = Date.now() + REFUSAL_MS;
+  // Only an admin's code is ever sent to the sign-in service. A refusal must
+  // not tell a stranger that the address is an admin's: a wrong code and no
+  // answer read the same, and take as long as any other address.
+  await requireCode(request, input.email, input.code).catch(async (e) => {
+    if (!(e instanceof MobileError) || (e.code !== "invalid_code" && e.code !== "unavailable")) throw e;
+    await new Promise((done) => setTimeout(done, refusedAt - Date.now()));
+    throw new MobileError(
+      401,
+      "invalid_code",
+      "That email or code is wrong or has expired, or the sign-in service isn't answering. Codes last 10 minutes: ask for a new one.",
+    );
+  });
   return newSession(input.email, input.deviceName, request);
 }
 

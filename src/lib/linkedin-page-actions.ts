@@ -11,6 +11,7 @@ import type { ActionResult } from "@/lib/action-result";
 import {
   clearPending,
   MAX_PAGES,
+  namelessPage,
   PAGE_SCOPES,
   pageUrn,
   readPending,
@@ -64,8 +65,9 @@ export async function connectLinkedInPages(
       tokenExpires: new Date(token.expiresAt),
     };
     await prisma.$transaction(
-      assignments.map((a) =>
-        prisma.socialAccount.upsert({
+      assignments.map((a) => {
+        const displayName = names.get(a.pageId)!;
+        return prisma.socialAccount.upsert({
           where: {
             clientId_platform_externalId: {
               clientId: a.clientId,
@@ -73,17 +75,18 @@ export async function connectLinkedInPages(
               externalId: pageUrn(a.pageId),
             },
           },
-          update: { ...tokens, displayName: names.get(a.pageId)!, scopes: PAGE_SCOPES },
+          // A Page that is connected again keeps its name when LinkedIn didn't tell it this time.
+          update: { ...tokens, scopes: PAGE_SCOPES, ...(displayName === namelessPage(a.pageId) ? {} : { displayName }) },
           create: {
             clientId: a.clientId,
             platform: "LINKEDIN",
             externalId: pageUrn(a.pageId),
-            displayName: names.get(a.pageId)!,
+            displayName,
             scopes: PAGE_SCOPES,
             ...tokens,
           },
-        }),
-      ),
+        });
+      }),
     );
 
     await clearPending();

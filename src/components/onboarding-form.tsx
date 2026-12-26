@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { createWorkspace } from "@/lib/actions";
+import { unwrap } from "@/lib/action-result";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -27,7 +28,7 @@ export function OnboardingForm({ suggestion }: { suggestion?: string }) {
     if (!trimmed) return toast.error("Give your workspace a name");
     setLoading(true);
     try {
-      await createWorkspace(trimmed);
+      unwrap(await createWorkspace(trimmed));
       // On success the server action redirects to the dashboard.
     } catch (e) {
       if (isRedirect(e)) throw e;

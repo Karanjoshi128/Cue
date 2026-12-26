@@ -115,5 +115,5 @@ WantedBy=timers.target
 EOF
 systemctl daemon-reload
 systemctl enable --now cue-backup.timer >/dev/null
-systemctl list-timers cue-backup.timer --no-pager | head -2
+systemctl list-timers cue-backup.timer --no-pager --no-legend
 echo "== done"

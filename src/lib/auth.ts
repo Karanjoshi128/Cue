@@ -1,9 +1,11 @@
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { isPlatformAdminEmail, readViewAsCookie } from "@/lib/platform-admin";
 import { ApiError } from "@/lib/api";
+import { SIGN_IN_UNREACHABLE, SIGN_IN_UNREACHABLE_DIGEST } from "@/lib/sign-in-unreachable";
 import type { User } from "@prisma/client";
 
 export interface ViewAsState {
@@ -14,7 +16,18 @@ export interface ViewAsState {
   adminEmail: string;
 }
 
+/**
+ * The sign-in service doesn't answer, so nobody can say who this is. A type of
+ * its own, so that whoever calls getAuth has to decide what happens then:
+ * treated as a stranger, a signed-in person would think they had been signed
+ * out, or could pay for a workspace they already have.
+ */
+interface AuthUnknown {
+  unreachable: true;
+}
+
 export interface AuthState {
+  unreachable?: false;
   /** The workspace member, if the signed-in email belongs to one. */
   user: User | null;
   /** The authenticated email - set even before the person has a workspace. */
@@ -46,7 +59,7 @@ export const DEV_USER_COOKIE = "cue_dev_user";
  * onboarding flow creates their Workspace + admin User. Invited emails are
  * pre-created as members of the inviter's workspace, so they resolve to a User.
  */
-export const getAuth = cache(async (): Promise<AuthState> => {
+export const getAuth = cache(async (): Promise<AuthState | AuthUnknown> => {
   let email: string | null;
   if (!isSupabaseConfigured()) {
     // Fail CLOSED in production: never impersonate a tenant when the auth
@@ -63,7 +76,8 @@ export const getAuth = cache(async (): Promise<AuthState> => {
     // Verifies the session token locally against the project's signing key,
     // instead of asking Supabase's Auth server on every render and prefetch
     // (which ran into its rate limit). src/proxy.ts keeps the token fresh.
-    const { data } = await supabase.auth.getClaims();
+    const { data, error } = await supabase.auth.getClaims();
+    if (isAuthRetryableFetchError(error)) return { unreachable: true };
     const claimed = data?.claims.email;
     // Normalize to lowercase so invited rows (stored lowercased) always match.
     email = typeof claimed === "string" && claimed ? claimed.toLowerCase() : null;
@@ -186,8 +200,27 @@ async function resolveViewAs(
   };
 }
 
+/** getAuth for whoever can only ask to try again while nobody can say who this is: throws a 503. */
+export async function knownAuth(): Promise<AuthState> {
+  const auth = await getAuth();
+  if (auth.unreachable) {
+    throw Object.assign(new ApiError(503, SIGN_IN_UNREACHABLE), { digest: SIGN_IN_UNREACHABLE_DIGEST });
+  }
+  return auth;
+}
+
 export async function getCurrentUser(): Promise<User | null> {
-  return (await getAuth()).user;
+  return (await knownAuth()).user;
+}
+
+export const BANNED_MESSAGE = "This account has been suspended. Contact Cue support.";
+
+/** Why there's no member to act for. Signing in again only helps those who aren't signed in. */
+function noMember({ blocked, needsOnboarding }: AuthState): ApiError {
+  if (blocked?.kind === "banned") return new ApiError(403, BANNED_MESSAGE);
+  if (blocked) return new ApiError(403, "This workspace is suspended. Contact Cue support.");
+  if (needsOnboarding) return new ApiError(403, "You're not in a workspace any more. Reload the page.");
+  return new ApiError(401, "Sign in to continue.");
 }
 
 const READ_ONLY_MESSAGE =
@@ -199,8 +232,8 @@ const READ_ONLY_MESSAGE =
  * and page renders, which only read, are not Server Actions.
  */
 export async function requireUser(): Promise<User> {
-  const auth = await getAuth();
-  if (!auth.user) throw new Error("UNAUTHENTICATED");
+  const auth = await knownAuth();
+  if (!auth.user) throw noMember(auth);
   if (auth.viewAs && (await isActionRequest())) {
     throw new ApiError(403, READ_ONLY_MESSAGE);
   }
@@ -226,8 +259,8 @@ async function isActionRequest(): Promise<boolean> {
  * isn't a Server Action and so isn't caught by the check above.
  */
 export async function requireWritableUser(): Promise<User> {
-  const auth = await getAuth();
-  if (!auth.user) throw new Error("UNAUTHENTICATED");
+  const auth = await knownAuth();
+  if (!auth.user) throw noMember(auth);
   if (auth.viewAs) throw new ApiError(403, READ_ONLY_MESSAGE);
   return auth.user;
 }

@@ -1,14 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { connectingUser, endOAuthState, readOAuthState } from "@/lib/oauth-guard";
+import { answerCallback, connectingUser, PLATFORM_TIMEOUT_MS, readOAuthState } from "@/lib/oauth-guard";
 import { encrypt } from "@/lib/crypto";
 import { publicUrl } from "@/lib/public-url";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  // Every exit drops the nonce cookie, so a callback link works only once.
-  return endOAuthState(await connect(req), "youtube");
+  return answerCallback(req, "youtube", connect);
 }
 
 async function connect(req: NextRequest): Promise<NextResponse> {
@@ -50,6 +49,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
       client_id: process.env.GOOGLE_CLIENT_ID ?? "",
       client_secret: process.env.GOOGLE_CLIENT_SECRET ?? "",
     }),
+    signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS),
   });
   if (!tokenRes.ok) {
     return NextResponse.redirect(publicUrl("/clients?error=youtube_token", req));
@@ -74,6 +74,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
   // Identify the Google account (openid/email/profile).
   const meRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
     headers: { Authorization: `Bearer ${token.access_token}` },
+    signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS),
   });
   if (!meRes.ok) {
     return NextResponse.redirect(publicUrl("/clients?error=youtube_profile", req));

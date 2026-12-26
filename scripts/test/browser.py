@@ -198,10 +198,13 @@ async def strangers_are_kept_out(browser, _states):
 async def signing_in(browser, _states):
     async with Visitor(browser) as v:
         await sign_in(v, MANAGER, code="111111")
-        await expect(v.page.get_by_text(re.compile("expired|invalid|wrong", re.I)).first).to_be_visible()
+        await expect(v.page.get_by_text("That code is wrong or has expired.")).to_be_visible()
         assert not await v.session(), "a wrong code signed someone in"
-        await v.page.get_by_label("Sign-in code").fill(CODE)
-        await v.page.get_by_role("button", name="Verify and sign in").click()
+        for code in ("429429", CODE):  # the first is answered with "too many tries", see fake-auth.mjs
+            await v.page.get_by_label("Sign-in code").fill(code)
+            await v.page.get_by_role("button", name="Verify and sign in").click()
+            if code != CODE:
+                await expect(v.page.get_by_text("Too many tries.")).to_be_visible()
         await v.page.wait_for_url("**/dashboard")
         await expect(v.page.locator("h1").first).to_be_visible()
 

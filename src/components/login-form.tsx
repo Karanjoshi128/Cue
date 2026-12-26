@@ -12,6 +12,19 @@ import { Turnstile } from "@/components/turnstile";
 // Supabase allows one code per email every 60 seconds by default.
 const RESEND_COOLDOWN_S = 60;
 
+// Said instead of the sign-in server's own wording, by its error code. The
+// 10 minutes are set in ops/oracle-vm/05-auth.sh.
+const PROBLEMS: Record<string, string> = {
+  otp_expired:
+    "That code is wrong or has expired. Codes last 10 minutes: use the newest email, or ask for a new one.",
+  over_request_rate_limit: "Too many tries. Wait a few minutes, then try again.",
+};
+
+function problemText(e: unknown, fallback: string) {
+  const code = (e as { code?: string } | null)?.code;
+  return (code && PROBLEMS[code]) || (e instanceof Error ? e.message : fallback);
+}
+
 /**
  * Passwordless sign-in via an emailed one-time code.
  *
@@ -82,9 +95,7 @@ export function LoginForm({
       toast.success(`Code sent to ${address}`, { id: t });
       setStep("code");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to send code", {
-        id: t,
-      });
+      toast.error(problemText(e, "Failed to send code"), { id: t });
     } finally {
       setLoading(false);
       // The token is spent either way; fetch a fresh one for a resend.
@@ -117,10 +128,7 @@ export function LoginForm({
       // auth cookies instead of replaying a cached "/" → /login payload.
       window.location.href = next ?? "/dashboard";
     } catch (e) {
-      toast.error(
-        e instanceof Error ? e.message : "That code didn't work - try again",
-        { id: t },
-      );
+      toast.error(problemText(e, "That code didn't work - try again"), { id: t });
       setLoading(false);
     }
   }

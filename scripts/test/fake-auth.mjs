@@ -3,9 +3,11 @@
 // with ES256, publishes the key, and swaps the refresh token at each refresh;
 // the old one keeps working for REUSE_S, because one page view can renew a
 // session several times at once. Every code is SIGN_IN_CODE; nothing is sent.
+// TOO_MANY_CODE gets the answer to someone who has tried too many.
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 
 export const SIGN_IN_CODE = "424242";
+const TOO_MANY_CODE = "429429";
 const LIFE_S = 3600;
 const REUSE_S = 10; // GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL on the server
 
@@ -63,6 +65,7 @@ export function createFakeAuth(origin) {
     if (route === "GET /.well-known/jwks.json") return send(200, { keys: [jwk] });
     if (route === "POST /otp") return send(200, {});
     if (route === "POST /verify") {
+      if (input.token === TOO_MANY_CODE) return refuse(429, "over_request_rate_limit", "Request rate limit reached");
       if (input.token !== SIGN_IN_CODE) return refuse(403, "otp_expired", "Token has expired or is invalid");
       return send(200, open({ user: userFor(input.email), id: randomUUID(), signedInAt: Math.floor(Date.now() / 1000) }));
     }

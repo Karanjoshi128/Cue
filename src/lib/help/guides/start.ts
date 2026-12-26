@@ -87,7 +87,7 @@ export const signIn: HelpGuide = {
           text: "Type your work email in **Work email** and click **Email me a sign-in code**.",
         },
         {
-          text: "Open the email from Cue and copy the code. It's a number, 6 to 10 digits long.",
+          text: "Open the email from Cue and copy the code, a 6-digit number.",
         },
         {
           text: "Paste it into **Sign-in code** and click **Verify and sign in**.",
@@ -112,7 +112,7 @@ export const signIn: HelpGuide = {
         },
         {
           q: "The code says it's invalid or expired.",
-          a: "Codes only work once and for a short time. Ask for a new one with **Resend code** and use the newest email.",
+          a: "A code works once, for 10 minutes. Ask for a new one with **Resend code** and use the newest email. If it says there were too many tries, wait a few minutes first.",
         },
       ],
     },

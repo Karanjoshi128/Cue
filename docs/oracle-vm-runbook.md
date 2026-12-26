@@ -56,7 +56,12 @@ and Supabase pg_cron runs the scheduled jobs.
 - **Sign-in**: Supabase Auth v2.199.0 runs as the `cue-auth` systemd service, as user `cueauth`.
   - It's the same server Supabase runs. It keeps its users in the `auth` schema of the `cue` database.
   - It sends the sign-in code email through Resend's SMTP; the template is
-    `/etc/caddy/cue-auth-templates/code.html`.
+    `/etc/caddy/cue-auth-templates/code.html`. A code works once, for 10 minutes.
+  - It limits each visitor, per 5 minutes: 30 codes asked for, 30 codes tried, 150 session renewals.
+    After that it answers 429 until the count drains. It knows a visitor by the `X-Cue-Client-Ip`
+    header, which Caddy sets on every request to `/auth/v1/*` and visitors can't choose.
+    Cue's own calls come from 127.0.0.1 and get no header, so they aren't limited. Keep it that way:
+    Cue renews everyone's session from this machine, and a 429 on a renewal signs that person out.
   - It signs sessions with an ES256 key, and the app verifies them locally via
     `/auth/v1/.well-known/jwks.json`.
   - Its keys are in `/etc/cue-auth/keys.json`, which also holds the anon key the app uses.
@@ -144,6 +149,18 @@ If any step fails, the live release keeps serving and the workflow turns red.
 From GitHub, deploys only go forward: a run that carries an older commit than the live one (it waited,
 or someone ran it again) changes nothing. Cancelling a run whose deploy has started doesn't stop it: the VM
 finishes it.
+
+**A merge only ships the app.** After a change in `ops/oracle-vm/`, install it on the VM by hand,
+and keep a copy of the file you replace (`sudo cp -p FILE FILE.bak-<date>`):
+- **Caddyfile**: copy it to `/etc/caddy/Caddyfile`, check it, then reload, which drops no requests:
+  ```bash
+  sudo bash -c 'runuser -u caddy -- env $(cat /etc/caddy/cloudflare.env) caddy validate --config /etc/caddy/Caddyfile'
+  sudo systemctl reload caddy
+  ```
+- **Sign-in settings** (`05-auth.sh`): change the same lines in `/etc/cue-auth/auth.env`, and the
+  email in `/etc/caddy/cue-auth-templates/code.html`. Then `sudo systemctl restart cue-auth`.
+  Nobody is signed out: the app checks sessions itself, and tries again if a renewal hits the restart.
+- **cue-deploy**: `sudo install -m 755 cue-deploy /usr/local/bin/cue-deploy`.
 
 **Database changes still go first.** Before merging code that needs them, apply the schema SQL to the
 production database:
@@ -308,7 +325,8 @@ Once the VM has run stably for a few days:
    ```
 2. Keep **Bot Fight Mode off**: it can't skip paths and would block publishing.
 3. In the Caddyfile, trust Cloudflare's ranges so logs and rate limits see real
-   visitor IPs (`trusted_proxies` + `client_ip_headers CF-Connecting-IP`).
+   visitor IPs (`trusted_proxies` + `client_ip_headers CF-Connecting-IP`). Do this **before**
+   step 4: otherwise everyone behind one Cloudflare address shares one sign-in limit.
 4. Turn the `@` and `www` records orange (proxied). SSL mode is already Full (strict),
    and Caddy's Let's Encrypt certificate keeps working behind the proxy.
 5. Then limit ports 80/443 to Cloudflare's IP ranges in both firewalls.

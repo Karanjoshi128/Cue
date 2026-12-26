@@ -1,2 +1,4 @@
 # Server scripts run on Linux; keep LF even in Windows checkouts.
 ops/oracle-vm/** text eol=lf
+# Run by bash, also from a Windows checkout copied to a server.
+*.sh text eol=lf

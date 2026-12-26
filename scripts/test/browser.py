@@ -123,6 +123,13 @@ class Visitor:
         value = "".join(jar[n]["value"] for n in names).removeprefix("base64-")
         return json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
 
+    async def assert_https_only(self):
+        """Checks that no cookie Cue left in this browser would travel over plain http."""
+        jar = await self.context.cookies()
+        assert jar, "there are no cookies to check"
+        loose = [c["name"] for c in jar if not c["secure"]]
+        assert not loose, f"not limited to HTTPS: {', '.join(loose)}"
+
     async def set_session(self, session):
         value = "base64-" + base64.urlsafe_b64encode(json.dumps(session).encode()).decode().rstrip("=")
         await self.context.clear_cookies()
@@ -217,14 +224,17 @@ async def signing_in(browser, _states):
                 await expect(v.page.get_by_text("Too many tries.")).to_be_visible()
         await v.page.wait_for_url("**/dashboard")
         await expect(v.page.locator("h1").first).to_be_visible()
+        await v.assert_https_only()
 
-        # An hour later: the next page view renews the session.
+        # An hour later: the next page view renews the session. The cookie put in here has no
+        # HTTPS limit, like the ones from before Cue set it: renewing adds it.
         before = await v.session()
         await v.set_session({**before, "expires_at": int(time.time()) - 60})
         await v.open("/queue")
         after = await v.session()
         assert after["refresh_token"] != before["refresh_token"], "an old session wasn't renewed"
         assert after["expires_at"] > time.time(), "the renewed session has already expired"
+        await v.assert_https_only()
 
         # One the sign-in server no longer knows ends at the login page.
         await v.set_session({**after, "expires_at": int(time.time()) - 60, "refresh_token": "unknown"})
@@ -361,6 +371,23 @@ def row_with(page, text):
     return page.get_by_role("listitem").filter(has_text=text).first
 
 
+async def choices_are_remembered(browser, states):
+    async with Visitor(browser, states[OWNER]) as v:
+        # As a Cue from before "HTTPS only" left it. The time zone is still the same.
+        await v.context.add_cookies([{"name": "cue_tz", "value": "Asia%2FCalcutta", "url": BASE}])
+        await v.go("/calendar")
+        await v.page.get_by_role("group", name="View").get_by_role("button", name="List").click()
+        await v.page.wait_for_url("**view=list**")
+        await v.page.get_by_label("Breadcrumb").get_by_role("button", name="All clients").click()
+        await v.page.get_by_role("menuitem", name="Sunmeadow Organics").click()
+        await v.page.goto(BASE + "/calendar")
+        await expect(v.page.get_by_role("group", name="View").get_by_role("button", name="List")).to_have_attribute("aria-pressed", "true")
+        await expect(v.page.get_by_role("button", name="Sunmeadow Organics", exact=True).first).to_be_visible()
+        names = {c["name"] for c in await v.context.cookies()}
+        assert {"cue_cal", "cue_client", "cue_tz"} <= names, f"only found {names}"
+        await v.assert_https_only()
+
+
 async def drafts_and_schedules(browser, states):
     text = "Browser check: a draft"
     async with Visitor(browser, states[OWNER]) as v:
@@ -432,6 +459,7 @@ def all_checks():
     yield "a new person starts with onboarding", a_new_person_starts_with_onboarding
     yield "the admin panel is for admins", the_admin_panel_is_for_admins
     yield "connecting accounts asks for the reviewed permissions", connecting_accounts
+    yield "choices are remembered", choices_are_remembered
     yield "compose: draft, schedule, delete", drafts_and_schedules
     yield "compose: post now", post_now
     yield "compose: a refused post says why", a_refused_post_says_why

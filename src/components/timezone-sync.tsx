@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { remember } from "@/lib/remember";
 import { TZ_COOKIE } from "@/lib/timezone";
 
 /**
@@ -19,9 +20,9 @@ export function TimezoneSync() {
       .split("; ")
       .find((c) => c.startsWith(`${TZ_COOKIE}=`))
       ?.split("=")[1];
-    if (current && decodeURIComponent(current) === zone) return;
-    document.cookie = `${TZ_COOKIE}=${encodeURIComponent(zone)}; path=/; max-age=31536000; samesite=lax`;
-    router.refresh();
+    // Every time, so that it never runs out and has today's settings.
+    remember(TZ_COOKIE, encodeURIComponent(zone));
+    if (!current || decodeURIComponent(current) !== zone) router.refresh();
   }, [router]);
 
   return null;

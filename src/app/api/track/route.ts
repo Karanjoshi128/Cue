@@ -1,4 +1,5 @@
-import { rateLimited, recordMessage } from "@/lib/site-analytics/ingest";
+import { clientIp, takeLimit } from "@/lib/rate-limit";
+import { recordMessage } from "@/lib/site-analytics/ingest";
 
 // Cue's own cookie-free analytics for the public pages (src/lib/site-analytics).
 // Named neutrally so ad blockers' "analytics" rules don't drop it. Takes JSON
@@ -22,14 +23,6 @@ function hostOf(origin: string): string | null {
   }
 }
 
-/**
- * The visitor's address, used only in memory (see ingest.ts). Cue sits
- * behind Caddy, which puts the real client first in X-Forwarded-For.
- */
-function clientIp(headers: Headers): string | null {
-  return headers.get("x-forwarded-for")?.split(",")[0]?.trim() || headers.get("x-real-ip")?.trim() || null;
-}
-
 function signedIn(cookieHeader: string | null): boolean {
   if (!cookieHeader) return false;
   return cookieHeader.split(";").some((part) => {
@@ -48,7 +41,7 @@ export async function POST(request: Request): Promise<Response> {
   if (signedIn(h.get("cookie"))) return done();
 
   const ip = clientIp(h);
-  if (rateLimited(ip)) return done();
+  if (takeLimit("visit", ip)) return done();
 
   const body = await request.text().catch(() => "");
   if (!body || body.length > MAX_BODY) return done();

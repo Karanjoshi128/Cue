@@ -29,9 +29,21 @@ trycue.space {
 	header Strict-Transport-Security "max-age=63072000"
 	header -Server
 
-	# Normal uploads go straight to storage; this only caps the old fallback route.
-	request_body {
-		max_size 100MB
+	# The most one request may hold: Next reads it into memory whole, for a page
+	# before it knows who is asking. Media doesn't pass here, it goes straight to
+	# storage; /api/upload is the old way, for when that doesn't work.
+	@small not path /api/webhooks/* /api/mailer/* /api/upload
+	request_body @small {
+		max_size 1MiB
+	}
+	# One delivery from Meta can hold 1,000 events.
+	@large path /api/webhooks/* /api/mailer/* /api/upload
+	request_body @large {
+		max_size 5MiB
+	}
+	handle_errors 413 {
+		header Content-Type application/json
+		respond `{"error":"This request is too big."}` 413
 	}
 
 	log {

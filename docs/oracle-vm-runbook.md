@@ -44,7 +44,7 @@ and Supabase pg_cron runs the scheduled jobs.
 
 - **Caddy** (`/etc/caddy/Caddyfile`, source in [ops/oracle-vm/Caddyfile](../ops/oracle-vm/Caddyfile)).
   - It terminates HTTPS and redirects `www` to the apex.
-  - It compresses responses (zstd/gzip) and caps request bodies at 100 MB.
+  - It compresses responses (zstd/gzip) and caps a request at 1 MiB (webhooks and the old upload route: 5).
   - It sends `/auth/v1/*` to the sign-in server, but only the paths Cue uses. Everything else there
     answers 404: the admin API, passwords, other emails. If a later version of the sign-in library
     needs another path, add it to `@closed` in the Caddyfile.
@@ -333,7 +333,9 @@ Once the VM has run stably for a few days:
 2. Keep **Bot Fight Mode off**: it can't skip paths and would block publishing.
 3. In the Caddyfile, trust Cloudflare's ranges so logs and rate limits see real
    visitor IPs (`trusted_proxies` + `client_ip_headers CF-Connecting-IP`). Do this **before**
-   step 4: otherwise everyone behind one Cloudflare address shares one sign-in limit.
+   step 4: otherwise everyone behind one Cloudflare address shares one sign-in limit. The app
+   reads the visitor's address from the last `X-Forwarded-For` value, which would be Cloudflare's:
+   make `cue-deploy` write `reverse_proxy … { header_up X-Forwarded-For {client_ip} }`.
    In Cloudflare → Network, set **Pseudo IPv4** to "Overwrite Headers". Behind Cloudflare the site
    also gets IPv6 visitors, and one of those can use a new address for every try.
 4. Turn the `@` and `www` records orange (proxied). SSL mode is already Full (strict),

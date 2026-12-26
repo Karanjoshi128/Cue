@@ -1,9 +1,16 @@
+import { enforceLimit } from "@/lib/api";
 import { originOf } from "@/lib/connector/config";
-import { exchangeCode, isOurResource, OAuthError, refreshGrant } from "@/lib/connector/oauth";
+import {
+  exchangeCode,
+  isOurResource,
+  NO_STORE,
+  OAuthError,
+  oauthErrorResponse,
+  refreshGrant,
+} from "@/lib/connector/oauth";
+import { clientIp, takeLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
-
-const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" };
 
 /** The request's fields: form-encoded per RFC 6749, JSON tolerated. */
 async function fields(req: Request): Promise<Record<string, string | undefined>> {
@@ -18,7 +25,11 @@ async function fields(req: Request): Promise<Record<string, string | undefined>>
   // A client may send its id as HTTP Basic (with no secret: all are public).
   const basic = /^Basic\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
   if (basic && !out.client_id) {
-    out.client_id = decodeURIComponent(Buffer.from(basic, "base64").toString("utf8").split(":")[0]);
+    try {
+      out.client_id = decodeURIComponent(Buffer.from(basic, "base64").toString("utf8").split(":")[0]);
+    } catch {
+      throw new OAuthError("invalid_request", "The Authorization header isn't valid.");
+    }
   }
   return out;
 }
@@ -26,6 +37,7 @@ async function fields(req: Request): Promise<Record<string, string | undefined>>
 /** Swaps a code for tokens, or a refresh token for new ones. */
 export async function POST(req: Request) {
   try {
+    enforceLimit(takeLimit("oauth-token", clientIp(req.headers)));
     const f = await fields(req);
     if (!isOurResource(f.resource, originOf(req))) {
       throw new OAuthError("invalid_target", "That resource isn't served here.");
@@ -45,9 +57,6 @@ export async function POST(req: Request) {
     }
     return Response.json(tokens, { headers: NO_STORE });
   } catch (e) {
-    if (e instanceof OAuthError) {
-      return Response.json({ error: e.code, error_description: e.message }, { status: e.status, headers: NO_STORE });
-    }
-    throw e;
+    return oauthErrorResponse(e);
   }
 }

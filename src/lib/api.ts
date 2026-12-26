@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import type { User } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { clientIp, takeLimit, type LimitName } from "@/lib/rate-limit";
 
 // Shared plumbing for the programmatic API under /api/v1: key handling,
 // bearer authentication, and one error shape for every route.
@@ -17,10 +18,24 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly headers?: Record<string, string>,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+/** Goes ahead at 0, otherwise throws a 429. Takes what takeLimit returns. */
+export function enforceLimit(waitSeconds: number): void {
+  if (!waitSeconds) return;
+  const wait =
+    waitSeconds < 90
+      ? `${waitSeconds} second${waitSeconds === 1 ? "" : "s"}`
+      : `${Math.ceil(waitSeconds / 60)} minutes`;
+  throw new ApiError(429, `Too many requests. Try again in ${wait}.`, {
+    "Retry-After": String(waitSeconds),
+    "Cache-Control": "no-store",
+  });
 }
 
 /**
@@ -29,7 +44,7 @@ export class ApiError extends Error {
  */
 export function apiErrorResponse(err: unknown): NextResponse {
   if (err instanceof ApiError) {
-    return NextResponse.json({ error: err.message }, { status: err.status });
+    return NextResponse.json({ error: err.message }, { status: err.status, headers: err.headers });
   }
   if (err instanceof ZodError) {
     return NextResponse.json(
@@ -108,8 +123,16 @@ function unauthorized(): ApiError {
  *
  * Every failure (no header, malformed, unknown key, revoked key) produces the
  * same 401, so a caller can't learn whether a given key ever existed.
+ *
+ * Too many requests are a 429. `also` names a second limit for this key, for
+ * the requests that cost more than reading.
  */
-export async function requireApiUser(req: Request): Promise<User> {
+export async function requireApiUser(req: Request, also?: LimitName): Promise<User> {
+  return (await requireApiCaller(req, also)).user;
+}
+
+/** The same, with the key's id for whoever counts something else for it. */
+export async function requireApiCaller(req: Request, also?: LimitName): Promise<{ user: User; keyId: string }> {
   const header = req.headers.get("authorization") ?? "";
   const token = /^Bearer\s+(\S+)$/i.exec(header.trim())?.[1];
   if (!token || !token.startsWith(KEY_PREFIX)) throw unauthorized();
@@ -121,7 +144,11 @@ export async function requireApiUser(req: Request): Promise<User> {
       workspace: { select: { suspendedAt: true, disabledFeatures: true } },
     },
   });
-  if (!key || key.revokedAt) throw unauthorized();
+  if (!key || key.revokedAt) {
+    enforceLimit(takeLimit("unknown-token", clientIp(req.headers)));
+    throw unauthorized();
+  }
+  enforceLimit(takeLimit("api-key", key.id));
   // A key belongs to one workspace and works only while its owner is still a
   // member there. People can be in several workspaces and switch between
   // them, so this checks the membership, not where they happen to be now.
@@ -142,6 +169,7 @@ export async function requireApiUser(req: Request): Promise<User> {
   if (key.workspace.disabledFeatures.includes("api")) {
     throw new ApiError(403, "API access is turned off for this workspace. Contact Cue support.");
   }
+  if (also) enforceLimit(takeLimit(also, key.id));
 
   // Telemetry for Settings and usage. Best effort: a failed write here is not
   // a reason to refuse an otherwise valid request.
@@ -153,5 +181,5 @@ export async function requireApiUser(req: Request): Promise<User> {
     .catch(() => {});
 
   // Acts in the key's workspace with the owner's role there.
-  return { ...key.user, workspaceId: key.workspaceId, role: membership.role };
+  return { user: { ...key.user, workspaceId: key.workspaceId, role: membership.role }, keyId: key.id };
 }

@@ -42,6 +42,7 @@ const CODE_MINUTES = 10;
 const CODE_ATTEMPTS = 5;
 const CODES_PER_HOUR = 5;
 const CODE_COOLDOWN_MS = 60_000;
+const CODE_JUST_SENT = "A code was just sent. Wait a minute before asking for another.";
 const LINKS_PER_POST = 10;
 const LINK_EMAILS_PER_DAY = 40;
 const FROM = process.env.APPROVALS_FROM ?? process.env.INVITE_FROM ?? "Cue <invites@trycue.space>";
@@ -888,7 +889,7 @@ export async function sendReviewCode(token: string): Promise<{ sentTo: string }>
   if (!link || linkState(link) !== "open") throw new ApiError(410, "This approval link no longer works.");
   const now = Date.now();
   if (link.codeSentAt && now - link.codeSentAt.getTime() < CODE_COOLDOWN_MS) {
-    throw new ApiError(429, "A code was just sent. Wait a minute before asking for another.");
+    throw new ApiError(429, CODE_JUST_SENT);
   }
   const windowOpen = link.codeWindowAt && now - link.codeWindowAt.getTime() < 3_600_000;
   const inWindow = windowOpen ? link.codesInWindow : 0;
@@ -896,8 +897,10 @@ export async function sendReviewCode(token: string): Promise<{ sentTo: string }>
     throw new ApiError(429, "Too many codes for this link. Try again in an hour.");
   }
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
-  await prisma.approvalLink.update({
-    where: { id: link.id },
+  // Only if no code went out since the link was read: of several requests at
+  // the same moment, one sends an email.
+  const { count } = await prisma.approvalLink.updateMany({
+    where: { id: link.id, codeSentAt: link.codeSentAt },
     data: {
       codeHash: codeHash(link.id, code),
       codeExpiresAt: new Date(now + CODE_MINUTES * 60_000),
@@ -907,6 +910,7 @@ export async function sendReviewCode(token: string): Promise<{ sentTo: string }>
       codeWindowAt: windowOpen ? link.codeWindowAt : new Date(now),
     },
   });
+  if (!count) throw new ApiError(429, CODE_JUST_SENT);
   const sent = await sendMail({
     to: link.email,
     subject: "Your Cue approval code",
@@ -919,6 +923,19 @@ export async function sendReviewCode(token: string): Promise<{ sentTo: string }>
     if (process.env.NODE_ENV !== "production") {
       console.info(`[approvals] dev: code for ${link.email} is ${code}`);
     } else {
+      // As if nobody had asked: the next click tries again, and an earlier
+      // code that did arrive still works.
+      await prisma.approvalLink.updateMany({
+        where: { id: link.id, codeSentAt: new Date(now) },
+        data: {
+          codeHash: link.codeHash,
+          codeExpiresAt: link.codeExpiresAt,
+          codeAttempts: link.codeAttempts,
+          codeSentAt: link.codeSentAt,
+          codesInWindow: link.codesInWindow,
+          codeWindowAt: link.codeWindowAt,
+        },
+      });
       throw new ApiError(503, "We couldn't send the code. Try again in a few minutes.");
     }
   }
@@ -952,15 +969,22 @@ export async function decideOnLink(args: {
     if (!link.codeHash || !link.codeExpiresAt || link.codeExpiresAt.getTime() < Date.now()) {
       throw new ApiError(400, "That code has expired. Ask for a new one.");
     }
-    if (link.codeAttempts >= CODE_ATTEMPTS) {
-      throw new ApiError(429, "Too many wrong codes. Ask for a new one.");
-    }
+    // Counted before it's compared, so guesses sent at the same moment can't
+    // all be tried against one reading of the count. Only for the code that was
+    // read: a newer one has tries of its own.
+    const thisCode = { id: link.id, codeHash: link.codeHash };
+    const { count } = await prisma.approvalLink.updateMany({
+      where: { ...thisCode, codeAttempts: { lt: CODE_ATTEMPTS } },
+      data: { codeAttempts: { increment: 1 } },
+    });
+    if (!count) throw new ApiError(429, "Too many wrong codes. Ask for a new one.");
     const given = Buffer.from(codeHash(link.id, args.code.trim()));
     const want = Buffer.from(link.codeHash);
     if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
-      await prisma.approvalLink.update({ where: { id: link.id }, data: { codeAttempts: { increment: 1 } } });
       throw new ApiError(400, "That code isn't right. Check the email and try again.");
     }
+    // Only wrong codes count: a decision refused below can be sent again.
+    await prisma.approvalLink.updateMany({ where: thisCode, data: { codeAttempts: { decrement: 1 } } });
     verifiedBy = "code";
   }
   const usedCode = !trusted;

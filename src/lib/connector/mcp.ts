@@ -1,6 +1,7 @@
 import type { User } from "@prisma/client";
 import { ZodError } from "zod";
-import { ApiError, requireApiUser } from "@/lib/api";
+import { ApiError, enforceLimit, requireApiCaller } from "@/lib/api";
+import { clientIp, takeLimit } from "@/lib/rate-limit";
 import {
   ACCESS_PREFIX,
   LEGACY_VERSIONS,
@@ -8,7 +9,7 @@ import {
   RESOURCE_METADATA_PATH,
   originOf,
 } from "./config";
-import { userForAccessToken } from "./oauth";
+import { findAccessToken, userForGrant } from "./oauth";
 import { findTool, listTools } from "./tools";
 
 // The MCP endpoint (Streamable HTTP, JSON responses only, no sessions).
@@ -85,16 +86,25 @@ function bearer(req: Request): string | undefined {
   return /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization")?.trim() ?? "")?.[1];
 }
 
-/** The member: an OAuth access token (claude.ai, ChatGPT) or a Cue API key. */
-async function authenticate(req: Request): Promise<User> {
+/**
+ * The member, and what they connected: an OAuth access token (claude.ai,
+ * ChatGPT) or a Cue API key. Limits are counted for that connection or key.
+ */
+async function authenticate(req: Request): Promise<{ user: User; caller: string }> {
   const token = bearer(req);
   if (!token) throw new ApiError(401, "Sign in to Cue to use this connector.");
-  if (token.startsWith(ACCESS_PREFIX)) {
-    const user = await userForAccessToken(token);
-    if (!user) throw new ApiError(401, "This connection expired or was disconnected.");
-    return user;
+  if (!token.startsWith(ACCESS_PREFIX)) {
+    const { user, keyId } = await requireApiCaller(req);
+    return { user, caller: keyId };
   }
-  return requireApiUser(req);
+  const grant = await findAccessToken(token);
+  if (!grant || grant.revokedAt) enforceLimit(takeLimit("unknown-token", clientIp(req.headers)));
+  // One that has run out is nothing special: it happens every hour, and the app renews it.
+  if (!grant || grant.revokedAt || grant.accessExpires < new Date()) {
+    throw new ApiError(401, "This connection expired or was disconnected.");
+  }
+  enforceLimit(takeLimit("connector-token", grant.id));
+  return { user: await userForGrant(grant), caller: grant.id };
 }
 
 /** Starts OAuth: the 401 points the app at this server's metadata (RFC 9728). */
@@ -121,7 +131,7 @@ function zodMessage(e: ZodError): string {
 
 /** A tool's result, or an unknown tool (a protocol error rather than a tool error). */
 async function callTool(
-  user: User,
+  { user, caller }: { user: User; caller: string },
   params: Record<string, unknown> | undefined,
   origin: string,
 ): Promise<{ error: string } | { result: Record<string, unknown> }> {
@@ -132,7 +142,7 @@ async function callTool(
   }
   try {
     const args = tool.input.parse(params?.arguments ?? {});
-    const out = await tool.run(args, { user, origin });
+    const out = await tool.run(args, { user, caller, origin });
     return {
       result: {
         content: [{ type: "text", text: JSON.stringify(out, null, 2) }],
@@ -157,6 +167,17 @@ export async function handleMcp(req: Request): Promise<Response> {
   if (!originAllowed(req.headers.get("origin"))) {
     return json(rpcError(null, ERR.invalidRequest, "Origin not allowed."), 403);
   }
+
+  // Before the body: nobody who isn't signed in gets to send one.
+  let from: Awaited<ReturnType<typeof authenticate>>;
+  try {
+    from = await authenticate(req);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) return unauthorized(req, e.message);
+    if (e instanceof ApiError) return json({ error: e.message }, e.status, e.headers);
+    throw e;
+  }
+
   let msg: unknown;
   try {
     msg = await req.json();
@@ -165,15 +186,6 @@ export async function handleMcp(req: Request): Promise<Response> {
   }
   if (!isMessage(msg)) {
     return json(rpcError(null, ERR.invalidRequest, "Send one JSON-RPC 2.0 request or notification."), 400);
-  }
-
-  let user: User;
-  try {
-    user = await authenticate(req);
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 401) return unauthorized(req, e.message);
-    if (e instanceof ApiError) return json({ error: e.message }, e.status);
-    throw e;
   }
 
   // Notifications (initialized, cancelled) need no answer.
@@ -224,9 +236,9 @@ export async function handleMcp(req: Request): Promise<Response> {
     case "ping":
       return done({});
     case "tools/list":
-      return done({ tools: await listTools(user) });
+      return done({ tools: await listTools(from.user) });
     case "tools/call": {
-      const out = await callTool(user, msg.params, originOf(req));
+      const out = await callTool(from, msg.params, originOf(req));
       return "error" in out ? json(rpcError(id, ERR.invalidParams, out.error)) : done(out.result);
     }
     default:

@@ -233,6 +233,7 @@ export const apiKeys: HelpGuide = {
         "YouTube is different: nothing uploads until a person approves the post in Cue's Queue or through an approval link, and the API never returns YouTube channel names, video links or viewers' comments.",
         "`scheduledAt` must include a time zone, like `+05:30`.",
         "Send an `Idempotency-Key` with each new post. If a request is retried, Cue returns the first post instead of publishing twice.",
+        "Each key can make 300 requests a minute, and up to 60 of them can create posts.",
       ],
     },
     {
@@ -246,6 +247,7 @@ export const apiKeys: HelpGuide = {
           ["403", "Refused: workspace suspended, API switched off for it, or a plan limit reached."],
           ["404", "Not found (or belongs to another workspace)."],
           ["409", "The post can't do that now, e.g. deleting a published post."],
+          ["429", "Too many requests in a minute. Wait for the seconds in the `Retry-After` header, then send it again."],
           ["503", "`now` while publishing is paused. Schedule it instead."],
         ],
       },

@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { arrivalOf } from "@/lib/site-analytics/attribution";
@@ -7,8 +7,8 @@ import { isTrackedPath, normalizePath, UTM_PARAMS } from "@/lib/site-analytics/p
 
 /**
  * Server half of Cue's own analytics (browser half: tracker.ts). Privacy:
- * the IP address is used only here, in memory, for the daily visitor hash and
- * the rate limit; it is never stored or logged. Each message is one SQL
+ * the IP address is used only in memory, for the daily visitor hash and the
+ * rate limit (rate-limit.ts); it is never stored or logged. Each message is one SQL
  * statement, so a message delivered twice, or two at once, can't leave a
  * visit's counts half-written.
  */
@@ -54,30 +54,6 @@ export type RequestFacts = {
   host: string | null;
   cfCountry: string | null;
 };
-
-// ── rate limit ────────────────────────────────────────────
-// In memory, per process: Cue runs as two pm2 processes, so the real limit is
-// up to twice this. Good enough to stop one script flooding the table, and
-// no database write per message just to count messages.
-const LIMIT_PER_MINUTE = 120;
-const buckets = new Map<string, { count: number; resetAt: number }>();
-
-export function rateLimited(ip: string | null): boolean {
-  const key = createHash("sha256").update(ip ?? "unknown").digest("hex").slice(0, 32);
-  const now = Date.now();
-  if (buckets.size > 20_000) {
-    // A flood of distinct addresses: drop the finished windows (or all, if none have).
-    for (const [k, b] of buckets) if (b.resetAt <= now) buckets.delete(k);
-    if (buckets.size > 20_000) buckets.clear();
-  }
-  const bucket = buckets.get(key);
-  if (!bucket || bucket.resetAt <= now) {
-    buckets.set(key, { count: 1, resetAt: now + 60_000 });
-    return false;
-  }
-  bucket.count += 1;
-  return bucket.count > LIMIT_PER_MINUTE;
-}
 
 /** Today's date in India: the dashboard's days, and the visitor hash's rotation. */
 function istDay(now: Date): string {

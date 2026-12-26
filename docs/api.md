@@ -59,6 +59,8 @@ Every error has the same body:
 | 403 | Allowed key, but refused: the workspace is suspended, API access is switched off for it, or a plan limit would be exceeded. `error` says which. |
 | 404 | Not found, **or belongs to another workspace**. The two are deliberately indistinguishable. |
 | 409 | The post's state doesn't allow this (for example, deleting a published post). |
+| 413 | The body is over 1 MB. Files don't go in the request: see `POST /media/presign`. The connection can also close before you get this answer. |
+| 429 | Too many requests. Wait the number of seconds in the `Retry-After` header, then send the same request again (with the same `Idempotency-Key`). Nothing was created. |
 | 503 | `action: "now"` while Cue has publishing paused. Schedule the post instead; it goes out when publishing resumes. |
 | 500 | Unexpected server error. The body never includes internals; safe to retry with the same `Idempotency-Key`. |
 
@@ -444,6 +446,9 @@ On a network error at step 3, just re-send it with the **same**
   workspace's own). A video is kept while any post using it is a draft,
   scheduled or failed. After that, sending the same `url` and `storageKey` in
   a new post is a 400: upload the file again with `media/presign`.
+- **Requests:** each key can make 300 requests a minute. Of those, up to 60 can be `POST /posts` and
+  up to 60 `POST /media/presign`. Past that you get a 429 until the minute is over. Requests with keys that
+  don't work count against the address they come from (120 a minute), and never hold up a key that does.
 - **YouTube quota:** Google's default API quota is 10,000 units/day for the
   whole project, and one upload costs 1,600. That's **about 6 uploads per day
   across every client**. Beyond that, uploads fail until the quota resets. An

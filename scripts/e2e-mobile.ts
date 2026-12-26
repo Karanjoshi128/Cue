@@ -93,7 +93,7 @@ async function request(path: string, options: { token?: string; method?: string;
   });
   assert.match(response.headers.get("content-type") ?? "", /application\/json/, `${path} response must be JSON`);
   assert.equal(response.headers.get("cache-control"), "private, no-store");
-  return { status: response.status, body: await response.json() };
+  return { status: response.status, body: await response.json(), retryAfter: response.headers.get("retry-after") };
 }
 
 function check(name: string, condition: unknown) {
@@ -262,7 +262,10 @@ async function main() {
     process.env.PLATFORM_ADMIN_EMAILS = admin;
 
     for (let i = 0; i < 7; i++) await verify(outsider);
-    check("OTP verification is rate limited per IP and email", (await verify(outsider)).status === 429);
+    const limited = await verify(outsider);
+    const wait = Number(limited.retryAfter);
+    check("OTP verification is rate limited per IP and email, and says how long",
+      limited.status === 429 && wait > 0 && wait <= 900 && limited.body.message === `Too many attempts. Try again in ${Math.ceil(wait / 60)} min.`);
     const expired = await verify(admin);
     const expiredWhere = { tokenHash: createHash("sha256").update(expired.body.token).digest("hex") };
     await prisma.mobileSession.update({ where: expiredWhere, data: { expiresAt: new Date(0) } });

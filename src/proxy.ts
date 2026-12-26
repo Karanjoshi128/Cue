@@ -46,8 +46,9 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Pages and the OAuth routes. Not static files, images, or the cron and
-    // API-key endpoints, which don't use the browser session.
-    "/((?!_next/static|_next/image|api/cron|api/v1|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|txt|xml|webmanifest|mp4)$).*)",
+    // Pages, and the routes that use the browser session. Not static files or
+    // images, nor the routes that know who asks in another way: before this
+    // runs, Next reads the whole request into memory, also a stranger's.
+    "/((?!_next/static|_next/image|api/(?:cron|v1|mcp|track|mobile|webhooks|mailer|health|automations/click|oauth/(?:register|token|metadata))(?:/|$)|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|txt|xml|webmanifest|mp4)$).*)",
   ],
 };

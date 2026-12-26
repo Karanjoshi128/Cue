@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(req: Request) {
   try {
-    const { workspaceId } = await requireApiUser(req);
+    const { workspaceId } = await requireApiUser(req, "api-upload");
     return NextResponse.json(
       await presignMediaUpload(workspaceId, await readJson(req)),
     );

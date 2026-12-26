@@ -41,6 +41,7 @@ const SUITES = {
   alerts: { file: "e2e-alerts.ts", env: { RESEND_API_KEY: "test" } },
   bio: { file: "e2e-bio.ts" },
   plans: { file: "e2e-plan-tiers.ts" },
+  limits: { file: "e2e-limits.ts" },
   linkedinvideo: { file: "e2e-linkedin-video.ts", db: false },
   linkedintext: { file: "test-linkedin-text.ts", db: false },
   help: { file: "check-help.ts", db: false },

@@ -2,9 +2,10 @@ import type { User } from "@prisma/client";
 import { publishingOptionsSchema } from "@/lib/publishing-options";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { ApiError } from "@/lib/api";
+import { ApiError, enforceLimit } from "@/lib/api";
 import { hidesYoutubeData } from "@/lib/approvals";
 import { workspaceFeatureAvailable, workspaceHasFeature } from "@/lib/plans";
+import { takeLimit } from "@/lib/rate-limit";
 import {
   apiPostDetailSelect,
   createPostForUser,
@@ -22,6 +23,8 @@ import { postDeskReply } from "@/lib/reply-desk/reply";
 
 export interface ToolContext {
   user: User;
+  /** The connection or API key that asks: limits are counted for it. */
+  caller: string;
   /** This site, for links back into Cue. */
   origin: string;
 }
@@ -196,7 +199,7 @@ export const TOOLS: Tool[] = [
       })
       .strict(),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    run: async (a, { user, origin }) => {
+    run: async (a, { user, caller, origin }) => {
       if (a.action === "schedule") {
         const at = a.scheduledAt ? Date.parse(a.scheduledAt) : NaN;
         if (Number.isNaN(at)) {
@@ -219,6 +222,7 @@ export const TOOLS: Tool[] = [
         overrides: a.perAccountText?.map((o) => ({ accountId: o.accountId, body: o.text })),
         approvalMode: a.approval,
       });
+      enforceLimit(takeLimit("api-post", caller));
       const { post } = await createPostForUser(user, data, { via: "connector" });
       return {
         id: post.id,

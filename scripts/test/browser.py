@@ -195,6 +195,12 @@ async def strangers_are_kept_out(browser, _states):
         ):
             answer = await ask.fetch(BASE + path, method=method)
             assert answer.status == status, f"{method} {path} answered {answer.status}, not {status}"
+    # Told to go away before the rest of their request has come, not after: it isn't kept in memory.
+    reader, writer = await asyncio.open_connection("localhost", urlparse(BASE).port)
+    writer.write(b"POST /api/mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 900000\r\n\r\n{")
+    answer = await asyncio.wait_for(reader.readline(), 20)
+    writer.close()
+    assert b" 401 " in answer, f"half a request was answered with {answer}"
 
 
 # ------------------------------------------------------------------ signing in
@@ -233,6 +239,20 @@ async def signing_in(browser, _states):
         assert not await v.session(), "signing out left the session in the browser"
         await v.page.goto(BASE + "/dashboard")
         assert urlparse(v.page.url).path == "/login", "the dashboard opened after signing out"
+
+
+async def messages_leave_room_on_a_small_phone(browser, _states):
+    async with Visitor(browser) as v:
+        await v.page.set_viewport_size({"width": 375, "height": 667})
+        await sign_in(v, MANAGER, code="111111")
+        message = v.page.locator("[data-sonner-toast]", has_text="That code is wrong or has expired.")
+        await expect(message).to_be_visible()
+        await expect(v.page.locator("[data-sonner-toast]")).to_have_count(1)
+        for name in (re.compile("^Resend"), "Different email", "Verify and sign in"):
+            button = await v.page.get_by_role("button", name=name).bounding_box()
+            box = await message.bounding_box()
+            apart = box["y"] + box["height"] <= button["y"] or button["y"] + button["height"] <= box["y"]
+            assert apart, f"the message lies over the button {name}"
 
 
 async def no_code_right_now(browser, _states):
@@ -408,6 +428,7 @@ def all_checks():
     yield "strangers are kept out", strangers_are_kept_out
     yield "signing in, staying in, signing out", signing_in
     yield "signing in when no code can be sent", no_code_right_now
+    yield "sign-in messages on a small phone", messages_leave_room_on_a_small_phone
     yield "a new person starts with onboarding", a_new_person_starts_with_onboarding
     yield "the admin panel is for admins", the_admin_panel_is_for_admins
     yield "connecting accounts asks for the reviewed permissions", connecting_accounts

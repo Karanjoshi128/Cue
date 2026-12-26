@@ -20,3 +20,4 @@ for (const [name, input, expected] of cases) {
   console.log("ok", name);
 }
 console.log(`${cases.length} checks passed`);
+process.exit();

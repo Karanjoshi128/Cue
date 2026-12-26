@@ -137,9 +137,13 @@ What `cue-deploy deploy` does:
    (the app is up and the database answers).
 5. Points Caddy at the new port (a graceful reload, so no requests drop). Then it
    stops the old process with a 30 s grace period, so `after()` work finishes.
-6. Deletes releases beyond the last 3.
+6. Keeps this release and the two before it that were live, and deletes the others.
 
 If any step fails, the live release keeps serving and the workflow turns red.
+
+From GitHub, deploys only go forward: a run that carries an older commit than the live one (it waited,
+or someone ran it again) changes nothing. Cancelling a run whose deploy has started doesn't stop it: the VM
+finishes it.
 
 **Database changes still go first.** Before merging code that needs them, apply the schema SQL to the
 production database:
@@ -152,10 +156,12 @@ production database:
 
 **Rollback**: Actions → deploy-vm → Run workflow → `rollback`, or `sudo cue-deploy rollback`
 on the VM. It restarts the newest previous release (already built) and switches to it in seconds.
-It only picks a release built for the current environment. After the stage 2 switch, older
-releases still point at Supabase, so for those it says to deploy an older commit instead.
-A rollback doesn't wait for tests. If the bad commit is still being tested or deployed, cancel
-that run in Actions first, or it goes live again afterwards.
+It only picks a release that was live before, was never rolled back, and was built for the current
+environment. After the stage 2 switch, older releases still point at Supabase, so for those it says
+to deploy an older commit instead.
+A rollback doesn't wait for tests. If the bad commit's run is still testing or waiting, cancel that run
+in Actions first, or it goes live afterwards. If its deploy has started, just start the rollback: it
+waits for the deploy to finish, then undoes it.
 
 **Deploying without the tests** (GitHub is down, or a test itself is broken and a fix can't wait):
 `sudo cue-deploy deploy <sha>` on the VM. The commit has to be on `main`.

@@ -19,12 +19,15 @@ on:
 # The VM fetches the (public) repo itself; this job only needs SSH.
 permissions: {}
 
-# One at a time, in order; never cancel a deploy halfway. A rollback or status
-# has its own line, so it doesn't wait behind the tests of a deploy (on the VM,
-# cue-deploy still does one thing at a time).
+# One at a time; never cancel a deploy halfway. Every merge gets its turn, also
+# when several wait: without "max", a new one would push out the one waiting.
+# The order isn't promised, so cue-deploy skips a commit older than the live one.
+# A rollback or status has its own line, so it doesn't wait behind the tests of
+# a deploy (on the VM, cue-deploy still does one thing at a time).
 concurrency:
   group: ${{ (inputs.action || 'deploy') == 'deploy' && 'deploy-vm' || 'deploy-vm-now' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   tests:

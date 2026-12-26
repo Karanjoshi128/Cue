@@ -13,17 +13,17 @@
  * each pull request and before each deploy; docs/testing.md has the details.
  */
 import { spawn } from "node:child_process";
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { baseEnv, fail, freePort, judge, keepProjectFiles, openDatabases, out, report, root, runScript, waitFor } from "./test/harness.mjs";
+import { MUST_FINISH, baseEnv, fail, freePort, judge, keepProjectFiles, openDatabases, report, root, run, runScript, waitFor } from "./test/harness.mjs";
 
 const FLAGS = { NEXT_PUBLIC_IG_AUTOMATIONS: "1", NEXT_PUBLIC_REPLY_DESK: "1" };
 const META = { META_APP_SECRET: "test-secret" };
 
 /**
- * name → the script, what it needs in its environment, and `db: false` if it
- * uses no database. The slowest come first, so the run ends sooner.
+ * name → the script, what it needs in its environment, `db: false` if it uses
+ * no database, and `linux: true` if it only runs there. The slowest come
+ * first, so the run ends sooner.
  * scripts/e2e-media-disk.ts is not here: it tests the real media server.
  */
 const SUITES = {
@@ -44,6 +44,7 @@ const SUITES = {
   linkedinvideo: { file: "e2e-linkedin-video.ts", db: false },
   linkedintext: { file: "test-linkedin-text.ts", db: false },
   help: { file: "check-help.ts", db: false },
+  deploy: { file: "test/deploy-script.sh", db: false, linux: true },
 };
 
 const args = process.argv.slice(2).filter((a) => a !== "--");
@@ -53,7 +54,9 @@ if (args.includes("--list")) {
 }
 const unknown = args.filter((a) => !(a in SUITES));
 if (unknown.length) fail(`No such suite: ${unknown.join(", ")}. Choose from: ${Object.keys(SUITES).join(", ")}.`);
-const queue = Object.entries(SUITES).filter(([name]) => !args.length || args.includes(name));
+const chosen = Object.entries(SUITES).filter(([name]) => !args.length || args.includes(name));
+const queue = chosen.filter(([, suite]) => !suite.linux || process.platform === "linux");
+for (const [name] of chosen.filter((entry) => !queue.includes(entry))) console.log(`skip  ${name}: it needs Linux, GitHub runs it`);
 
 async function runSuite(databases, name, suite) {
   const env = { ...baseEnv(), ...suite.env };
@@ -66,16 +69,17 @@ async function runSuite(databases, name, suite) {
     env.MAILER_RESEND_BASE_URL = `http://127.0.0.1:${env.FAKE_RESEND_PORT}`;
     await waitFor(`${env.MAILER_RESEND_BASE_URL}/__log`, 10_000);
   }
-  const result = await runScript(suite.file, { env, timeoutMs: 180_000 });
+  const options = { env, timeoutMs: 180_000 };
+  const result = suite.file.endsWith(".sh")
+    ? await run("bash", [path.join("scripts", suite.file)], options)
+    : await runScript(suite.file, options, [MUST_FINISH]);
   resend?.kill();
   return judge(name, result, startedAt);
 }
 
-fs.rmSync(out, { recursive: true, force: true });
-fs.mkdirSync(out, { recursive: true });
 const startedAt = Date.now();
-const restore = keepProjectFiles();
 const databases = await openDatabases();
+keepProjectFiles();
 const results = [];
 const lanes = Math.max(2, Math.min(6, Math.floor(os.availableParallelism() * 0.75)));
 await Promise.all(
@@ -84,5 +88,4 @@ await Promise.all(
   }),
 );
 await databases.close();
-restore();
 process.exit(report(results, startedAt));

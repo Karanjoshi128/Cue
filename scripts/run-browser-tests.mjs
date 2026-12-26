@@ -33,13 +33,34 @@ const ORIGIN = `http://localhost:${PORT}`;
 const DIST = ".next-parity-browser";
 const next = path.join(root, "node_modules/next/dist/bin/next");
 const preload = (file) => `--import=${file}`;
+if (!build && !fs.existsSync(path.join(root, DIST, "BUILD_ID"))) fail("There is no build to check yet. Leave out --no-build.");
+
+// The front door comes first: it tells at once if the port is taken.
+const auth = createFakeAuth(ORIGIN);
+let appPort;
+const door = http.createServer((req, res) => {
+  if (req.url.startsWith("/auth/v1/")) {
+    auth(req, res).catch((e) => res.writeHead(500).end(String(e)));
+    return;
+  }
+  // The headers Caddy adds.
+  const headers = { ...req.headers, "x-forwarded-for": "127.0.0.1", "x-forwarded-host": req.headers.host, "x-forwarded-proto": "http" };
+  const upstream = http.request({ host: "127.0.0.1", port: appPort, method: req.method, path: req.url, headers }, (answer) => {
+    res.writeHead(answer.statusCode, answer.headers);
+    answer.pipe(res);
+  });
+  upstream.on("error", () => (res.headersSent ? res.destroy() : res.writeHead(502).end()));
+  res.on("close", () => upstream.destroy());
+  req.pipe(upstream);
+});
+await new Promise((resolve, reject) => door.once("error", reject).listen(PORT, "127.0.0.1", resolve)).catch((e) =>
+  fail(`Port ${PORT} is taken (${e.code}). Set CUE_TEST_WEB_PORT.`),
+);
 
 const startedAt = Date.now();
-fs.rmSync(out, { recursive: true, force: true });
-fs.mkdirSync(out, { recursive: true });
 const databases = await openDatabases();
 const database = await databases.fresh("browser");
-await databases.close();
+keepProjectFiles();
 
 const env = {
   ...baseEnv(),
@@ -56,6 +77,8 @@ const env = {
   META_APP_ID: "test-app",
   META_APP_SECRET: "test-secret",
   LINKEDIN_CLIENT_ID: "test-app",
+  LINKEDIN_PAGES_CLIENT_ID: "test-app",
+  LINKEDIN_PAGES_CLIENT_SECRET: "test-secret",
   GOOGLE_CLIENT_ID: "test-app",
   CRON_SECRET: "test-cron",
   // The demo workspace's owner also sees the admin panel.
@@ -64,9 +87,7 @@ const env = {
 
 /** Builds the app; the build may use the network, for the fonts. */
 async function buildApp() {
-  const restore = keepProjectFiles();
   const result = await run(process.execPath, [next, "build"], { env, timeoutMs: 600_000 });
-  restore();
   fs.writeFileSync(path.join(out, "build.log"), result.output);
   if (result.code !== 0) fail(`The production build failed:\n${result.output.split("\n").slice(-60).join("\n")}`);
 }
@@ -76,11 +97,10 @@ async function seed() {
     if (result.code !== 0) fail(`${file} failed:\n${result.output}`);
   }
 }
-if (!build && !fs.existsSync(path.join(root, DIST, "BUILD_ID"))) fail("There is no build to check yet. Leave out --no-build.");
 await Promise.all([build && buildApp(), seed()]);
 console.log(`Ready to check after ${((Date.now() - startedAt) / 1000).toFixed(0)} s`);
 
-const appPort = await freePort();
+appPort = await freePort();
 const appLog = fs.openSync(path.join(out, "app.log"), "w");
 const app = spawn(process.execPath, [next, "start", "-H", "127.0.0.1", "-p", String(appPort)], {
   cwd: root,
@@ -88,36 +108,14 @@ const app = spawn(process.execPath, [next, "start", "-H", "127.0.0.1", "-p", Str
   windowsHide: true,
   stdio: ["ignore", appLog, appLog],
 });
-
-const auth = createFakeAuth(ORIGIN);
-const door = http.createServer((req, res) => {
-  if (req.url.startsWith("/auth/v1/")) {
-    auth(req, res).catch((e) => res.writeHead(500).end(String(e)));
-    return;
-  }
-  // The headers Caddy adds.
-  const headers = { ...req.headers, "x-forwarded-for": "127.0.0.1", "x-forwarded-host": req.headers.host, "x-forwarded-proto": "http" };
-  const upstream = http.request({ host: "127.0.0.1", port: appPort, method: req.method, path: req.url, headers }, (answer) => {
-    res.writeHead(answer.statusCode, answer.headers);
-    answer.pipe(res);
-  });
-  upstream.on("error", () => (res.headersSent ? res.destroy() : res.writeHead(502).end()));
-  res.on("close", () => upstream.destroy());
-  req.pipe(upstream);
-});
-await new Promise((resolve, reject) => door.once("error", reject).listen(PORT, "127.0.0.1", resolve)).catch((e) => {
-  app.kill();
-  fail(`Port ${PORT} is taken (${e.code}). Set CUE_TEST_WEB_PORT.`);
-});
+process.once("exit", () => app.kill());
 
 const checksStartedAt = Date.now();
 let result = { code: 1, output: "" };
 const started = await waitFor(`${ORIGIN}/api/health`, 60_000);
 if (started && serve) {
   console.log(`${ORIGIN} is open: sign in as maya@northwind.example with ${SIGN_IN_CODE}. Ctrl+C closes it.`);
-  await new Promise((resolve) => ["SIGINT", "SIGTERM"].forEach((signal) => process.once(signal, resolve)));
-  app.kill();
-  process.exit(0);
+  await new Promise(() => {});
 }
 if (started) {
   result = await run(process.env.CUE_TEST_PYTHON ?? "python", [path.join("scripts", "test", "browser.py"), ...only], {
@@ -127,7 +125,4 @@ if (started) {
 } else {
   result.output = `Cue didn't start:\n${fs.readFileSync(path.join(out, "app.log"), "utf8")}`;
 }
-app.kill();
-door.closeAllConnections();
-door.close();
 process.exit(report([judge("browser", result, checksStartedAt)], startedAt));

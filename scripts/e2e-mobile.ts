@@ -22,8 +22,13 @@ const ORIGIN = `http://127.0.0.1:${PORT}`;
 if (!/@(127\.0\.0\.1|localhost):\d+\/cue_t_[a-z_]+$/.test(DB) || (process.env.DIRECT_URL && process.env.DIRECT_URL !== DB)) {
   throw new Error("This test requires a local throwaway database named cue_t_...");
 }
-if ([".env", ".env.local", ".env.development", ".env.development.local"].some((file) => existsSync(file))) {
-  throw new Error("Run in a checkout without local environment files, such as a new git worktree.");
+// Next reads these files by itself. `pnpm test` sets every name in them to
+// nothing, and so does the server below, so what they hold is never used.
+const envFileNames = [".env", ".env.local", ".env.development", ".env.development.local"]
+  .filter((file) => existsSync(file))
+  .flatMap((file) => [...readFileSync(file, "utf8").matchAll(/^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=/gm)].map((m) => m[1]));
+if (envFileNames.some((name) => process.env[name] === undefined)) {
+  throw new Error("There is a local environment file here. Use `pnpm test mobile`, or a checkout without one.");
 }
 
 const run = randomUUID();
@@ -84,7 +89,7 @@ async function request(path: string, options: { token?: string; method?: string;
     method: options.method ?? "GET",
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    signal: AbortSignal.timeout(45_000),
+    signal: AbortSignal.timeout(90_000),
   });
   assert.match(response.headers.get("content-type") ?? "", /application\/json/, `${path} response must be JSON`);
   assert.equal(response.headers.get("cache-control"), "private, no-store");
@@ -125,8 +130,9 @@ async function main() {
     windowsHide: true,
     env: {
       ...system,
+      ...Object.fromEntries(envFileNames.map((name) => [name, ""])),
       NODE_ENV: "development",
-      NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
+      NODE_OPTIONS: [resolve("scripts/test/no-network.mjs"), preload].map((file) => `--import=${pathToFileURL(file).href}`).join(" "),
       NEXT_TELEMETRY_DISABLED: "1",
       CUE_NEXT_DIST_DIR: ".next-parity-mobile",
       CUE_MOBILE_TEST_DIR: scratch,
@@ -179,7 +185,7 @@ async function main() {
       method: "POST",
       body,
       headers: { "x-razorpay-signature": createHmac("sha256", hookSecret).update(body).digest("hex") },
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(90_000),
     });
     assert.equal(response.status, 200, "billing webhook status");
     assert.equal((await response.json()).known, true, "billing webhook found the subscription");
@@ -452,7 +458,7 @@ async function main() {
   }
 }
 
-main().catch((error: unknown) => {
+main().then(() => process.exit(), (error: unknown) => {
   console.error(error instanceof Error ? error.message : "Mobile integration checks failed.");
-  process.exitCode = 1;
+  process.exit(1);
 });

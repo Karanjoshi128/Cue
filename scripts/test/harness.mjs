@@ -8,10 +8,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { PrismaClient } from "@prisma/client";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-/** Everything a run prints and draws; made again by every run. */
+/** Everything a run prints and draws; made again by openDatabases(). */
 export const out = path.join(root, ".test-results");
+const preload = (file) => pathToFileURL(path.join(root, "scripts/test", file)).href;
 /** Preloaded into test processes: only this machine can be reached. */
-export const NO_NETWORK = pathToFileURL(path.join(root, "scripts/test/no-network.mjs")).href;
+export const NO_NETWORK = preload("no-network.mjs");
+/** Preloaded into suites: one that hangs halfway has failed. */
+export const MUST_FINISH = preload("must-finish.mjs");
 
 export function fail(message) {
   console.error(message);
@@ -74,9 +77,9 @@ export function run(command, args, { env, timeoutMs = 120_000 }) {
   });
 }
 
-/** Runs one of the TypeScript scripts, cut off from the network. */
-export const runScript = (file, options) =>
-  run(process.execPath, ["--import", NO_NETWORK, "--import", "tsx", path.join("scripts", file)], options);
+/** Runs one of the TypeScript scripts, cut off from the network. `also` is preloaded too. */
+export const runScript = (file, options, also = []) =>
+  run(process.execPath, [NO_NETWORK, ...also, "tsx"].flatMap((m) => ["--import", m]).concat(path.join("scripts", file)), options);
 
 export function freePort() {
   return new Promise((resolve, reject) => {
@@ -102,10 +105,19 @@ export async function waitFor(url, timeoutMs) {
 /**
  * The databases of one run. The schema in prisma/schema.prisma is turned into
  * a template once; each suite then gets its own copy, which takes a moment.
+ * One run at a time per server, or they would drop each other's databases:
+ * the lock lasts as long as this one connection.
  */
 export async function openDatabases() {
-  const admin = new PrismaClient({ datasourceUrl: dbUrl("postgres"), log: [] });
-  await admin.$queryRawUnsafe("select 1").catch((e) => fail(`Can't reach Postgres at ${server.host}. Set CUE_TEST_PG.\n${e.message}`));
+  const url = new URL(dbUrl("postgres"));
+  url.searchParams.set("connection_limit", "1");
+  const admin = new PrismaClient({ datasourceUrl: url.toString(), log: [] });
+  const [lock] = await admin
+    .$queryRawUnsafe("select pg_try_advisory_lock(hashtext('cue tests')) as free")
+    .catch((e) => fail(`Can't reach Postgres at ${server.host}. Set CUE_TEST_PG.\n${e.message}`));
+  if (!lock.free) fail(`Another test run is using the Postgres at ${server.host}. Wait for it to end, or give this one another server with CUE_TEST_PG.`);
+  fs.rmSync(out, { recursive: true, force: true });
+  fs.mkdirSync(out, { recursive: true });
   const env = baseEnv();
   const prismaCli = path.join(root, "node_modules/prisma/build/index.js");
   const sqlFile = path.join(out, "schema.sql");
@@ -133,18 +145,22 @@ export async function openDatabases() {
   };
 }
 
-/** `next dev` and `next build` rewrite these when they use another output folder. */
+/**
+ * `next dev` and `next build` rewrite these files when they use another output
+ * folder. They are put back when this process ends, also after Ctrl+C.
+ */
 export function keepProjectFiles() {
   const saved = ["tsconfig.json", "next-env.d.ts"].map((name) => {
     const file = path.join(root, name);
     return [file, fs.existsSync(file) ? fs.readFileSync(file) : null];
   });
-  return () => {
+  process.once("exit", () => {
     for (const [file, before] of saved) {
       if (before === null) fs.rmSync(file, { force: true });
       else if (!before.equals(fs.readFileSync(file))) fs.writeFileSync(file, before);
     }
-  };
+  });
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(130));
 }
 
 const PASSED = /^\s*(ok|PASS)\b/;

@@ -82,3 +82,4 @@ if (problems.length) {
 console.log(
   `ok  ${HELP_GUIDES.length} guides in ${HELP_GROUPS.length} topics, ${shotIds.size} screenshots defined, ${Object.keys(HELP_SHOTS).length} taken.`,
 );
+process.exit();

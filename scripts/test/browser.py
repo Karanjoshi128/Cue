@@ -38,12 +38,17 @@ expect.set_options(timeout=15_000)
 
 FAULTS = ("We missed a cue", "Application error", "Internal Server Error", "This page couldn’t load")
 
-# The first thing that sticks out at the right of the screen, or null.
+# The first thing that is too wide and makes the page scroll sideways, or null.
+# On a computer the app's pages scroll inside #app-panel, not in the window.
 STICKS_OUT = """() => {
-  if (document.documentElement.scrollWidth <= innerWidth) return null;
-  const all = [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1);
-  const e = all.at(-1) ?? document.body;
-  return `${document.documentElement.scrollWidth - innerWidth}px: <${e.tagName.toLowerCase()} class="${e.className}">`;
+  for (const box of [document.documentElement, document.querySelector('#app-panel')]) {
+    if (!box || box.scrollWidth <= box.clientWidth) continue;
+    const edge = box.getBoundingClientRect().left + box.clientWidth;
+    const all = [...box.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > edge + 1);
+    const e = all.at(-1) ?? box;
+    return `${box.scrollWidth - box.clientWidth}px: <${e.tagName.toLowerCase()} class="${e.className}">`;
+  }
+  return null;
 }"""
 
 
@@ -79,13 +84,16 @@ class Visitor:
         if message.type == "error" and here:
             self.problems.append(f"console: {message.text} ({message.location.get('url', '')})")
 
+    async def go(self, path):
+        """Goes to a page and waits until it is ready. What is typed or clicked sooner can be lost."""
+        return await self.page.goto(BASE + path, wait_until="networkidle")
+
     async def open(self, path, status=200):
         """Goes to a page and checks that it is whole: no error, a heading, and room for it on a computer and a phone."""
         self.problems.clear()
-        response = await self.page.goto(BASE + path)
+        response = await self.go(path)
         assert response.status == status, f"{path} answered {response.status}"
         await expect(self.page.locator("h1").first).to_be_visible()
-        await self.page.wait_for_load_state("networkidle")
         text = await self.page.inner_text("body")
         for fault in FAULTS:
             assert fault not in text, f"{path} shows “{fault}”"
@@ -119,7 +127,7 @@ class Visitor:
 
 async def sign_in(visitor, email, code=CODE):
     page = visitor.page
-    await page.goto(BASE + "/login")
+    await visitor.go("/login")
     await page.get_by_label("Work email").fill(email)
     await page.get_by_role("button", name="Email me a sign-in code").click()
     await page.get_by_label("Sign-in code").fill(code)
@@ -161,6 +169,9 @@ def public_page(path):
             assert not missing, f"{path} no longer links to {', '.join(sorted(missing))}"
             if path == "/":
                 assert "Cue" in await v.page.locator("h1").first.text_content(), "the home page's heading no longer names Cue"
+            if path == "/pricing":
+                for plan in ("Free", "Pro", "Agency"):
+                    await expect(v.page.get_by_role("article", name=plan, exact=True)).to_contain_text(re.compile(r"₹\d"))
             v.assert_no_problems()
     return check
 
@@ -250,36 +261,46 @@ async def the_admin_panel_is_for_admins(browser, states):
             await v.open(path, status=404)
 
 
-# What each Connect button asks for. The reviews at Meta, Google and LinkedIn
-# cover exactly this, so a change here has to be on purpose.
+# Each way to connect an account: the button, the choice in its menu, where it
+# goes and what it asks for. The reviews at Meta, Google and LinkedIn cover
+# exactly this, so a change here has to be on purpose.
 CONNECT = {
-    "instagram": ("www.instagram.com", "scope=instagram_business_basic,instagram_business_content_publish"),
-    "linkedin": ("www.linkedin.com", "scope=openid profile email w_member_social"),
-    "youtube": ("accounts.google.com", "scope=https://www.googleapis.com/auth/youtube.upload openid email profile"),
+    "instagram": ("Instagram", None, "www.instagram.com", "instagram_business_basic,instagram_business_content_publish"),
+    "youtube": ("YouTube", None, "accounts.google.com", "https://www.googleapis.com/auth/youtube.upload openid email profile"),
+    "linkedin": ("LinkedIn", "Personal profile", "www.linkedin.com", "openid profile email w_member_social"),
+    "linkedin-page": ("LinkedIn", "Company Page", "www.linkedin.com", "rw_organization_admin w_organization_social"),
 }
 
 
 async def connecting_accounts(browser, states):
     async with Visitor(browser, states[OWNER]) as v:
         await v.open("/clients")
-        for name in NETWORKS:
-            await expect(v.page.get_by_label(re.compile(f"^Connect {name}.* for Sunmeadow Organics$"))).to_be_visible()
-        async with v.page.expect_request(re.compile("/api/oauth/youtube/start")) as sent:
-            await v.page.get_by_label("Connect YouTube for Sunmeadow Organics").click(no_wait_after=True)
-        client = parse_qs(urlparse((await sent.value).url).query)["clientId"][0]
-        for name, (host, scope) in CONNECT.items():
-            answer = await v.context.request.get(f"{BASE}/api/oauth/{name}/start?clientId={client}", max_redirects=0)
+
+        async def stay_here(route):  # an empty answer leaves the page as it is
+            await route.fulfill(status=204)
+
+        await v.page.route("**/api/oauth/**", stay_here)
+        for name, (button, choice, host, scope) in CONNECT.items():
+            async with v.page.expect_request("**/api/oauth/**") as sent:
+                await v.page.get_by_label(f"Connect {button} for Sunmeadow Organics", exact=True).click(no_wait_after=True)
+                if choice:
+                    await v.page.get_by_role("menuitem", name=choice).click(no_wait_after=True)
+            # What the button really asked for, as it is.
+            url = (await sent.value).url
+            assert urlparse(url).path == f"/api/oauth/{name}/start", f"{button} {choice or ''} goes to {url}"
+            answer = await v.context.request.get(url, max_redirects=0)
             to = urlparse(answer.headers["location"])
             asked = parse_qs(to.query)
             assert to.hostname == host, f"connecting {name} goes to {to.hostname}"
-            assert f"scope={asked['scope'][0]}" == scope, f"connecting {name} asks for {asked['scope'][0]}"
-            assert asked["redirect_uri"][0] == f"{BASE}/api/oauth/{name}/callback"
+            assert asked["scope"] == [scope], f"connecting {name} asks for {asked['scope'][0]}"
+            assert asked["redirect_uri"] == [f"{BASE}/api/oauth/{name}/callback"]
 
 
 # --------------------------------------------------------------------- posting
 
-async def write(page, text, client="Sunmeadow Organics", account="LinkedIn"):
-    await page.goto(BASE + "/composer")
+async def write(visitor, text, client="Sunmeadow Organics", account="LinkedIn"):
+    page = visitor.page
+    await visitor.go("/composer")
     await page.get_by_role("combobox").first.click()
     await page.get_by_role("option", name=client).click()
     await page.get_by_role("button", name=re.compile(f"{client} {account}")).click()
@@ -294,7 +315,7 @@ async def drafts_and_schedules(browser, states):
     text = "Browser check: a draft"
     async with Visitor(browser, states[OWNER]) as v:
         page = v.page
-        await write(page, text)
+        await write(v, text)
         await page.get_by_role("button", name="Save draft").click()
         await page.wait_for_url("**/queue")
         row = row_with(page, text)
@@ -308,7 +329,7 @@ async def drafts_and_schedules(browser, states):
         await page.get_by_label("Schedule for").fill(tomorrow.strftime("%Y-%m-%dT10:30"))
         await page.get_by_role("button", name=re.compile("^(Schedule|Reschedule)$")).click()
         await page.wait_for_url("**/calendar")
-        await page.goto(BASE + "/queue")
+        await v.go("/queue")
         row = row_with(page, f"{text}, now scheduled")
         await expect(row.get_by_text("Scheduled", exact=True)).to_be_visible()
         await expect(row.get_by_text(re.compile("10:30", re.I))).to_be_visible()
@@ -327,10 +348,10 @@ async def drafts_and_schedules(browser, states):
 async def post_now(browser, states):
     text = "Browser check: post it now"
     async with Visitor(browser, states[OWNER]) as v:
-        await write(v.page, text)
+        await write(v, text)
         await v.page.get_by_role("button", name="Post now").click()
         await v.page.wait_for_url("**/calendar")
-        await v.page.goto(BASE + "/queue")
+        await v.go("/queue")
         row = row_with(v.page, text)
         await expect(row.get_by_text("Published", exact=True)).to_be_visible()
         link = await row.get_by_role("link", name="View").get_attribute("href")
@@ -341,10 +362,10 @@ async def post_now(browser, states):
 async def a_refused_post_says_why(browser, states):
     text = "Browser check: [refused] by the platform"
     async with Visitor(browser, states[OWNER]) as v:
-        await write(v.page, text)
+        await write(v, text)
         await v.page.get_by_role("button", name="Post now").click()
         await v.page.wait_for_url("**/calendar")
-        await v.page.goto(BASE + "/queue")
+        await v.go("/queue")
         await expect(row_with(v.page, text).get_by_text("Turned down by the stand-in")).to_be_visible()
         v.assert_no_problems()
 
@@ -388,7 +409,8 @@ async def main():
             async with room:
                 started = time.time()
                 try:
-                    await asyncio.wait_for(check(browser, states), CHECK_TIMEOUT_S)
+                    async with asyncio.timeout(CHECK_TIMEOUT_S):
+                        await check(browser, states)
                     print(f"ok    {name}  ({time.time() - started:.1f} s)")
                 except Exception as e:
                     failed += 1

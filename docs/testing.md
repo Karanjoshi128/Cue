@@ -7,14 +7,15 @@ Every pull request runs all of these on GitHub ([tests.yml](../.github/workflows
 |---|---|---|
 | `pnpm lint` | Code rules (ESLint) | 20 s |
 | `pnpm typecheck` | Types (TypeScript) | 40 s |
-| `pnpm test` | 17 suites, about 700 checks: publishing, approvals, billing, automations, the API and connector, the mobile API, alerts, media clean-up, the help guides | 1 min |
+| `pnpm test` | 18 suites, about 730 checks: publishing, approvals, billing, automations, the API and connector, the mobile API, alerts, media clean-up, the help guides, the deploy script | 1 min |
 | `pnpm test:browser` | The production build in Chromium: public pages, signing in, every page of the app and admin panel on a computer and a phone, connecting accounts, writing and publishing a post | 4 min |
 
 ## What you need
 
 - **Postgres** on your own computer, for `pnpm test` and `pnpm test:browser`. Say where it is with
   `CUE_TEST_PG`; the default is `postgresql://postgres@127.0.0.1:5432`. Each run drops and makes again the
-  databases named `cue_t_test_*` and touches no others. An address that isn't this computer is refused.
+  databases named `cue_t_test_*` and touches no others, so only one run at a time can use a server. An
+  address that isn't this computer is refused.
 - **Python with Playwright**, only for `pnpm test:browser`:
   `pip install playwright`, then `playwright install chromium`.
 
@@ -37,9 +38,10 @@ it's attached to the failed run as an artifact.
 
 ## Adding a check
 
-- **A suite:** a script in `scripts/` that prints `ok …` or `FAIL …` per check and exits 1 when one failed.
-  Add it to `SUITES` in [run-tests.mjs](../scripts/run-tests.mjs). It gets an empty database with the
-  current schema in `DATABASE_URL`. A suite that prints no checks counts as failed.
+- **A suite:** a script in `scripts/` that prints `ok …` or `FAIL …` per check and ends with
+  `process.exit(1)` when one failed, or `process.exit(0)`. Add it to `SUITES` in
+  [run-tests.mjs](../scripts/run-tests.mjs). It gets an empty database with the current schema in
+  `DATABASE_URL`. A suite that prints no checks, or stops without `process.exit`, counts as failed.
 - **A browser check:** a function in [browser.py](../scripts/test/browser.py), listed in `all_checks`. A new
   page only needs its path in `APP_PAGES`, `ADMIN_PAGES` or `PUBLIC_PAGES`.
 
@@ -51,4 +53,5 @@ one of those fails, the change needs a decision, not a new expectation.
 
 - `scripts/e2e-media-disk.ts` needs the media server itself; run it on the server.
 - The platforms' real answers. A stand-in says what we believe a platform says.
-- The server's own setup in `ops/oracle-vm/` (Caddy, the sign-in server, backups).
+- The server's own setup in `ops/oracle-vm/` (Caddy, the sign-in server, backups), apart from
+  `cue-deploy`: [deploy-script.sh](../scripts/test/deploy-script.sh) runs that one with stand-ins, on Linux.

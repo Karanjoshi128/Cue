@@ -20,8 +20,11 @@ const PROBLEMS: Record<string, string> = {
   over_request_rate_limit: "Too many tries. Wait a few minutes, then try again.",
   over_email_send_rate_limit: "Cue can't send more sign-in emails right now. Try again in an hour.",
 };
-/** Long enough to read those, on a phone too. */
-const PROBLEM_SHOWN_MS = 10_000;
+/** Long enough to read those. At the top on a phone: at the bottom they'd lie over "Resend code". */
+const problemToast = () => ({
+  duration: 10_000,
+  position: window.innerWidth < 640 ? ("top-center" as const) : undefined,
+});
 
 function problemText(e: unknown, fallback: string) {
   const { code, status } = (e ?? {}) as { code?: string; status?: number };
@@ -117,10 +120,10 @@ export function LoginForm({
         setStep("code");
         toast.info(`We just sent a code to ${address}. Use that one, or ask for another in ${wait} ${wait === 1 ? "second" : "seconds"}.`, {
           id: t,
-          duration: PROBLEM_SHOWN_MS,
+          ...problemToast(),
         });
       } else {
-        toast.error(problemText(e, "Failed to send code"), { id: t, duration: PROBLEM_SHOWN_MS });
+        toast.error(problemText(e, "Failed to send code"), { id: t, ...problemToast() });
       }
     } finally {
       setLoading(false);
@@ -154,7 +157,7 @@ export function LoginForm({
       // auth cookies instead of replaying a cached "/" → /login payload.
       window.location.href = next ?? "/dashboard";
     } catch (e) {
-      toast.error(problemText(e, "That code didn't work - try again"), { id: t, duration: PROBLEM_SHOWN_MS });
+      toast.error(problemText(e, "That code didn't work - try again"), { id: t, ...problemToast() });
       setLoading(false);
     }
   }

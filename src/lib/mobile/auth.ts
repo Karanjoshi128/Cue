@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
-import { isIP } from "node:net";
 import { createClient } from "@supabase/supabase-js";
 import { after } from "next/server";
 import { z } from "zod";
 import { isPlatformAdminEmail } from "@/lib/platform-admin";
 import { prisma } from "@/lib/prisma";
+import { clientIp, takeLimit } from "@/lib/rate-limit";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { MobileError, readJson, unauthorized } from "./http";
 
@@ -97,33 +97,10 @@ export async function signOutOthers(session: MobileSession) {
   return { ok: true, count };
 }
 
-const WINDOW_MS = 15 * 60_000;
-const MAX_BUCKETS = 10_000;
-const attempts = new Map<string, { count: number; until: number }>();
-let sweepAt = 0;
-
-function takeAttempt(flow: "start" | "verify", request: Request, email: string): boolean {
-  const now = Date.now();
-  if (now >= sweepAt) {
-    for (const [key, bucket] of attempts) if (bucket.until <= now) attempts.delete(key);
-    sweepAt = now + 60_000;
-  }
-  // Use the hop appended by the reverse proxy, rather than the client-supplied prefix.
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() ?? "";
-  const ip = isIP(forwarded) ? forwarded : "unknown";
-  function take(key: string, limit: number) {
-    let bucket = attempts.get(key);
-    if (!bucket || bucket.until <= now) {
-      if (!bucket && attempts.size >= MAX_BUCKETS) return false;
-      bucket = { count: 0, until: now + WINDOW_MS };
-      attempts.set(key, bucket);
-    }
-    if (bucket.count >= limit) return false;
-    bucket.count += 1;
-    return true;
-  }
-  return take(`${flow}:${ip}`, flow === "start" ? 30 : 80)
-    && take(`${flow}:${ip}:${sha256(email)}`, flow === "start" ? 3 : 8);
+/** 0, or how many seconds this visitor, or this visitor with this email, has to wait. */
+function takeAttempt(flow: "start" | "verify", request: Request, email: string): number {
+  const ip = clientIp(request.headers);
+  return takeLimit(`mobile-${flow}`, ip) || takeLimit(`mobile-${flow}-email`, `${ip}:${sha256(email)}`);
 }
 
 function supabaseAuth() {
@@ -135,7 +112,7 @@ function supabaseAuth() {
 
 export async function startAuth(request: Request) {
   const input = z.object({ email: EMAIL }).safeParse(await readJson(request).catch(() => null));
-  if (input.success && takeAttempt("start", request, input.data.email) && isSupabaseConfigured()) {
+  if (input.success && !takeAttempt("start", request, input.data.email) && isSupabaseConfigured()) {
     const { email } = input.data;
     // Provider latency and errors must not distinguish an allowed address.
     after(async () => {
@@ -159,8 +136,11 @@ export async function verifyCode(email: string, code: string): Promise<boolean> 
 }
 
 async function requireCode(request: Request, email: string, code: string) {
-  if (!takeAttempt("verify", request, email)) {
-    throw new MobileError(429, "rate_limited", "Too many attempts. Try again later.");
+  const wait = takeAttempt("verify", request, email);
+  if (wait) {
+    throw new MobileError(429, "rate_limited", `Too many attempts. Try again in ${Math.ceil(wait / 60)} min.`, {
+      "Retry-After": String(wait),
+    });
   }
   if (!(await verifyCode(email, code))) {
     throw new MobileError(401, "invalid_code", "That email or code is wrong or has expired. Codes last 10 minutes: ask for a new one.");

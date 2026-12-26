@@ -26,7 +26,7 @@ export const maxDuration = 300;
  */
 export async function POST(req: Request) {
   try {
-    const user = await requireApiUser(req);
+    const user = await requireApiUser(req, "api-post");
     const idempotencyKey = readIdempotencyKey(req);
     const data = postSchema.parse(await readJson(req));
     const { post, created } = await createPostForUser(user, data, {

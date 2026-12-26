@@ -21,6 +21,7 @@ import { currentSubscription, isGranting, syncSubscription } from "@/lib/billing
 import { createWorkspaceForSignedInUser, workspaceNameSchema } from "@/lib/workspace-create";
 import { completeGuestCheckout, emailProblem, hashIp } from "@/lib/guest-checkout";
 import { getPlanPricesFresh } from "@/lib/plan-prices";
+import { clientIp, takeLimit } from "@/lib/rate-limit";
 
 // Checkout and auto-renew controls. Only a workspace admin can pay for or
 // cancel a workspace's plan. Failures are returned, not thrown, so the
@@ -196,8 +197,8 @@ export async function startGuestCheckout(input: unknown): Promise<ActionResult<C
   const auth = await getAuth();
   if (auth.email) return fail("You're signed in. Reload the page to pay for one of your workspaces.");
 
-  const h = await headers();
-  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || null;
+  const ip = clientIp(await headers());
+  if (takeLimit("guest-checkout", ip)) return fail("Too many checkout attempts. Try again in a few minutes.");
   if (!(await captchaPasses(captcha, ip))) return fail("The browser check didn't pass. Wait a moment and try again.");
 
   const banned = await prisma.user.findFirst({ where: { email, bannedAt: { not: null } }, select: { id: true } });

@@ -159,7 +159,7 @@ async function main() {
 
   // ---- Connector ----
   console.log("Connector");
-  const ctx = { user, origin: ORIGIN };
+  const ctx = { user, caller: user.id, origin: ORIGIN };
   const lc = (await findTool("list_clients")!.run({}, ctx)) as { clients: { accounts: { platform: string; name: string }[] }[] };
   check("list_clients hides the YouTube channel name", lc.clients[0].accounts.find((a) => a.platform === "YOUTUBE")?.name === "YouTube channel");
   const created = (await findTool("create_post")!.run(
@@ -257,6 +257,53 @@ async function main() {
   }
   await rejects("five wrong codes lock the code", () => decideOnLink({ token, code: "654321", decision: "APPROVED", expectedHash: review.hash }), /Too many/);
 
+  // The same rules when requests arrive together.
+  const said = (results: PromiseSettledResult<unknown>[], text: RegExp) =>
+    results.filter((r) => r.status === "rejected" && text.test(String(r.reason))).length;
+  await setCode("654321");
+  const guesses = await Promise.allSettled(Array.from({ length: 30 }, (_, i) =>
+    decideOnLink({ token, code: String(100000 + i), decision: "APPROVED", expectedHash: review.hash })));
+  check("30 guesses at once: five are tried, the rest refused", said(guesses, /isn't right/) === 5 && said(guesses, /Too many/) === 25, guesses.map((g) => g.status === "rejected" && String(g.reason)));
+  await rejects("...and the right code no longer works", () => decideOnLink({ token, code: "654321", decision: "APPROVED", expectedHash: review.hash }), /Too many/);
+  await setCode("654321");
+  for (let i = 0; i < 6; i++) {
+    await decideOnLink({ token, code: "654321", decision: "APPROVED", expectedHash: "0".repeat(64) }).catch(() => {});
+  }
+  await rejects("a right code doesn't run out when the post changed", () => decideOnLink({ token, code: "654321", decision: "CHANGES_REQUESTED", expectedHash: review.hash }), /what should change/i);
+  await setCode("654321");
+  const tries: PromiseSettledResult<unknown>[] = [];
+  for (const code of ["111111", "111112", "111113", "111114", "654321", "111115", "111116", "111117"]) {
+    tries.push(...(await Promise.allSettled([decideOnLink({ token, code, decision: "APPROVED", expectedHash: "0".repeat(64) })])));
+  }
+  check("...and doesn't bring new tries for wrong ones", said(tries, /isn't right/) === 5 && said(tries, /changed while/) === 1 && said(tries.slice(-2), /Too many/) === 2, tries.map((t) => t.status === "rejected" && String(t.reason)));
+  // A guess that was read just before a new code replaced the old one.
+  await setCode("654321");
+  const links = prisma.approvalLink;
+  const { updateMany } = links;
+  Object.assign(links, {
+    updateMany: async (a: Parameters<typeof updateMany>[0]) => {
+      Object.assign(links, { updateMany });
+      await setCode("999999");
+      return updateMany.call(links, a);
+    },
+  });
+  await rejects("a guess at an old code is refused", () => decideOnLink({ token, code: "111111", decision: "APPROVED", expectedHash: review.hash }), /Too many/);
+  check("...and doesn't cost the new one a try", (await links.findUniqueOrThrow({ where: { id: link.id } })).codeAttempts === 0);
+  await prisma.approvalLink.update({ where: { id: link.id }, data: { codeSentAt: new Date(Date.now() - 120_000), codesInWindow: 0 } });
+  const asked = await Promise.allSettled(Array.from({ length: 10 }, () => sendReviewCode(token)));
+  check("ten requests for a code at once: one is sent", asked.filter((r) => r.status === "fulfilled").length === 1 && said(asked, /just sent/) === 9, asked.map((a) => a.status));
+  // In production, with an email service that is down.
+  await setCode("654321");
+  await links.update({ where: { id: link.id }, data: { codeSentAt: new Date(Date.now() - 120_000), codeAttempts: 2 } });
+  const mode = process.env.NODE_ENV;
+  Object.assign(process.env, { NODE_ENV: "production" });
+  const down = await Promise.allSettled([sendReviewCode(token)]);
+  down.push(...(await Promise.allSettled([sendReviewCode(token)])));
+  Object.assign(process.env, { NODE_ENV: mode });
+  check("a code that can't be sent: said each time, never \"just sent\"", said(down, /couldn't send the code/) === 2, down.map((d) => d.status === "rejected" && String(d.reason)));
+  const unsent = await links.findUniqueOrThrow({ where: { id: link.id } });
+  check("...and the earlier code stays as it was", unsent.codeHash === createHash("sha256").update(`${link.id}:654321`).digest("hex") && unsent.codeAttempts === 2 && unsent.codesInWindow === 1, unsent);
+
   // Request changes through a second link.
   const share2 = await createApprovalLink(user, created.id, "lead@client.test");
   const token2 = share2.link.split("/approve/")[1];
@@ -351,7 +398,7 @@ async function main() {
     targets: { permalink: string | null }[];
   };
   check("exempt: GET /posts/:id keeps the YouTube link", d2.targets[0].permalink === "https://youtu.be/abc", d2.targets[0]);
-  const ctx2 = { user: trusted, origin: ORIGIN };
+  const ctx2 = { user: trusted, caller: trusted.id, origin: ORIGIN };
   const lc2 = (await findTool("list_clients")!.run({}, ctx2)) as { clients: { accounts: { platform: string; name: string }[] }[] };
   check("exempt: list_clients shows the channel name", lc2.clients[0].accounts.find((a) => a.platform === "YOUTUBE")?.name === "Northwind Channel");
   const cr2 = (await findTool("create_post")!.run({ clientId: client.id, accountIds: [yt.id], text: "AI Short", action: "draft", title: "AI" }, ctx2)) as { approval: string };

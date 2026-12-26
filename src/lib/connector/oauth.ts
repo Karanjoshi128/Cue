@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "crypto";
-import type { User } from "@prisma/client";
+import type { OAuthGrant, User } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ApiError, hashApiKey } from "@/lib/api";
 import {
@@ -36,6 +36,23 @@ export class OAuthError extends Error {
   ) {
     super(message);
   }
+}
+
+export const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" };
+
+/** What the register and token endpoints answer when they refuse (RFC 6749 5.2). */
+export function oauthErrorResponse(e: unknown): Response {
+  if (e instanceof OAuthError) {
+    return Response.json({ error: e.code, error_description: e.message }, { status: e.status, headers: NO_STORE });
+  }
+  // The name MCP clients know: any other makes them sign the person out.
+  if (e instanceof ApiError && e.status === 429) {
+    return Response.json(
+      { error: "too_many_requests", error_description: e.message },
+      { status: 429, headers: { ...NO_STORE, ...e.headers } },
+    );
+  }
+  throw e;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -373,14 +390,16 @@ export async function refreshGrant(p: { refreshToken?: string; clientId?: string
   return tokenResponse(t);
 }
 
+/** The connection behind an access token. It can have run out, or been revoked. */
+export function findAccessToken(token: string): Promise<OAuthGrant | null> {
+  return prisma.oAuthGrant.findUnique({ where: { accessHash: hashApiKey(token) } });
+}
+
 /**
- * The member behind an access token, or null when the token is unknown,
- * expired or revoked (the app should refresh). A member who can't use the
- * connector any more gets a 403 that says why.
+ * The member behind a connection. One who can't use the connector any more
+ * gets a 403 that says why.
  */
-export async function userForAccessToken(token: string): Promise<User | null> {
-  const grant = await prisma.oAuthGrant.findUnique({ where: { accessHash: hashApiKey(token) } });
-  if (!grant || grant.revokedAt || grant.accessExpires < new Date()) return null;
+export async function userForGrant(grant: OAuthGrant): Promise<User> {
   const member = await grantMember(grant.userId, grant.workspaceId);
   if ("problem" in member) throw new ApiError(403, member.problem);
   // Telemetry for Settings; a failed write isn't a reason to refuse.

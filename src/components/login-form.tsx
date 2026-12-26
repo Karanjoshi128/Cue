@@ -33,9 +33,10 @@ function problemText(e: unknown, fallback: string) {
   return e instanceof Error ? e.message : fallback;
 }
 
-/** An address gets one code a minute. Asked again sooner, the server says how long is left. */
+/** An address gets one code a minute. Asked again sooner, the server says how long is left (0 in the last second). */
 function secondsUntilNextCode(e: unknown) {
-  return Number(/after (\d+) seconds?/.exec(e instanceof Error ? e.message : "")?.[1] ?? 0);
+  const left = /after (\d+) seconds?/.exec(e instanceof Error ? e.message : "")?.[1];
+  return left === undefined ? null : Math.max(1, Number(left));
 }
 
 /**
@@ -109,12 +110,12 @@ export function LoginForm({
       setStep("code");
     } catch (e) {
       const wait = secondsUntilNextCode(e);
-      if (wait) {
+      if (wait !== null) {
         // The last code still works, so go on to where it's typed in.
         setEmail(address);
         setCooldown(wait);
         setStep("code");
-        toast.info(`We just sent a code to ${address}. Use that one, or ask for another in ${wait} seconds.`, {
+        toast.info(`We just sent a code to ${address}. Use that one, or ask for another in ${wait} ${wait === 1 ? "second" : "seconds"}.`, {
           id: t,
           duration: PROBLEM_SHOWN_MS,
         });

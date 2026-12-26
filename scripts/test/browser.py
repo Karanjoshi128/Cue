@@ -247,6 +247,9 @@ async def no_code_right_now(browser, _states):
     async with Visitor(browser) as v:
         await ask(v, "mail-is-down@example.com", "We can't reach the sign-in service.")
     async with Visitor(browser) as v:
+        await ask(v, "last-second@example.com", "Use that one, or ask for another in 1 second.")
+        await expect(v.page.get_by_role("button", name="Resend code")).to_be_enabled()
+    async with Visitor(browser) as v:
         # The code from a moment ago still works, so there must be a place to type it.
         await ask(v, "asked-again@example.com", "Use that one, or ask for another in 43 seconds.")
         await expect(v.page.get_by_role("button", name="Resend in 0:")).to_be_disabled()

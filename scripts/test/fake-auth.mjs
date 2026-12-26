@@ -11,6 +11,7 @@ export const SIGN_IN_CODE = "424242";
 const TOO_MANY_CODE = "429429";
 const NO_CODE_FOR = {
   "asked-again@example.com": [429, "over_email_send_rate_limit", "For security purposes, you can only request this after 43 seconds."],
+  "last-second@example.com": [429, "over_email_send_rate_limit", "For security purposes, you can only request this after 0 seconds."],
   "busy-hour@example.com": [429, "over_email_send_rate_limit", "email rate limit exceeded"],
   "mail-is-down@example.com": [500, "unexpected_failure", "Error sending magic link email"],
 };

@@ -74,7 +74,7 @@ export const signIn: HelpGuide = {
   icon: KeyRound,
   title: "Sign in",
   summary: "Cue has no passwords. You sign in with a one-time code sent to your email.",
-  keywords: ["login", "log in", "code", "otp", "password", "email code"],
+  keywords: ["login", "log in", "code", "otp", "password", "email code", "invalid code"],
   screens: ["src/app/login/page.tsx", "src/components/login-form.tsx"],
   related: ["accept-an-invite", "set-up-your-workspace"],
   sections: [

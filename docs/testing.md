@@ -7,7 +7,7 @@ Every pull request runs all of these on GitHub ([tests.yml](../.github/workflows
 |---|---|---|
 | `pnpm lint` | Code rules (ESLint) | 20 s |
 | `pnpm typecheck` | Types (TypeScript) | 40 s |
-| `pnpm test` | 19 suites, about 800 checks: publishing, approvals, billing, automations, the API and connector, request limits, the mobile API, alerts, media clean-up, the help guides, the deploy script | 1 min |
+| `pnpm test` | 21 suites, about 950 checks: publishing, approvals, billing, automations, the API and connector, request limits, the mobile API, alerts, media clean-up, the help guides, the deploy script, the server's watcher and its backup | 1 min |
 | `pnpm test:browser` | The production build in Chromium: public pages, signing in, every page of the app and admin panel on a computer and a phone, connecting accounts, writing and publishing a post | 4 min |
 
 ## What you need
@@ -53,5 +53,7 @@ one of those fails, the change needs a decision, not a new expectation.
 
 - `scripts/e2e-media-disk.ts` needs the media server itself; run it on the server.
 - The platforms' real answers. A stand-in says what we believe a platform says.
-- The server's own setup in `ops/oracle-vm/` (Caddy, the sign-in server, backups), apart from
-  `cue-deploy`: [deploy-script.sh](../scripts/test/deploy-script.sh) runs that one with stand-ins, on Linux.
+- The server's own setup in `ops/oracle-vm/` (Caddy, the sign-in server), apart from its own three programs:
+  [deploy-script.sh](../scripts/test/deploy-script.sh) and [backup-script.sh](../scripts/test/backup-script.sh)
+  run `cue-deploy` and `cue-backup` with stand-ins, on Linux, and
+  [e2e-watch.ts](../scripts/e2e-watch.ts) gives `cue-watch` a pretend server.

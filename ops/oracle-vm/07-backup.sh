@@ -9,6 +9,8 @@
 #   server (it lives on Karan's PC), so a stolen backup can't be read.
 # - Kept 14 days in /srv/backups/nightly, and copied to the R2 bucket
 #   `cue-backups` once /etc/cue-backup/r2.env exists (bucket + its own key).
+# - Each run says how it went: Admin > System shows it, and the watcher
+#   (10-watch.sh) emails the platform admins when a backup fails or is missed.
 # Safe to re-run.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
@@ -24,30 +26,68 @@ cd /
 TS=$(date -u +%Y%m%d-%H%M%S)
 OUT=/srv/backups/nightly
 REC=/etc/cue-backup/recipient.txt
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+F="$OUT/cue-$TS.tar.zst.age"
+umask 077
+tmp=; bytes=0; off_site=false
+step="making a temporary folder" # empty once everything is done
+
+# Fills the "Nightly backup" row on Admin > System.
+tell_cue() { # ok, summary, error
+  runuser -u postgres -- psql -X -q -d cue -v ON_ERROR_STOP=1 -v ok="$1" -v summary="$2" -v error="$3" <<'SQL'
+INSERT INTO "CronHeartbeat" (name, "lastRunAt", ok, summary, error)
+VALUES ('backup', now() AT TIME ZONE 'UTC', :'ok', :'summary', nullif(:'error', ''))
+ON CONFLICT (name) DO UPDATE
+  SET "lastRunAt" = excluded."lastRunAt", ok = excluded.ok, summary = excluded.summary, error = excluded.error;
+SQL
+}
+# Runs at the end, also when something failed or the server shuts down.
+finish() {
+  local code=$? ok=true error=
+  set +e
+  [ -z "$tmp" ] || rm -rf "$tmp"
+  rm -f "$F.part"
+  if [ -n "$step" ]; then
+    [ "$code" != 0 ] || code=1
+    ok=false; error="Failed while $step (exit code $code)."
+    echo "$error"
+  fi
+  tell_cue $ok "{\"megabytes\": $(awk "BEGIN { printf \"%.1f\", $bytes / 1048576 }"), \"copiedOffSite\": $off_site}" "$error" \
+    || echo "couldn't tell Cue how it went"
+  exit "$code"
+}
+trap finish EXIT
+
+tmp=$(mktemp -d)
+step="saving the database"
 runuser -u postgres -- pg_dump -d cue -Fc > "$tmp/cue.dump"
 runuser -u postgres -- pg_dumpall --globals-only > "$tmp/globals.sql"
+step="saving the server's settings"
 tar -C / --exclude=srv/cue/shared/next-cache -cf "$tmp/config.tar" srv/cue/shared etc/cue-auth etc/cue-db etc/caddy etc/garage.toml etc/cue-backup/recipient.txt 2>/dev/null
-tar -C "$tmp" -cf - cue.dump globals.sql config.tar | zstd -q -10 | age -R "$REC" > "$OUT/cue-$TS.tar.zst.age"
-chmod 600 "$OUT/cue-$TS.tar.zst.age"
-ls -l "$OUT/cue-$TS.tar.zst.age" | awk '{print "local: "$9" ("$5" bytes)"}'
-find "$OUT" -name 'cue-*.tar.zst.age' -mtime +14 -delete
+step="encrypting the backup"
+# It gets its name once it is whole, so a full disk leaves no half backup that looks like a good one.
+tar -C "$tmp" -cf - cue.dump globals.sql config.tar | zstd -q -10 | age -R "$REC" > "$F.part"
+mv "$F.part" "$F"
+bytes=$(stat -c %s "$F")
+echo "local: $F ($bytes bytes)"
+find "$OUT" -name 'cue-*.tar.zst.age*' -mtime +14 -delete
 if [ -s /etc/cue-backup/r2.env ]; then
+  step="copying the backup off site"
   # r2.env: R2_ACCOUNT_ID, R2_BACKUP_KEY_ID, R2_BACKUP_SECRET (bucket cue-backups)
   set -a; . /etc/cue-backup/r2.env; set +a
   # A single signed PUT with curl (R2 speaks the S3 API). The key goes in on
   # stdin, so it never shows in the process list.
-  F="$OUT/cue-$TS.tar.zst.age"
   code=$(printf 'user = "%s:%s"\n' "$R2_BACKUP_KEY_ID" "$R2_BACKUP_SECRET" | curl -sS -K - \
     --aws-sigv4 "aws:amz:auto:s3" --retry 3 --max-time 600 -o /dev/null -w '%{http_code}' \
     -H "x-amz-content-sha256: $(sha256sum "$F" | cut -d' ' -f1)" -T "$F" \
     "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com/cue-backups/nightly/cue-$TS.tar.zst.age")
   [ "$code" = 200 ] || { echo "off-site upload FAILED (HTTP $code)"; exit 1; }
+  off_site=true
   echo "off-site: r2:cue-backups/nightly/cue-$TS.tar.zst.age"
 else
   echo "off-site: SKIPPED (no /etc/cue-backup/r2.env yet)"
 fi
-date -u +%FT%TZ > /srv/backups/nightly/LAST_OK
+date -u +%FT%TZ > "$OUT/LAST_OK"
+step=
 EOF
 chmod 750 /usr/local/sbin/cue-backup
 command -v zstd >/dev/null || apt-get -y -q install zstd

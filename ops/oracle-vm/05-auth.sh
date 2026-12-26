@@ -68,9 +68,12 @@ EOF
 # MAILER_OTP_EXP: how many seconds a code works. The email above, the sign-in
 # form (src/components/login-form.tsx) and the help guide say it too.
 # RATE_LIMIT_HEADER: the visitor's address, set by the Caddyfile. Without it
-# the per-visitor limits below it are off. Each is per 5 minutes and address:
-# codes asked for, codes tried, sessions renewed. Cue's own calls have no such
-# header and aren't limited (see the Caddyfile).
+# the per-visitor limits below it are off. Each of them lets an address do 30
+# at once (fixed in the server). The number says how many more it gets every
+# 5 minutes after that: codes asked for, codes tried, sessions renewed. 2 codes
+# make 54 in an hour, so one address can't use up EMAIL_SENT, which is all the
+# emails in an hour for everyone together. Cue's own calls have no such header
+# and aren't limited (see the Caddyfile).
 echo "== env file"
 AUTH_PW=$(cat /etc/cue-db/supabase_auth_admin.pw)
 node -e '
@@ -116,8 +119,8 @@ GOTRUE_SMTP_SENDER_NAME=Cue
 GOTRUE_SMTP_MAX_FREQUENCY=60s
 GOTRUE_RATE_LIMIT_EMAIL_SENT=60
 GOTRUE_RATE_LIMIT_HEADER=X-Cue-Client-Ip
-GOTRUE_RATE_LIMIT_OTP=30
-GOTRUE_RATE_LIMIT_VERIFY=30
+GOTRUE_RATE_LIMIT_OTP=2
+GOTRUE_RATE_LIMIT_VERIFY=5
 GOTRUE_RATE_LIMIT_TOKEN_REFRESH=150
 GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED=true
 GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL=10

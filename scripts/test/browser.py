@@ -85,7 +85,11 @@ class Visitor:
             self.problems.append(f"console: {message.text} ({message.location.get('url', '')})")
 
     async def go(self, path):
-        """Goes to a page and waits until it is ready. What is typed or clicked sooner can be lost."""
+        """Goes to a page and waits until it is ready. What is typed or clicked sooner can be lost.
+
+        Only for a page this visitor hasn't seen: the second time, the pages it links to come
+        from the browser's cache, and Chromium never reports those as done.
+        """
         return await self.page.goto(BASE + path, wait_until="networkidle")
 
     async def open(self, path, status=200):
@@ -232,19 +236,19 @@ async def signing_in(browser, _states):
 
 
 async def no_code_right_now(browser, _states):
-    async def ask(v, email):
+    async def ask(v, email, answer):
         await v.go("/login")
         await v.page.get_by_label("Work email").fill(email)
         await v.page.get_by_role("button", name="Email me a sign-in code").click()
+        await expect(v.page.get_by_text(answer)).to_be_visible()
 
     async with Visitor(browser) as v:
-        await ask(v, "busy-hour@example.com")
-        await expect(v.page.get_by_text("Cue can't send more sign-in emails right now.")).to_be_visible()
-        await ask(v, "mail-is-down@example.com")
-        await expect(v.page.get_by_text("We can't reach the sign-in service.")).to_be_visible()
+        await ask(v, "busy-hour@example.com", "Cue can't send more sign-in emails right now.")
+    async with Visitor(browser) as v:
+        await ask(v, "mail-is-down@example.com", "We can't reach the sign-in service.")
+    async with Visitor(browser) as v:
         # The code from a moment ago still works, so there must be a place to type it.
-        await ask(v, "asked-again@example.com")
-        await expect(v.page.get_by_text("Use that one, or ask for another in 43 seconds.")).to_be_visible()
+        await ask(v, "asked-again@example.com", "Use that one, or ask for another in 43 seconds.")
         await expect(v.page.get_by_role("button", name="Resend in 0:")).to_be_disabled()
         await v.page.get_by_label("Sign-in code").fill(CODE)
         await v.page.get_by_role("button", name="Verify and sign in").click()

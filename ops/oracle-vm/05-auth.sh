@@ -71,9 +71,9 @@ EOF
 # the per-visitor limits below it are off. Each of them lets an address do 30
 # at once (fixed in the server). The number says how many more it gets every
 # 5 minutes after that: codes asked for, codes tried, sessions renewed. 2 codes
-# make 54 in an hour, so one address can't use up EMAIL_SENT, which is all the
-# emails in an hour for everyone together. Cue's own calls have no such header
-# and aren't limited (see the Caddyfile).
+# make 54 in an hour, less than EMAIL_SENT, which is all the emails in an hour
+# for everyone together. Cue's own calls have no such header and aren't limited
+# (see the Caddyfile).
 echo "== env file"
 AUTH_PW=$(cat /etc/cue-db/supabase_auth_admin.pw)
 node -e '

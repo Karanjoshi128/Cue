@@ -1,0 +1,42 @@
+name: is-cue-up
+
+# Looks at Cue from outside, in case its whole server is down and can't send an
+# alert itself. When a run fails, GitHub emails the owner. GitHub starts these
+# late, sometimes by hours, so this is the last resort: the server's own
+# watcher (ops/oracle-vm/cue-watch.mjs) is the quick one. After 60 days without
+# a commit GitHub switches it off: Actions > is-cue-up > Enable workflow.
+# What to do about a failed run: docs/oracle-vm-runbook.md, "Alerts"
+on:
+  schedule:
+    - cron: "13,43 * * * *"
+  workflow_dispatch:
+    inputs:
+      fail:
+        description: "Fail on purpose, to see that the email arrives"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: is-cue-up
+  cancel-in-progress: false
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look at Cue from here
+        run: node scripts/watch-from-outside.mjs
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      - name: Fail on purpose
+        if: ${{ inputs.fail }}
+        run: |
+          echo "::error::A test. Nothing is wrong."
+          exit 1

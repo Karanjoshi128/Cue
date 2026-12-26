@@ -1,8 +1,9 @@
 import os from "node:os";
 import path from "node:path";
 import { statfs } from "node:fs/promises";
-import { prisma } from "@/lib/prisma";
 import { requirePlatformAdmin } from "@/lib/admin-guard";
+import { readJobs } from "@/lib/cron-jobs";
+import { prisma } from "@/lib/prisma";
 import { diskStatus } from "@/lib/storage";
 
 // Read side of the admin System page: the scheduled jobs, the server Cue runs
@@ -10,26 +11,7 @@ import { diskStatus } from "@/lib/storage";
 // read fresh on each visit and in parallel, and each part fails on its own so
 // one unreadable number never blanks the page.
 
-const MIN = 60_000;
-const DAY = 24 * 60 * MIN;
-
-/**
- * Every scheduled job that writes a CronHeartbeat, with how often it runs.
- * The schedule is the systemd timers in ops/oracle-vm/06-cron.sh (same as
- * the pg_cron jobs before them); keep the two in step.
- */
-export const CRON_JOBS = [
-  { name: "publish", label: "Publisher", everyMs: 5 * MIN, about: "Publishes posts that are due (POST /api/cron/publish)." },
-  { name: "mailer", label: "Mailer", everyMs: 1 * MIN, about: "Sends queued campaign emails (POST /api/cron/mailer)." },
-  { name: "automations", label: "Instagram automations", everyMs: 5 * MIN, about: "Checks comments behind Meta's webhooks (POST /api/cron/automations)." },
-  { name: "reply-desk", label: "Reply Desk", everyMs: 5 * MIN, about: "Reads new comments into the inbox (POST /api/cron/reply-desk)." },
-  { name: "media-retention", label: "Video clean-up", everyMs: 60 * MIN, about: "Deletes videos 7 days after they go live (POST /api/cron/media-retention)." },
-] as const;
-
-/** Silence past this many intervals means the timer (or the app) has stopped. */
-const LATE_AFTER_INTERVALS = 3;
-
-export type JobState = "running" | "late" | "failed" | "never";
+const DAY = 24 * 60 * 60_000;
 
 /**
  * The release this process runs, from its folder name. cue-deploy puts each
@@ -152,34 +134,14 @@ async function lastDay(now: Date) {
 export async function getSystemPage() {
   await requirePlatformAdmin();
   const now = new Date();
-  const [heartbeats, rootDisk, mediaDisk, database, failures] = await Promise.all([
-    prisma.cronHeartbeat.findMany({ orderBy: { name: "asc" } }),
+  const [jobs, rootDisk, mediaDisk, database, failures] = await Promise.all([
+    readJobs(now),
     // The root file system: the OS, the app, Postgres and the logs.
     space(process.platform === "win32" ? path.parse(process.cwd()).root : "/"),
     diskStatus(),
     databaseInfo(),
     lastDay(now),
   ]);
-
-  const known = new Set<string>(CRON_JOBS.map((j) => j.name));
-  const jobs = [
-    ...CRON_JOBS.map((j) => ({ ...j, heartbeat: heartbeats.find((h) => h.name === j.name) ?? null })),
-    // A heartbeat from a job this list doesn't know yet: shown, but its
-    // schedule is unknown, so it can only be judged on its last result.
-    ...heartbeats
-      .filter((h) => !known.has(h.name))
-      .map((h) => ({ name: h.name, label: h.name, everyMs: null, about: "Not in the list of known jobs.", heartbeat: h })),
-  ].map((j) => {
-    const hb = j.heartbeat;
-    const state: JobState = !hb
-      ? "never"
-      : !hb.ok
-        ? "failed"
-        : j.everyMs !== null && now.getTime() - hb.lastRunAt.getTime() > LATE_AFTER_INTERVALS * j.everyMs
-          ? "late"
-          : "running";
-    return { ...j, state };
-  });
 
   return {
     now,

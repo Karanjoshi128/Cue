@@ -42,10 +42,12 @@ const SUITES = {
   bio: { file: "e2e-bio.ts" },
   plans: { file: "e2e-plan-tiers.ts" },
   limits: { file: "e2e-limits.ts" },
+  watch: { file: "e2e-watch.ts" },
   linkedinvideo: { file: "e2e-linkedin-video.ts", db: false },
   linkedintext: { file: "test-linkedin-text.ts", db: false },
   help: { file: "check-help.ts", db: false },
   deploy: { file: "test/deploy-script.sh", db: false, linux: true },
+  backup: { file: "test/backup-script.sh", linux: true },
 };
 
 const args = process.argv.slice(2).filter((a) => a !== "--");

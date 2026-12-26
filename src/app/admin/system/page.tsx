@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { getSystemPage, type JobState } from "@/lib/admin-health";
+import { getSystemPage } from "@/lib/admin-health";
+import type { JobState } from "@/lib/cron-jobs";
 import { formatBytes } from "@/lib/plans";
 import {
   AdminHeader,
@@ -30,12 +31,13 @@ const JOB_PILL: Record<JobState, { tone: "good" | "warn" | "bad" | "idle"; label
   never: { tone: "idle", label: "No runs recorded yet" },
 };
 
-/** "every 5 minutes", "every minute", "every hour". */
+/** "Every 5 minutes", "Every minute", "Every hour", "Every day". */
 function every(ms: number | null) {
   if (ms === null) return "Unknown schedule";
   const min = Math.round(ms / 60_000);
   if (min === 1) return "Every minute";
   if (min === 60) return "Every hour";
+  if (min === 24 * 60) return "Every day";
   return min % 60 === 0 ? `Every ${min / 60} hours` : `Every ${min} minutes`;
 }
 
@@ -112,7 +114,7 @@ export default async function AdminSystemPage() {
 
       <Panel
         title="Background jobs"
-        description="Timers on Cue's server call each job on its schedule. A job is late after three missed runs."
+        description="A job is late after three missed runs, the nightly backup after 26 hours. The platform admins get an email when one stops."
         actions={problems ? <Pill tone="bad">{problems} need a look</Pill> : <Pill tone="good">All running</Pill>}
         flush
       >

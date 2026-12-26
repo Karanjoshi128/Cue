@@ -34,6 +34,7 @@ internet ─▶ Caddy :80/:443 (TLS)
                                                                             ├─▶ PostgreSQL 17 (127.0.0.1:5432, db "cue")
 systemd timers (cue-cron-*) ─▶ the app's /api/cron/* every 1–5 min          │
 nightly cue-backup ─▶ /srv/backups/nightly (+ R2 cue-backups) ◀─────────────┘
+every 5 min cue-watch ─▶ an email to the platform admins when any of this stops
 Media: new uploads on the server disk (Garage, 127.0.0.1:3900/3902), served at
 files.trycue.space by Caddy; older ones in R2 bucket cue-media at media.trycue.space.
 See media-storage.md.
@@ -67,7 +68,7 @@ and Supabase pg_cron runs the scheduled jobs.
     Cue's own calls come from 127.0.0.1 and get no header, so they aren't limited. Keep it that way:
     Cue renews everyone's session from this machine, and a 429 on a renewal signs that person out.
     It depends on the line `127.0.0.1 trycue.space` in `/etc/hosts`, which `05-auth.sh` adds.
-  - It sends at most 60 emails an hour, for everyone together. One visitor alone can't use them up.
+  - It sends at most 60 emails an hour, for everyone together. One visitor alone gets at most 54 of them.
     All these counts are kept in memory: `sudo systemctl restart cue-auth` starts them again.
   - It signs sessions with an ES256 key, and the app verifies them locally via
     `/auth/v1/.well-known/jwks.json`.
@@ -86,6 +87,9 @@ and Supabase pg_cron runs the scheduled jobs.
   - Everything is encrypted with `age` to the backup key on Karan's PC.
   - Copies are kept for 14 days in `/srv/backups/nightly`, and also go to the R2 bucket
     `cue-backups` once `/etc/cue-backup/r2.env` exists.
+  - Each run says how it went on Admin > System ("Nightly backup"), also when it fails.
+- **Watcher**: `cue-watch` checks all of the above every 5 minutes and emails the platform admins.
+  See [Alerts](#alerts).
 - **Idle guard**: the `cue-mem-floor` service holds spare RAM so about 30% of memory is in use.
   - Oracle may reclaim an Always Free VM when CPU (95th percentile), network and memory are all
     under 20% for 7 days. Cue alone uses about 8% of the RAM, so all three were under.
@@ -103,8 +107,10 @@ and Supabase pg_cron runs the scheduled jobs.
 Setup scripts, in order: [01-base.sh](../ops/oracle-vm/01-base.sh),
 [02-runtime.sh](../ops/oracle-vm/02-runtime.sh), [03-caddy.sh](../ops/oracle-vm/03-caddy.sh),
 [04-postgres.sh](../ops/oracle-vm/04-postgres.sh), [05-auth.sh](../ops/oracle-vm/05-auth.sh),
-[06-cron.sh](../ops/oracle-vm/06-cron.sh), [07-backup.sh](../ops/oracle-vm/07-backup.sh) and
-[08-mem-floor.sh](../ops/oracle-vm/08-mem-floor.sh).
+[06-cron.sh](../ops/oracle-vm/06-cron.sh), [07-backup.sh](../ops/oracle-vm/07-backup.sh),
+[08-mem-floor.sh](../ops/oracle-vm/08-mem-floor.sh), [09-garage.sh](../ops/oracle-vm/09-garage.sh) (see
+[media-storage.md](media-storage.md)) and [10-watch.sh](../ops/oracle-vm/10-watch.sh), the last one once Cue runs
+and `sudo cue-backup` has made a backup. Until then the watcher reports that the backup has never run.
 Each one is safe to re-run, and keeps existing keys and passwords.
 
 ## Files
@@ -129,6 +135,7 @@ Each one is safe to re-run, and keeps existing keys and passwords.
 | `/usr/local/sbin/cue-db-sync` | Copy Supabase into the local database ([source](../ops/oracle-vm/cue-db-sync)) |
 | `/usr/local/sbin/cue-backup` | One backup now (written by [07-backup.sh](../ops/oracle-vm/07-backup.sh)) |
 | `/usr/local/sbin/cue-mem-floor` | The idle guard (written by [08-mem-floor.sh](../ops/oracle-vm/08-mem-floor.sh)) |
+| `/usr/local/lib/cue-watch.mjs` | The watcher ([source](../ops/oracle-vm/cue-watch.mjs), installed by [10-watch.sh](../ops/oracle-vm/10-watch.sh)). It remembers what it told in `/run/cue-watch/state.json`, with a copy in `/var/lib/cue-watch`. |
 | `/var/log/caddy/trycue.log` | Access log (rolled at 50 MB, 5 kept) |
 
 ## Deploying
@@ -168,6 +175,8 @@ and keep a copy of the file you replace (`sudo cp -p FILE FILE.bak-<date>`):
   email in `/etc/caddy/cue-auth-templates/code.html`. Then `sudo systemctl restart cue-auth`.
   Nobody is signed out: the app checks sessions itself, and tries again if a renewal hits the restart.
 - **cue-deploy**: `sudo install -m 755 cue-deploy /usr/local/bin/cue-deploy`.
+- **Backup** (`07-backup.sh`): run it with `sudo bash`, then `sudo cue-backup` once.
+- **Watcher** (`cue-watch.mjs`): see [Alerts](#alerts).
 
 **Database changes still go first.** Before merging code that needs them, apply the schema SQL to the
 production database:
@@ -201,6 +210,7 @@ sudo -u cue PM2_HOME=/srv/cue/.pm2 pm2 logs --lines 100      # app logs
 sudo -u cue PM2_HOME=/srv/cue/.pm2 pm2 monit                 # live CPU/memory
 sudo journalctl -u cue-auth -n 50                            # sign-in server
 sudo journalctl -u 'cue-cron-*' --since -1h                  # scheduled jobs (after stage 2)
+sudo -u cue node /usr/local/lib/cue-watch.mjs --look         # what is wrong right now, if anything
 systemctl list-timers 'cue-*'                                # when jobs and the backup run next
 sudo journalctl -u caddy -f                                  # Caddy
 sudo tail -f /var/log/caddy/trycue.log                       # requests
@@ -228,8 +238,56 @@ It needs stage 2.
 - Sign-in server: check [supabase/auth releases](https://github.com/supabase/auth/releases).
   To update, change `VER` and `SHA` (the arm64 `.tar.gz` SHA-256 from the release notes) in
   `05-auth.sh` and re-run it. It applies its own migrations on start.
-- Check `cat /srv/backups/nightly/LAST_OK`, the disk (`df -h`), memory, and the Oracle Metrics page.
+- Check `sudo cat /srv/backups/nightly/LAST_OK`, the disk (`df -h`), memory, and the Oracle Metrics page.
+- Check that [is-cue-up](https://github.com/Karanjoshi128/Cue/actions/workflows/watch.yml) still runs.
 - Every few months, run a **restore drill** on your PC or a spare database (see below).
+
+## Alerts
+
+Every 5 minutes, `cue-watch` looks at the services, the disks, sign-in, Cue itself and its scheduled jobs.
+The platform admins (`PLATFORM_ADMIN_EMAILS`) get:
+- one email when something stops. It has to be wrong at two checks in a row, so a restart or a deploy sends
+  nothing, and the email comes 5 to 10 minutes after it stopped.
+- one a day while it stays that way.
+- one when it works again, after three good checks in a row. What comes back within a day has to stay good
+  four times as long before the next one, so something that comes and goes isn't an email every half hour.
+
+The eighth email within 24 hours is the last that goes out at once. After it there is one every 3 hours at
+most: sign-in codes go through the same Resend account, which sends 100 a day.
+
+| The email says | What it means | What to do |
+|---|---|---|
+| Cue doesn't answer | `/api/health` fails: the app, its database or Caddy | `sudo cue-deploy rollback` if it began with a deploy. Otherwise `sudo systemctl restart pm2-cue`, which starts the live version again |
+| Sign-in doesn't answer | Nobody can sign in | `sudo journalctl -u cue-auth -n 50`, then `sudo systemctl restart cue-auth` |
+| *a service* stopped | A systemd unit isn't running: `caddy`, `cue-auth`, `postgresql@17-main`, `garage` or `pm2-cue` | `sudo systemctl status <unit>`, then `sudo systemctl restart <unit>` |
+| System disk is 85% full or more, Media disk 80% | A full system disk stops the database. Below 15 GB free on the media disk, uploads go to R2 | `sudo du -xh <disk> --max-depth=3 \| sort -h \| tail -20`, where `<disk>` is `/` or `/srv/garage` |
+| *a job* stopped, or has never run | No run for three times its schedule (the backup: 26 hours), and none in the time of one more run after that | `systemctl list-timers 'cue-*'`, `sudo journalctl -u cue-cron-<job> -n 30`, for the backup `sudo journalctl -u cue-backup -n 30` |
+| *a job* failed | Its last run failed. Admin > System has the reason too | The same log. For the backup, run `sudo cue-backup` again |
+| Cue's own way to sign-in goes through the internet | The `trycue.space` line is gone from `/etc/hosts` | Put it back: `127.0.0.1 trycue.space www.trycue.space` |
+| The list of scheduled jobs can't be read | Cue works, but `/api/cron/watch` doesn't, for example after going back to a version without it | Look at the app's log |
+| the server was off | No check ran for 20 minutes or more, and the server is back | `last -x \| head` says when it restarted |
+
+```bash
+sudo journalctl _SYSTEMD_UNIT=cue-watch.service -n 20         # one line for each check
+sudo -u cue node /usr/local/lib/cue-watch.mjs --look         # what is wrong now; sends no email
+sudo -u cue node /usr/local/lib/cue-watch.mjs --test         # sends a test email
+sudo systemctl stop cue-watch.timer                          # no alerts during work on the server...
+sudo systemctl start cue-watch.timer                         # ...until this, or a restart of the server
+```
+
+After more than 20 minutes without checks, the first one emails that the server was off. The check from
+outside (below) also fails once the watcher is quiet for 15 minutes. For longer work, turn it off as well:
+Actions > is-cue-up > Disable workflow.
+
+**When the whole server is down**, it can't send an email. The GitHub workflow
+[is-cue-up](../.github/workflows/watch.yml) looks from outside: at Cue, the login page, sign-in, media, the
+certificates, and whether the watcher still runs. When it fails for 4 minutes, the run fails, and GitHub emails
+the owner of the repository (github.com > Settings > Notifications > Actions). GitHub starts scheduled runs
+late, often by hours, so this one is slow. To see that its email arrives, run it by hand with "Fail on purpose".
+After 60 days without a commit GitHub switches it off: turn it on again under Actions > is-cue-up > Enable workflow.
+
+To change the watcher, edit [cue-watch.mjs](../ops/oracle-vm/cue-watch.mjs), then copy it to the server with
+[10-watch.sh](../ops/oracle-vm/10-watch.sh) and run that script. A deploy doesn't install it.
 
 ## Backups and restoring
 
@@ -247,6 +305,7 @@ To restore onto a rebuilt VM:
 4. `sudo -u postgres pg_restore -d cue cue.dump`.
 5. Put the files from `config.tar` back in place, so the same keys and passwords are used.
 6. Restart `cue-auth` and redeploy.
+7. Run `sudo cue-backup` once, then `10-watch.sh`, so that somebody hears of it when something stops.
 
 A drill on 26 Nov 2026 restored a backup into a scratch database in 1 s with identical row counts.
 

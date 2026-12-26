@@ -12,7 +12,6 @@ import {
   type PostOrigin,
 } from "@/lib/approvals";
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -35,7 +34,7 @@ import { deleteObject, makeTarget, settingsFromConfig } from "@/lib/storage";
 import { removeUnusedMediaAfterResponse } from "@/lib/media";
 import { removedVideoProblem } from "@/lib/media-retention";
 import { revokeGoogleGrant } from "@/lib/tokens";
-import { SCOPE_COOKIE } from "@/lib/scope";
+import { resetClientScope } from "@/lib/client-scope";
 import {
   hashInviteToken,
   inviteExpiry,
@@ -75,15 +74,6 @@ const roleSchema = z.enum(["ADMIN", "MANAGER"]);
 // ---------------------------------------------------------------------------
 // Workspace
 // ---------------------------------------------------------------------------
-
-/** A different workspace's client ids mean nothing here: drop the client scope. */
-async function resetClientScope() {
-  (await cookies()).set(SCOPE_COOKIE, "all", {
-    path: "/",
-    maxAge: 31536000,
-    sameSite: "lax",
-  });
-}
 
 /**
  * The signed-in email creates a workspace and becomes its admin, then works in

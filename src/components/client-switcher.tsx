@@ -11,6 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { remember } from "@/lib/remember";
 import { SCOPE_COOKIE } from "@/lib/scope";
 import { cn } from "@/lib/utils";
 
@@ -22,8 +23,7 @@ export interface ClientOption {
 
 /** Scope every data page to one client ("all" clears it). */
 export function writeClientScope(id: string) {
-  // 1-year cookie; read server-side to scope every data page.
-  document.cookie = `${SCOPE_COOKIE}=${id}; path=/; max-age=31536000; samesite=lax`;
+  remember(SCOPE_COOKIE, id);
 }
 
 export function ClientSwitcher({

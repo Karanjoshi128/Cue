@@ -27,6 +27,7 @@ import {
   type Density,
   VIDEO_GONE_FROM_COPY,
 } from "@/lib/calendar-shared";
+import { remember } from "@/lib/remember";
 import { SCOPE_COOKIE } from "@/lib/scope";
 import { unwrap } from "@/lib/action-result";
 import { PageHeader, Kbd } from "@/components/page-header";
@@ -111,7 +112,7 @@ export function CalendarBoard(props: CalendarBoardProps) {
   });
   const savePrefs = useCallback((patch: Partial<CalendarPrefs>) => {
     prefs.current = { ...prefs.current, ...patch };
-    document.cookie = `${CAL_COOKIE}=${serializePrefs(prefs.current)}; path=/; max-age=31536000; samesite=lax`;
+    remember(CAL_COOKIE, serializePrefs(prefs.current));
   }, []);
 
   // ---- navigation
@@ -426,7 +427,7 @@ export function CalendarBoard(props: CalendarBoardProps) {
               scopeClient={scopeClient}
               onChange={(f) => go({ filters: f })}
               onShowAllClients={() => {
-                document.cookie = `${SCOPE_COOKIE}=all; path=/; max-age=31536000; samesite=lax`;
+                remember(SCOPE_COOKIE, "all");
                 router.refresh();
               }}
             />

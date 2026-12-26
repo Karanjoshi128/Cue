@@ -1,9 +1,8 @@
-import { cookies } from "next/headers";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getAuth } from "@/lib/auth";
 import { SIGNUP_PLAN } from "@/lib/plans";
-import { SCOPE_COOKIE } from "@/lib/scope";
+import { resetClientScope } from "@/lib/client-scope";
 
 // Not a "use server" file on purpose: nothing here is a public endpoint. The
 // server actions that need it (onboarding's createWorkspace, checkout's
@@ -49,11 +48,6 @@ export async function createWorkspaceForSignedInUser(name: string) {
     });
     return ws;
   });
-  // A different workspace's client ids mean nothing here: drop the client scope.
-  (await cookies()).set(SCOPE_COOKIE, "all", {
-    path: "/",
-    maxAge: 31536000,
-    sameSite: "lax",
-  });
+  await resetClientScope();
   return { id: ws.id, name: ws.name };
 }

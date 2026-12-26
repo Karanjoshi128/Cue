@@ -74,7 +74,7 @@ export const signIn: HelpGuide = {
   icon: KeyRound,
   title: "Sign in",
   summary: "Cue has no passwords. You sign in with a one-time code sent to your email.",
-  keywords: ["login", "log in", "code", "otp", "password", "email code"],
+  keywords: ["login", "log in", "code", "otp", "password", "email code", "invalid code"],
   screens: ["src/app/login/page.tsx", "src/components/login-form.tsx"],
   related: ["accept-an-invite", "set-up-your-workspace"],
   sections: [
@@ -87,7 +87,7 @@ export const signIn: HelpGuide = {
           text: "Type your work email in **Work email** and click **Email me a sign-in code**.",
         },
         {
-          text: "Open the email from Cue and copy the code. It's a number, 6 to 10 digits long.",
+          text: "Open the email from Cue and copy the code, a 6-digit number.",
         },
         {
           text: "Paste it into **Sign-in code** and click **Verify and sign in**.",
@@ -111,8 +111,12 @@ export const signIn: HelpGuide = {
           a: "Click **Different email** under the code box and start again.",
         },
         {
-          q: "The code says it's invalid or expired.",
-          a: "Codes only work once and for a short time. Ask for a new one with **Resend code** and use the newest email.",
+          q: "\"That code is wrong or has expired. Codes last 10 minutes: use the newest email, or ask for a new one.\"",
+          a: "A code works once, for 10 minutes. Ask for a new one with **Resend code** and use the newest email.",
+        },
+        {
+          q: "\"Too many tries. Wait a few minutes, then try again.\"",
+          a: "Wait about five minutes. If your code is older than 10 minutes by then, ask for a new one.",
         },
       ],
     },

@@ -163,7 +163,7 @@ async function requireCode(request: Request, email: string, code: string) {
     throw new MobileError(429, "rate_limited", "Too many attempts. Try again later.");
   }
   if (!(await verifyCode(email, code))) {
-    throw new MobileError(401, "invalid_code", "That email or code is invalid or expired.");
+    throw new MobileError(401, "invalid_code", "That email or code is wrong or has expired. Codes last 10 minutes: ask for a new one.");
   }
 }
 

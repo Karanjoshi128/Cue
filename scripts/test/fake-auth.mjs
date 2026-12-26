@@ -3,9 +3,18 @@
 // with ES256, publishes the key, and swaps the refresh token at each refresh;
 // the old one keeps working for REUSE_S, because one page view can renew a
 // session several times at once. Every code is SIGN_IN_CODE; nothing is sent.
+// TOO_MANY_CODE gets the answer to someone who has tried too many, and the
+// addresses in NO_CODE_FOR the answers to someone who can't have a code now.
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 
 export const SIGN_IN_CODE = "424242";
+const TOO_MANY_CODE = "429429";
+const NO_CODE_FOR = {
+  "asked-again@example.com": [429, "over_email_send_rate_limit", "For security purposes, you can only request this after 43 seconds."],
+  "last-second@example.com": [429, "over_email_send_rate_limit", "For security purposes, you can only request this after 0 seconds."],
+  "busy-hour@example.com": [429, "over_email_send_rate_limit", "email rate limit exceeded"],
+  "mail-is-down@example.com": [500, "unexpected_failure", "Error sending magic link email"],
+};
 const LIFE_S = 3600;
 const REUSE_S = 10; // GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL on the server
 
@@ -58,11 +67,16 @@ export function createFakeAuth(origin) {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(body === undefined ? undefined : JSON.stringify(body));
     };
-    const refuse = (status, error_code, msg) => send(status, { code: status, error_code, msg });
+    // The shape the client asks for, and the header without which it looks for an older one.
+    const refuse = (status, code, message) => {
+      res.setHeader("x-supabase-api-version", "2024-01-01");
+      return send(status, { code, message });
+    };
 
     if (route === "GET /.well-known/jwks.json") return send(200, { keys: [jwk] });
-    if (route === "POST /otp") return send(200, {});
+    if (route === "POST /otp") return NO_CODE_FOR[input.email] ? refuse(...NO_CODE_FOR[input.email]) : send(200, {});
     if (route === "POST /verify") {
+      if (input.token === TOO_MANY_CODE) return refuse(429, "over_request_rate_limit", "Request rate limit reached");
       if (input.token !== SIGN_IN_CODE) return refuse(403, "otp_expired", "Token has expired or is invalid");
       return send(200, open({ user: userFor(input.email), id: randomUUID(), signedInAt: Math.floor(Date.now() / 1000) }));
     }

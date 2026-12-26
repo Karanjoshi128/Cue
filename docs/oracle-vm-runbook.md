@@ -45,7 +45,9 @@ and Supabase pg_cron runs the scheduled jobs.
 - **Caddy** (`/etc/caddy/Caddyfile`, source in [ops/oracle-vm/Caddyfile](../ops/oracle-vm/Caddyfile)).
   - It terminates HTTPS and redirects `www` to the apex.
   - It compresses responses (zstd/gzip) and caps request bodies at 100 MB.
-  - It sends `/auth/v1/*` to the sign-in server. The sign-in admin API answers 404 from outside.
+  - It sends `/auth/v1/*` to the sign-in server, but only the paths Cue uses. Everything else there
+    answers 404: the admin API, passwords, other emails. If a later version of the sign-in library
+    needs another path, add it to `@closed` in the Caddyfile.
   - It serves `files.trycue.space`, Cue's media on the server disk (Garage). See
     [media-storage.md](media-storage.md).
   - The certificate comes from Let's Encrypt by **DNS-01 through Cloudflare**, using the token in
@@ -56,7 +58,17 @@ and Supabase pg_cron runs the scheduled jobs.
 - **Sign-in**: Supabase Auth v2.199.0 runs as the `cue-auth` systemd service, as user `cueauth`.
   - It's the same server Supabase runs. It keeps its users in the `auth` schema of the `cue` database.
   - It sends the sign-in code email through Resend's SMTP; the template is
-    `/etc/caddy/cue-auth-templates/code.html`.
+    `/etc/caddy/cue-auth-templates/code.html`. A code works once, for 10 minutes.
+  - It limits each visitor: 30 codes asked for, 30 codes tried and 30 session renewals at once.
+    After those it answers 429, and lets one more through every 2½ minutes (codes asked for), every
+    minute (codes tried) or every 2 seconds (renewals). The 30 is fixed in the server; the numbers in
+    `05-auth.sh` only set how fast more come. It knows a visitor by the `X-Cue-Client-Ip` header,
+    which Caddy sets on every request to `/auth/v1/*` and visitors can't choose.
+    Cue's own calls come from 127.0.0.1 and get no header, so they aren't limited. Keep it that way:
+    Cue renews everyone's session from this machine, and a 429 on a renewal signs that person out.
+    It depends on the line `127.0.0.1 trycue.space` in `/etc/hosts`, which `05-auth.sh` adds.
+  - It sends at most 60 emails an hour, for everyone together. One visitor alone can't use them up.
+    All these counts are kept in memory: `sudo systemctl restart cue-auth` starts them again.
   - It signs sessions with an ES256 key, and the app verifies them locally via
     `/auth/v1/.well-known/jwks.json`.
   - Its keys are in `/etc/cue-auth/keys.json`, which also holds the anon key the app uses.
@@ -145,6 +157,18 @@ From GitHub, deploys only go forward: a run that carries an older commit than th
 or someone ran it again) changes nothing. Cancelling a run whose deploy has started doesn't stop it: the VM
 finishes it.
 
+**A merge only ships the app.** After a change in `ops/oracle-vm/`, install it on the VM by hand,
+and keep a copy of the file you replace (`sudo cp -p FILE FILE.bak-<date>`):
+- **Caddyfile**: copy it to `/etc/caddy/Caddyfile`, check it, then reload, which drops no requests:
+  ```bash
+  sudo bash -c 'runuser -u caddy -- env $(cat /etc/caddy/cloudflare.env) caddy validate --config /etc/caddy/Caddyfile'
+  sudo systemctl reload caddy
+  ```
+- **Sign-in settings** (`05-auth.sh`): change the same lines in `/etc/cue-auth/auth.env`, and the
+  email in `/etc/caddy/cue-auth-templates/code.html`. Then `sudo systemctl restart cue-auth`.
+  Nobody is signed out: the app checks sessions itself, and tries again if a renewal hits the restart.
+- **cue-deploy**: `sudo install -m 755 cue-deploy /usr/local/bin/cue-deploy`.
+
 **Database changes still go first.** Before merging code that needs them, apply the schema SQL to the
 production database:
 - Before stage 2, that's Supabase, as before.
@@ -217,7 +241,7 @@ age -d -i ~/.ssh/cue-backup-age.key cue-YYYYMMDD-HHMMSS.tar.zst.age | zstd -d | 
 ```
 
 To restore onto a rebuilt VM:
-1. Run setup scripts 01–07.
+1. Run setup scripts 01–07. `05-auth.sh` also writes the line in `/etc/hosts` that sign-in depends on.
 2. `sudo -u postgres psql -f globals.sql` (roles; errors for roles that already exist are fine).
 3. Recreate the database: `sudo -u postgres dropdb cue`, then `sudo -u postgres createdb -O cue_app cue`.
 4. `sudo -u postgres pg_restore -d cue cue.dump`.
@@ -308,7 +332,10 @@ Once the VM has run stably for a few days:
    ```
 2. Keep **Bot Fight Mode off**: it can't skip paths and would block publishing.
 3. In the Caddyfile, trust Cloudflare's ranges so logs and rate limits see real
-   visitor IPs (`trusted_proxies` + `client_ip_headers CF-Connecting-IP`).
+   visitor IPs (`trusted_proxies` + `client_ip_headers CF-Connecting-IP`). Do this **before**
+   step 4: otherwise everyone behind one Cloudflare address shares one sign-in limit.
+   In Cloudflare → Network, set **Pseudo IPv4** to "Overwrite Headers". Behind Cloudflare the site
+   also gets IPv6 visitors, and one of those can use a new address for every try.
 4. Turn the `@` and `www` records orange (proxied). SSL mode is already Full (strict),
    and Caddy's Let's Encrypt certificate keeps working behind the proxy.
 5. Then limit ports 80/443 to Cloudflare's IP ranges in both firewalls.

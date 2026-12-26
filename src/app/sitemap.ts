@@ -4,7 +4,7 @@ import { HELP_GUIDES } from "@/lib/help";
 const SITE = (process.env.APP_URL ?? "https://trycue.space").replace(/\/$/, "");
 
 // The help centre was written on this date. Bump it when guides change.
-const HELP_UPDATED = new Date("2026-11-05");
+const HELP_UPDATED = new Date("2026-12-27");
 
 // Fixed dates, so a redeploy doesn't claim the pages changed when they didn't.
 // Bump a date when that page's content actually changes.

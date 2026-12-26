@@ -42,11 +42,27 @@ trycue.space {
 	}
 
 	# Sign-in (self-hosted Supabase Auth). Same origin as the app, so no CORS
-	# and no extra DNS name. Its admin API is never reachable from outside.
+	# and no extra DNS name. Only what Cue uses is open. The rest answers 404:
+	# its admin API, passwords, and its other ways to send someone an email.
 	handle_path /auth/v1/* {
-		@admin path /admin /admin/*
-		respond @admin 404
-		reverse_proxy 127.0.0.1:9999
+		@closed {
+			not path /otp /verify /token /logout /health /.well-known/jwks.json
+			not {
+				method GET
+				path /user
+			}
+		}
+		respond @closed 404
+		# The sign-in server limits tries per visitor by this header. Cue renews
+		# everyone's session from this machine, so its own calls carry none and
+		# aren't limited: one shared limit would sign customers out.
+		@self remote_ip 127.0.0.1 ::1
+		reverse_proxy @self 127.0.0.1:9999 {
+			header_up -X-Cue-Client-Ip
+		}
+		reverse_proxy 127.0.0.1:9999 {
+			header_up X-Cue-Client-Ip {client_ip}
+		}
 	}
 
 	handle {

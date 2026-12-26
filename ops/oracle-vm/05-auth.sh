@@ -60,11 +60,20 @@ cat > $TPL/code.html <<'EOF'
 <div style="max-width:440px;margin:0 auto;background:#fffdf8;border:1px solid #e4ded1;border-radius:12px;padding:28px">
 <p style="font-size:18px;margin:0 0 16px">Your Cue sign-in code</p>
 <p style="font-size:32px;letter-spacing:6px;font-family:Menlo,Consolas,monospace;margin:0 0 16px"><strong>{{ .Token }}</strong></p>
-<p style="font-size:14px;color:#5b574f;margin:0">Type this code on the Cue sign-in page. It works once and expires in one hour.
+<p style="font-size:14px;color:#5b574f;margin:0">Type this code on the Cue sign-in page. It works once and expires in 10 minutes.
 If you didn't ask for it, you can ignore this email.</p>
 </div></body></html>
 EOF
 
+# MAILER_OTP_EXP: how many seconds a code works. The email above, the sign-in
+# form (src/components/login-form.tsx) and the help guide say it too.
+# RATE_LIMIT_HEADER: the visitor's address, set by the Caddyfile. Without it
+# the per-visitor limits below it are off. Each of them lets an address do 30
+# at once (fixed in the server). The number says how many more it gets every
+# 5 minutes after that: codes asked for, codes tried, sessions renewed. 2 codes
+# make 54 in an hour, so one address can't use up EMAIL_SENT, which is all the
+# emails in an hour for everyone together. Cue's own calls have no such header
+# and aren't limited (see the Caddyfile).
 echo "== env file"
 AUTH_PW=$(cat /etc/cue-db/supabase_auth_admin.pw)
 node -e '
@@ -96,7 +105,7 @@ GOTRUE_EXTERNAL_EMAIL_ENABLED=true
 GOTRUE_EXTERNAL_PHONE_ENABLED=false
 GOTRUE_MAILER_AUTOCONFIRM=false
 GOTRUE_MAILER_SECURE_EMAIL_CHANGE_ENABLED=true
-GOTRUE_MAILER_OTP_EXP=3600
+GOTRUE_MAILER_OTP_EXP=600
 GOTRUE_MAILER_OTP_LENGTH=6
 GOTRUE_MAILER_TEMPLATES_MAGIC_LINK=http://127.0.0.1:8089/code.html
 GOTRUE_MAILER_TEMPLATES_CONFIRMATION=http://127.0.0.1:8089/code.html
@@ -109,12 +118,21 @@ GOTRUE_SMTP_ADMIN_EMAIL=login@trycue.space
 GOTRUE_SMTP_SENDER_NAME=Cue
 GOTRUE_SMTP_MAX_FREQUENCY=60s
 GOTRUE_RATE_LIMIT_EMAIL_SENT=60
+GOTRUE_RATE_LIMIT_HEADER=X-Cue-Client-Ip
+GOTRUE_RATE_LIMIT_OTP=2
+GOTRUE_RATE_LIMIT_VERIFY=5
+GOTRUE_RATE_LIMIT_TOKEN_REFRESH=150
 GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED=true
 GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL=10
 GOTRUE_LOG_LEVEL=info
 EOF
 chown root:cueauth $CONF/auth.env $CONF/keys.env $CONF/smtp.env
 chmod 640 $CONF/auth.env $CONF/keys.env $CONF/smtp.env
+
+echo "== the app reaches this server on 127.0.0.1"
+# Caddy leaves those calls out of the limits above. By the public address they
+# would all count as one visitor, and a refused renewal signs a customer out.
+grep -qE '^127\.0\.0\.1\s+trycue\.space\b' /etc/hosts || echo '127.0.0.1 trycue.space www.trycue.space' >> /etc/hosts
 
 echo "== systemd unit"
 cat > /etc/systemd/system/cue-auth.service <<EOF

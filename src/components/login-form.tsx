@@ -12,6 +12,33 @@ import { Turnstile } from "@/components/turnstile";
 // Supabase allows one code per email every 60 seconds by default.
 const RESEND_COOLDOWN_S = 60;
 
+// Said instead of the sign-in server's own wording, by its error code. The
+// 10 minutes are set in ops/oracle-vm/05-auth.sh.
+const PROBLEMS: Record<string, string> = {
+  otp_expired:
+    "That code is wrong or has expired. Codes last 10 minutes: use the newest email, or ask for a new one.",
+  over_request_rate_limit: "Too many tries. Wait a few minutes, then try again.",
+  over_email_send_rate_limit: "Cue can't send more sign-in emails right now. Try again in an hour.",
+};
+/** Long enough to read those, on a phone too. */
+const PROBLEM_SHOWN_MS = 10_000;
+
+function problemText(e: unknown, fallback: string) {
+  const { code, status } = (e ?? {}) as { code?: string; status?: number };
+  if (code && PROBLEMS[code]) return PROBLEMS[code];
+  // No answer (0) or a fault over there: the library's own text for these is "{}".
+  if (status === 0 || (status ?? 0) >= 500) {
+    return "We can't reach the sign-in service. Check your connection, then try again in a minute.";
+  }
+  return e instanceof Error ? e.message : fallback;
+}
+
+/** An address gets one code a minute. Asked again sooner, the server says how long is left (0 in the last second). */
+function secondsUntilNextCode(e: unknown) {
+  const left = /after (\d+) seconds?/.exec(e instanceof Error ? e.message : "")?.[1];
+  return left === undefined ? null : Math.max(1, Number(left));
+}
+
 /**
  * Passwordless sign-in via an emailed one-time code.
  *
@@ -82,9 +109,19 @@ export function LoginForm({
       toast.success(`Code sent to ${address}`, { id: t });
       setStep("code");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to send code", {
-        id: t,
-      });
+      const wait = secondsUntilNextCode(e);
+      if (wait !== null) {
+        // The last code still works, so go on to where it's typed in.
+        setEmail(address);
+        setCooldown(wait);
+        setStep("code");
+        toast.info(`We just sent a code to ${address}. Use that one, or ask for another in ${wait} ${wait === 1 ? "second" : "seconds"}.`, {
+          id: t,
+          duration: PROBLEM_SHOWN_MS,
+        });
+      } else {
+        toast.error(problemText(e, "Failed to send code"), { id: t, duration: PROBLEM_SHOWN_MS });
+      }
     } finally {
       setLoading(false);
       // The token is spent either way; fetch a fresh one for a resend.
@@ -117,10 +154,7 @@ export function LoginForm({
       // auth cookies instead of replaying a cached "/" → /login payload.
       window.location.href = next ?? "/dashboard";
     } catch (e) {
-      toast.error(
-        e instanceof Error ? e.message : "That code didn't work - try again",
-        { id: t },
-      );
+      toast.error(problemText(e, "That code didn't work - try again"), { id: t, duration: PROBLEM_SHOWN_MS });
       setLoading(false);
     }
   }

@@ -85,7 +85,11 @@ class Visitor:
             self.problems.append(f"console: {message.text} ({message.location.get('url', '')})")
 
     async def go(self, path):
-        """Goes to a page and waits until it is ready. What is typed or clicked sooner can be lost."""
+        """Goes to a page and waits until it is ready. What is typed or clicked sooner can be lost.
+
+        Only for a page this visitor hasn't seen: the second time, the pages it links to come
+        from the browser's cache, and Chromium never reports those as done.
+        """
         return await self.page.goto(BASE + path, wait_until="networkidle")
 
     async def open(self, path, status=200):
@@ -198,10 +202,13 @@ async def strangers_are_kept_out(browser, _states):
 async def signing_in(browser, _states):
     async with Visitor(browser) as v:
         await sign_in(v, MANAGER, code="111111")
-        await expect(v.page.get_by_text(re.compile("expired|invalid|wrong", re.I)).first).to_be_visible()
+        await expect(v.page.get_by_text("That code is wrong or has expired.")).to_be_visible()
         assert not await v.session(), "a wrong code signed someone in"
-        await v.page.get_by_label("Sign-in code").fill(CODE)
-        await v.page.get_by_role("button", name="Verify and sign in").click()
+        for code in ("429429", CODE):  # the first is answered with "too many tries", see fake-auth.mjs
+            await v.page.get_by_label("Sign-in code").fill(code)
+            await v.page.get_by_role("button", name="Verify and sign in").click()
+            if code != CODE:
+                await expect(v.page.get_by_text("Too many tries.")).to_be_visible()
         await v.page.wait_for_url("**/dashboard")
         await expect(v.page.locator("h1").first).to_be_visible()
 
@@ -226,6 +233,29 @@ async def signing_in(browser, _states):
         assert not await v.session(), "signing out left the session in the browser"
         await v.page.goto(BASE + "/dashboard")
         assert urlparse(v.page.url).path == "/login", "the dashboard opened after signing out"
+
+
+async def no_code_right_now(browser, _states):
+    async def ask(v, email, answer):
+        await v.go("/login")
+        await v.page.get_by_label("Work email").fill(email)
+        await v.page.get_by_role("button", name="Email me a sign-in code").click()
+        await expect(v.page.get_by_text(answer)).to_be_visible()
+
+    async with Visitor(browser) as v:
+        await ask(v, "busy-hour@example.com", "Cue can't send more sign-in emails right now.")
+    async with Visitor(browser) as v:
+        await ask(v, "mail-is-down@example.com", "We can't reach the sign-in service.")
+    async with Visitor(browser) as v:
+        await ask(v, "last-second@example.com", "Use that one, or ask for another in 1 second.")
+        await expect(v.page.get_by_role("button", name="Resend code")).to_be_enabled()
+    async with Visitor(browser) as v:
+        # The code from a moment ago still works, so there must be a place to type it.
+        await ask(v, "asked-again@example.com", "Use that one, or ask for another in 43 seconds.")
+        await expect(v.page.get_by_role("button", name="Resend in 0:")).to_be_disabled()
+        await v.page.get_by_label("Sign-in code").fill(CODE)
+        await v.page.get_by_role("button", name="Verify and sign in").click()
+        await v.page.wait_for_url("**/onboarding")
 
 
 async def a_new_person_starts_with_onboarding(browser, _states):
@@ -377,6 +407,7 @@ def all_checks():
         yield f"page {path}", signed_in_page(path)
     yield "strangers are kept out", strangers_are_kept_out
     yield "signing in, staying in, signing out", signing_in
+    yield "signing in when no code can be sent", no_code_right_now
     yield "a new person starts with onboarding", a_new_person_starts_with_onboarding
     yield "the admin panel is for admins", the_admin_panel_is_for_admins
     yield "connecting accounts asks for the reviewed permissions", connecting_accounts

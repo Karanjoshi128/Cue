@@ -122,7 +122,11 @@ async function fulfil(pendingId: string): Promise<{ made: Fulfilled; created: bo
 }
 
 export type GuestCheckoutState =
-  | { kind: "ready"; active: boolean; plan: string; workspace: string; email: string; existingAccount: boolean }
+  | {
+      kind: "ready"; active: boolean; plan: string; workspace: string; email: string; existingAccount: boolean;
+      /** The welcome email went out just now. */
+      emailed: boolean;
+    }
   | { kind: "waiting"; email: string };
 
 /**
@@ -143,10 +147,12 @@ export async function completeGuestCheckout(
   const { made, created } = await fulfil(pending.id);
   const synced = await syncSubscription(razorpaySubscriptionId, live, "charge");
   const plan = PLANS[pending.plan].label;
-  if (created) {
-    await sendWelcomeEmail({ to: made.email, workspaceName: made.workspaceName, plan, existingAccount: made.existingAccount })
-      .catch((e) => console.error("[billing] welcome email failed:", e));
-  }
+  const emailed =
+    created &&
+    (await sendWelcomeEmail({ to: made.email, workspaceName: made.workspaceName, plan, existingAccount: made.existingAccount }).catch((e) => {
+      console.error("[billing] welcome email failed:", e);
+      return false;
+    }));
   return {
     kind: "ready",
     active: !!synced && isGranting(synced.status),
@@ -154,12 +160,13 @@ export async function completeGuestCheckout(
     workspace: made.workspaceName,
     email: made.email,
     existingAccount: made.existingAccount,
+    emailed,
   };
 }
 
-async function sendWelcomeEmail(args: { to: string; workspaceName: string; plan: string; existingAccount: boolean }) {
+async function sendWelcomeEmail(args: { to: string; workspaceName: string; plan: string; existingAccount: boolean }): Promise<boolean> {
   const key = process.env.RESEND_API_KEY;
-  if (!key) return;
+  if (!key) return false;
   const login = `${appUrl()}/login`;
   const ws = escapeHtml(args.workspaceName);
   const to = escapeHtml(args.to);
@@ -195,6 +202,8 @@ Didn't buy Cue? Reply to this email and we'll sort it out.`;
       html,
       text,
     }),
+    signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return true;
 }

@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeCron } from "@/lib/cron-auth";
 import { prisma } from "@/lib/prisma";
-import { decrypt, encrypt } from "@/lib/crypto";
-import { refreshAccessToken } from "@/lib/tokens";
+import { encrypt } from "@/lib/crypto";
+import { refreshAccessToken, renewalToken } from "@/lib/tokens";
 
 export const dynamic = "force-dynamic";
 
@@ -34,11 +34,7 @@ export async function POST(req: NextRequest) {
   let refreshed = 0;
   for (const account of expiring) {
     try {
-      const next = await refreshAccessToken(
-        account.platform,
-        decrypt(account.refreshToken!),
-        account.externalId,
-      );
+      const next = await refreshAccessToken(account.platform, renewalToken(account), account.externalId);
       if (next) {
         await prisma.socialAccount.update({
           where: { id: account.id },

@@ -42,6 +42,26 @@ export const whyDidMyPostFail: HelpGuide = {
             "Reconnect the channel on **Clients**, then **Retry**.",
           ],
           [
+            "\"Instagram connection expired…\"",
+            "Instagram's access lasts 60 days, and Cue couldn't renew it in time.",
+            "Reconnect the account on **Clients**, then **Retry**.",
+          ],
+          [
+            "\"The platform didn't answer in time.\"",
+            "The network took the request and stayed silent, so Cue can't tell if the post went out.",
+            "Check the network: if it isn't live there, **Retry**.",
+          ],
+          [
+            "\"The platform didn't answer while Cue renewed this account's access…\"",
+            "The network was down or slow. The account is still connected.",
+            "Wait a few minutes, then **Retry**.",
+          ],
+          [
+            "\"LinkedIn upload timed out.\"",
+            "Sending the files took longer than Cue may wait.",
+            "**Retry**. If it happens again, use a smaller file.",
+          ],
+          [
             "\"… failed (401) …\"",
             "The network refused the account's access. It has expired or was withdrawn.",
             "Reconnect the account ([Account health](/help/account-health)), then **Retry**.",
@@ -144,6 +164,10 @@ export const cantConnectAnAccount: HelpGuide = {
         {
           q: "\"Couldn't read that LinkedIn profile.\" / \"Couldn't read that Google account.\" / \"… didn't return a valid token.\"",
           a: "A hiccup on the network's side. Try again in a minute.",
+        },
+        {
+          q: "\"Connecting didn't finish. The platform may be slow right now…\"",
+          a: "The network didn't answer in time. Nothing was changed. Wait a minute and start again from the client's card.",
         },
         {
           q: "\"Connecting this platform is turned off for your workspace. Contact Cue support.\"",

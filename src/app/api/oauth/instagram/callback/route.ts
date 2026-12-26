@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { connectingUser, endOAuthState, readOAuthState, returnPage } from "@/lib/oauth-guard";
+import { answerCallback, connectingUser, PLATFORM_TIMEOUT_MS, readOAuthState, returnPage } from "@/lib/oauth-guard";
 import { encrypt } from "@/lib/crypto";
 import { hasAutomationScopes, instagramScopes } from "@/lib/automations/config";
 import { workspaceFeatureAvailable } from "@/lib/plans";
@@ -21,8 +21,7 @@ function grantedScopes(permissions: unknown, requested: string[]): string {
 }
 
 export async function GET(req: NextRequest) {
-  // Every exit drops the nonce cookie, so a callback link works only once.
-  return endOAuthState(await connect(req), "instagram");
+  return answerCallback(req, "instagram", connect);
 }
 
 async function connect(req: NextRequest): Promise<NextResponse> {
@@ -63,6 +62,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
       redirect_uri: redirectUri,
       code,
     }),
+    signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS),
   });
   if (!shortRes.ok) {
     return NextResponse.redirect(publicUrl("/clients?error=instagram_token", req));
@@ -77,6 +77,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
   // 2. Exchange for a long-lived token (~60 days).
   const longRes = await fetch(
     `https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret=${process.env.META_APP_SECRET}&access_token=${short.access_token}`,
+    { signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS) },
   );
   if (!longRes.ok) {
     return NextResponse.redirect(publicUrl("/clients?error=instagram_token", req));
@@ -89,6 +90,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
   // 3. Profile (username + id).
   const meRes = await fetch(
     `https://graph.instagram.com/me?fields=user_id,username&access_token=${long.access_token}`,
+    { signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS) },
   );
   if (!meRes.ok) {
     return NextResponse.redirect(publicUrl("/clients?error=instagram_profile", req));

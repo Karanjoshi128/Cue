@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireWritableUser } from "@/lib/auth";
-import { apiErrorResponse, readJson } from "@/lib/api";
+import { ApiError, apiErrorResponse, readJson } from "@/lib/api";
 import { presignMediaUpload } from "@/lib/media";
 
 export const dynamic = "force-dynamic";
@@ -16,11 +16,7 @@ export async function POST(req: NextRequest) {
   try {
     ({ workspaceId } = await requireWritableUser());
   } catch (e) {
-    const readOnly = e instanceof Error && e.message !== "UNAUTHENTICATED";
-    return NextResponse.json(
-      { error: readOnly ? e.message : "Unauthorized" },
-      { status: readOnly ? 403 : 401 },
-    );
+    return e instanceof ApiError ? apiErrorResponse(e) : NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {

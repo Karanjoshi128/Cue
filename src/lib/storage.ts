@@ -82,8 +82,7 @@ export function resolveEndpoint(s: StorageSettings): string | null {
 export function makeTarget(
   s: StorageSettings,
   custom = true,
-  /** Cue's own disk: fail fast when it's down, so callers can fall back. */
-  connectionTimeout?: number,
+  connectionTimeout = 5_000,
 ): StorageTarget {
   const endpoint = resolveEndpoint(s);
   // Checked when the settings were saved; repeated here because the
@@ -105,17 +104,15 @@ export function makeTarget(
       // AWS S3, Backblaze B2 and others then reject against the real upload.
       requestChecksumCalculation: "WHEN_REQUIRED",
       responseChecksumValidation: "WHEN_REQUIRED",
-      // A workspace's own endpoint is untrusted: connect only to public
-      // addresses, and fail in seconds rather than hang on a wrong one.
-      ...(custom && {
-        requestHandler: {
-          httpsAgent: publicOnlyAgent(),
-          connectionTimeout: 5_000,
-          requestTimeout: 30_000,
-          throwOnRequestTimeout: true,
-        },
-      }),
-      ...(!custom && connectionTimeout ? { requestHandler: { connectionTimeout } } : {}),
+      // A store that doesn't answer fails the call: without these the SDK
+      // waits for ever. The SDK tries each call up to three times.
+      requestHandler: {
+        connectionTimeout,
+        requestTimeout: 30_000,
+        throwOnRequestTimeout: true,
+        // A workspace's own endpoint is untrusted: only public addresses.
+        ...(custom && { httpsAgent: publicOnlyAgent() }),
+      },
     }),
     bucket: s.bucket,
     publicUrl: s.publicUrl.replace(/\/+$/, ""),
@@ -176,6 +173,7 @@ export function diskStorage(): StorageTarget | null {
         publicUrl,
       },
       false,
+      // It's on this server: when it's down, know soon and fall back to R2.
       3_000,
     );
   const outside = at(endpoint);
@@ -405,6 +403,9 @@ export function presignPut(
   );
 }
 
+/** For all the SDK's tries of an upload together. The client's own limits stop at the first bytes of an answer. */
+const PUT_TIMEOUT_MS = 100_000;
+
 /** Server-side upload. Returns the object's public URL. */
 export async function putObject(
   target: StorageTarget,
@@ -420,27 +421,33 @@ export async function putObject(
       Body: body,
       ContentType: contentType,
     }),
+    { abortSignal: AbortSignal.timeout(PUT_TIMEOUT_MS) },
   );
   return objectUrl(target, key);
 }
+
+/** For all the SDK's tries of a delete together. */
+const DELETE_TIMEOUT_MS = 20_000;
 
 export async function deleteObject(target: StorageTarget, key: string) {
   if (target.custom) await assertPublicHost(target.endpoint);
   await target.client.send(
     new DeleteObjectCommand({ Bucket: target.bucket, Key: key }),
+    { abortSignal: AbortSignal.timeout(DELETE_TIMEOUT_MS) },
   );
 }
 
-/** Batch delete, up to 1000 keys per request. */
+/** Batch delete, 100 keys per request: a store that takes its time gets through those within the limit. */
 export async function deleteObjects(target: StorageTarget, keys: string[]) {
   if (keys.length === 0) return;
   if (target.custom) await assertPublicHost(target.endpoint);
-  for (let i = 0; i < keys.length; i += 1000) {
+  for (let i = 0; i < keys.length; i += 100) {
     await target.client.send(
       new DeleteObjectsCommand({
         Bucket: target.bucket,
-        Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })) },
+        Delete: { Objects: keys.slice(i, i + 100).map((Key) => ({ Key })) },
       }),
+      { abortSignal: AbortSignal.timeout(DELETE_TIMEOUT_MS) },
     );
   }
 }
@@ -464,7 +471,9 @@ export async function deleteEach(
     await Promise.all(
       keys.slice(i, i + concurrency).map(async (key) => {
         try {
-          await target.client.send(new DeleteObjectCommand({ Bucket: target.bucket, Key: key }));
+          await target.client.send(new DeleteObjectCommand({ Bucket: target.bucket, Key: key }), {
+            abortSignal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
+          });
         } catch (e) {
           const err = e as { name?: string; message?: string };
           failed.push({ key, error: `${err.name ?? "Error"}: ${err.message ?? "not deleted"}` });

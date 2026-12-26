@@ -58,8 +58,7 @@ export function startOAuthState(flow: OAuthFlow, data: Omit<OAuthState, "nonce">
 
 /**
  * The callback's `state`, or null when it's malformed or this browser didn't
- * start the flow. Callers clear the cookie (endOAuthState) on every response,
- * so each nonce works once.
+ * start the flow.
  */
 export function readOAuthState(req: NextRequest, flow: OAuthFlow): OAuthState | null {
   const raw = req.nextUrl.searchParams.get("state");
@@ -76,8 +75,24 @@ export function readOAuthState(req: NextRequest, flow: OAuthFlow): OAuthState | 
   return expected && expected === result.data.nonce ? result.data : null;
 }
 
-/** Drops the flow's nonce cookie from a callback response. */
-export function endOAuthState(res: NextResponse, flow: OAuthFlow): NextResponse {
+/** How long a callback waits for each answer from the platform. */
+export const PLATFORM_TIMEOUT_MS = 15_000;
+
+/**
+ * Answers a callback with what `connect` says. Whatever that is, the flow's
+ * nonce cookie goes, so a callback link works only once. When it throws,
+ * because the platform didn't answer for example, the person gets a message on
+ * Clients and can connect again.
+ */
+export async function answerCallback(
+  req: NextRequest,
+  flow: OAuthFlow,
+  connect: (req: NextRequest) => Promise<NextResponse>,
+): Promise<NextResponse> {
+  const res = await connect(req).catch((err) => {
+    console.error(`[${flow}] connecting an account failed:`, err);
+    return NextResponse.redirect(publicUrl("/clients?error=connect_failed", req));
+  });
   res.cookies.delete({ name: stateCookie(flow), path: STATE_COOKIE_OPTIONS.path });
   return res;
 }

@@ -42,6 +42,7 @@ const SUITES = {
   bio: { file: "e2e-bio.ts" },
   plans: { file: "e2e-plan-tiers.ts" },
   limits: { file: "e2e-limits.ts" },
+  timeouts: { file: "e2e-timeouts.ts" },
   watch: { file: "e2e-watch.ts" },
   linkedinvideo: { file: "e2e-linkedin-video.ts", db: false },
   linkedintext: { file: "test-linkedin-text.ts", db: false },

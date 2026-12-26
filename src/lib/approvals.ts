@@ -917,7 +917,8 @@ export async function sendReviewCode(token: string): Promise<{ sentTo: string }>
     ...codeEmail(code),
   }).catch((e) => {
     console.error("[approvals] code email failed:", e);
-    return false;
+    // Without an answer in time it may still arrive, and then its code has to work.
+    return e instanceof Error && e.name === "TimeoutError";
   });
   if (!sent) {
     if (process.env.NODE_ENV !== "production") {
@@ -1059,6 +1060,7 @@ async function sendMail(m: { to: string; subject: string; html: string; text: st
       html: m.html,
       text: m.text,
     }),
+    signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
     console.error("[approvals] Resend refused the email:", res.status, await res.text().catch(() => ""));

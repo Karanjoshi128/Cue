@@ -248,6 +248,8 @@ export type CheckoutDone = {
   /** Set for a pay-first checkout: the email to sign in with. */
   signInEmail?: string;
   existingAccount?: boolean;
+  /** Cue emailed them how to sign in. */
+  emailed?: boolean;
 };
 
 const confirmInput = z.object({
@@ -280,6 +282,7 @@ export async function confirmCheckout(input: unknown): Promise<ActionResult<Chec
           workspace: guest.workspace,
           signInEmail: guest.email,
           existingAccount: guest.existingAccount,
+          emailed: guest.emailed,
         },
       };
     }

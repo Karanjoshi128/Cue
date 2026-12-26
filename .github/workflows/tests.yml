@@ -1,0 +1,88 @@
+name: tests
+
+# Runs for every pull request, and before every deploy (deploy-vm.yml calls it).
+# What each job checks, and how to run it on your own computer: docs/testing.md
+on:
+  pull_request:
+  workflow_call:
+
+# The tests need no secret and reach nothing real, so a pull request from
+# anyone can run them.
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run of the one before. Runs for a
+# deploy are never cut short.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# A fixed Ubuntu, not "latest": a new image must not be able to stop a deploy.
+jobs:
+  code:
+    name: Lint and types
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm lint
+      - run: pnpm typecheck
+
+  suites:
+    name: Test suites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres: &postgres
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: suites
+          path: .test-results
+          include-hidden-files: true
+          retention-days: 7
+
+  browser:
+    name: Production build and browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT: "1.58.0"
+    services:
+      postgres: *postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install "playwright==$PLAYWRIGHT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-${{ env.PLAYWRIGHT }}
+      - run: playwright install --with-deps --only-shell chromium
+      - run: pnpm test:browser
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: browser
+          path: .test-results
+          include-hidden-files: true
+          retention-days: 7

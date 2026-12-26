@@ -239,4 +239,4 @@ async function main() {
   console.log(`\n${passed} parity checks passed. Fixture workspace retained for UI QA: ${ws.id}`);
 }
 
-main().catch((err) => { console.error(err); process.exitCode = 1; }).finally(async () => { globalThis.fetch = originalFetch; https.get = originalGet; await prisma.$disconnect(); });
+main().catch((err) => { console.error(err); process.exitCode = 1; }).finally(async () => { globalThis.fetch = originalFetch; https.get = originalGet; await prisma.$disconnect(); process.exit(); });

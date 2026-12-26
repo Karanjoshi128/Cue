@@ -12,7 +12,14 @@
 # port, must pass a health check, then Caddy is pointed at it (graceful
 # reload) and the old one is stopped with a 30 s grace period for after() work.
 # A failed build or health check leaves the live site untouched.
+#
+# A release gets a WENT_LIVE file when traffic is switched to it, and loses it
+# when it is rolled back. Only releases that have one are kept or rolled back to.
+# scripts/test/deploy-script.sh tests all of this.
 set -euo pipefail
+# GitHub may hang up (a cancelled run). Finish anyway: stopping halfway could
+# leave two copies of Cue running, or bring back the old one after a reboot.
+trap '' PIPE
 
 REPO_URL=https://github.com/Karanjoshi128/Cue.git
 BASE=/srv/cue
@@ -24,12 +31,13 @@ KEEP=3
 export PM2_HOME=$BASE/.pm2
 export PATH=/usr/bin:/usr/local/bin:$PATH
 
-log() { echo "[cue-deploy $(date -u +%H:%M:%S)] $*"; }
+log() { echo "[cue-deploy $(date -u +%H:%M:%S)] $*" 2>/dev/null || true; }
 as_cue() { runuser -u cue -- env HOME=$BASE PM2_HOME="$PM2_HOME" PATH="$PATH" "$@"; }
 pm2c() { as_cue pm2 "$@"; }
 live_port() { grep -o '127.0.0.1:[0-9]*' "$UPSTREAM" | cut -d: -f2; }
 other_port() { [ "$1" = 3000 ] && echo 3001 || echo 3000; }
 live_release() { readlink -f "$BASE/current" 2>/dev/null || true; }
+releases() { ls -1d "$RELEASES"/*/ 2>/dev/null | sed 's#/$##' | sort -r; } # newest first
 # NEXT_PUBLIC_* values are baked into a build, so a release only works with
 # the environment it was built for. Each release records this fingerprint.
 public_env() { grep -E '^NEXT_PUBLIC_' "$SHARED/.env" | sort | sha256sum | cut -c1-16; }
@@ -59,6 +67,7 @@ switch_to() { # $1 = release dir, $2 = port it runs on
   echo "reverse_proxy 127.0.0.1:$2" > "$UPSTREAM"
   systemctl reload caddy
   ln -sfn "$1" "$BASE/current"
+  as_cue touch "$1/WENT_LIVE"
   log "traffic now on :$2 ($(basename "$1"))"
   if [ "$old_port" != "$2" ]; then
     sleep 5 # let requests in flight on the old one finish
@@ -68,21 +77,27 @@ switch_to() { # $1 = release dir, $2 = port it runs on
   pm2c save --force >/dev/null
 }
 
-prune() {
-  local live; live=$(live_release)
-  ls -1d "$RELEASES"/*/ 2>/dev/null | sed 's#/$##' | sort | head -n -"$KEEP" | while read -r d; do
+prune() { # keep the live one and the newest that were live before it, $KEEP in all
+  local d kept=0 live; live=$(live_release)
+  for d in $(releases); do
     [ "$d" = "$live" ] && continue
-    rm -rf "$d"; log "removed old release $(basename "$d")"
+    if [ -e "$d/WENT_LIVE" ] && [ "$kept" -lt $((KEEP - 1)) ]; then kept=$((kept + 1)); continue; fi
+    rm -rf "$d"; log "removed release $(basename "$d")"
   done
 }
 
-deploy() { # $1 = full commit sha
-  local sha=$1 rel port
+deploy() { # $1 = full commit sha, $2 = "forward" to refuse going back to an older commit
+  local sha=$1 rel port live_sha
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "deploy needs a full 40-character commit sha" >&2; exit 2; }
   if [ ! -d "$GIT_DIR" ]; then as_cue git clone --bare --quiet "$REPO_URL" "$GIT_DIR"; fi
   as_cue git --git-dir="$GIT_DIR" fetch --quiet --prune origin '+refs/heads/main:refs/heads/main'
   as_cue git --git-dir="$GIT_DIR" merge-base --is-ancestor "$sha" main \
     || { echo "commit $sha is not on main" >&2; exit 2; }
+  live_sha=$(cat "$(live_release)/REVISION" 2>/dev/null || true)
+  if [ "${2:-}" = forward ] && [ -n "$live_sha" ] && [ "$live_sha" != "$sha" ] \
+    && as_cue git --git-dir="$GIT_DIR" merge-base --is-ancestor "$sha" "$live_sha"; then
+    log "nothing to do: $sha is already part of the live commit $live_sha"; return
+  fi
 
   rel="$RELEASES/$(date -u +%Y%m%d-%H%M%S)-${sha:0:7}"
   log "building $sha in $(basename "$rel")"
@@ -94,17 +109,17 @@ deploy() { # $1 = full commit sha
   public_env | as_cue tee "$rel/PUBLIC_ENV" >/dev/null
 
   if ! as_cue bash -c "cd '$rel' && pnpm install --frozen-lockfile --prefer-offline --reporter=append-only >'$rel/install.log' 2>&1"; then
-    tail -30 "$rel/install.log"; log "install FAILED; live site untouched"; exit 1
+    tail -30 "$rel/install.log" || true; log "install FAILED; live site untouched"; exit 1
   fi
   if ! as_cue bash -c "cd '$rel' && NODE_OPTIONS=--max-old-space-size=4096 NEXT_TELEMETRY_DISABLED=1 pnpm build >'$rel/build.log' 2>&1"; then
-    tail -40 "$rel/build.log"; log "build FAILED; live site untouched"; exit 1
+    tail -40 "$rel/build.log" || true; log "build FAILED; live site untouched"; exit 1
   fi
 
   port=$(other_port "$(live_port)")
   log "starting on :$port"
   start_on "$rel" "$port"
   if ! health "$port"; then
-    pm2c logs "cue-$port" --nostream --lines 40 2>&1 | tail -40
+    pm2c logs "cue-$port" --nostream --lines 40 2>&1 | tail -40 || true
     pm2c delete "cue-$port" >/dev/null 2>&1 || true
     log "new release FAILED its health check; live site untouched"; exit 1
   fi
@@ -118,9 +133,9 @@ rollback() {
   live=$(live_release)
   want=$(public_env)
   prev=""
-  # Newest other release built for the current environment.
-  for d in $(ls -1d "$RELEASES"/*/ 2>/dev/null | sed 's#/$##' | sort -r); do
-    [ "$d" = "$live" ] && continue
+  # The newest other one that was live, built for the current environment.
+  for d in $(releases); do
+    [ "$d" != "$live" ] && [ -e "$d/WENT_LIVE" ] || continue
     [ "$(cat "$d/PUBLIC_ENV" 2>/dev/null)" = "$want" ] && { prev=$d; break; }
   done
   [ -n "$prev" ] || { echo "no previous release built for the current environment; deploy an older commit instead" >&2; exit 1; }
@@ -129,6 +144,7 @@ rollback() {
   start_on "$prev" "$port"
   health "$port" || { pm2c delete "cue-$port" >/dev/null 2>&1 || true; log "rollback FAILED its health check; nothing changed"; exit 1; }
   switch_to "$prev" "$port"
+  rm -f "$live/WENT_LIVE" # so that no later rollback comes back to it
 }
 
 status() {
@@ -141,10 +157,12 @@ status() {
 cd "$BASE" # the caller's directory may not be readable by cue
 cmd=${1:-}
 if [ "$cmd" = ssh ]; then
-  # Only these exact forms are accepted from the deploy key.
+  # Only these exact forms are accepted from the deploy key. Its deploys only go
+  # forward: a run that had to wait, or that someone starts again, can carry an
+  # older commit than the live one. By hand, on this machine, any commit goes.
   read -r -a words <<< "${SSH_ORIGINAL_COMMAND:-}"
   case "${words[0]:-}" in
-    deploy) [ ${#words[@]} = 2 ] || exit 2; set -- deploy "${words[1]}" ;;
+    deploy) [ ${#words[@]} = 2 ] || exit 2; set -- deploy "${words[1]}" forward ;;
     rollback | status) [ ${#words[@]} = 1 ] || exit 2; set -- "${words[0]}" ;;
     *) echo "allowed: deploy <sha> | rollback | status" >&2; exit 2 ;;
   esac
@@ -153,7 +171,7 @@ fi
 exec 9>/run/cue-deploy.lock
 flock -w 1800 9 || { echo "another deploy is still running" >&2; exit 1; }
 case "$cmd" in
-  deploy) deploy "${2:-}" ;;
+  deploy) deploy "${2:-}" "${3:-}" ;;
   rollback) rollback ;;
   status) status ;;
   *) echo "usage: cue-deploy deploy <sha> | rollback | status" >&2; exit 2 ;;

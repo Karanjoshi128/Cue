@@ -1321,8 +1321,8 @@ function RuleCard({
             </div>
           ))}
         </dl>
-        <p className="text-muted-foreground flex flex-wrap gap-x-2 gap-y-1 text-xs" suppressHydrationWarning>
-          <span>All time · last {rule.lastTriggeredAt ? ago(rule.lastTriggeredAt) : "never"}</span>
+        <p className="text-muted-foreground flex flex-wrap gap-x-2 gap-y-1 text-xs">
+          <span suppressHydrationWarning>All time · last {rule.lastTriggeredAt ? ago(rule.lastTriggeredAt) : "never"}</span>
           {waitingNote(rule) && <span className="text-standby-ink">· {waitingNote(rule)}</span>}
         </p>
         {failed > 0 && (

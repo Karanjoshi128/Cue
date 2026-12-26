@@ -158,6 +158,12 @@ async function main() {
   await prisma.mailerSettings.update({ where: { id: "global" }, data: { paused: false } });
 
   console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
-  process.exitCode = failures ? 1 : 0;
+  await prisma.$disconnect();
+  process.exit(failures ? 1 : 0);
 }
-main().finally(() => prisma.$disconnect());
+
+main().catch(async (e) => {
+  console.error(e);
+  await prisma.$disconnect();
+  process.exit(1);
+});

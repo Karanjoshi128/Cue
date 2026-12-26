@@ -231,6 +231,26 @@ async def signing_in(browser, _states):
         assert urlparse(v.page.url).path == "/login", "the dashboard opened after signing out"
 
 
+async def no_code_right_now(browser, _states):
+    async def ask(v, email):
+        await v.go("/login")
+        await v.page.get_by_label("Work email").fill(email)
+        await v.page.get_by_role("button", name="Email me a sign-in code").click()
+
+    async with Visitor(browser) as v:
+        await ask(v, "busy-hour@example.com")
+        await expect(v.page.get_by_text("Cue can't send more sign-in emails right now.")).to_be_visible()
+        await ask(v, "mail-is-down@example.com")
+        await expect(v.page.get_by_text("We can't reach the sign-in service.")).to_be_visible()
+        # The code from a moment ago still works, so there must be a place to type it.
+        await ask(v, "asked-again@example.com")
+        await expect(v.page.get_by_text("Use that one, or ask for another in 43 seconds.")).to_be_visible()
+        await expect(v.page.get_by_role("button", name="Resend in 0:")).to_be_disabled()
+        await v.page.get_by_label("Sign-in code").fill(CODE)
+        await v.page.get_by_role("button", name="Verify and sign in").click()
+        await v.page.wait_for_url("**/onboarding")
+
+
 async def a_new_person_starts_with_onboarding(browser, _states):
     async with Visitor(browser) as v:
         await sign_in(v, "newcomer@example.com")
@@ -380,6 +400,7 @@ def all_checks():
         yield f"page {path}", signed_in_page(path)
     yield "strangers are kept out", strangers_are_kept_out
     yield "signing in, staying in, signing out", signing_in
+    yield "signing in when no code can be sent", no_code_right_now
     yield "a new person starts with onboarding", a_new_person_starts_with_onboarding
     yield "the admin panel is for admins", the_admin_panel_is_for_admins
     yield "connecting accounts asks for the reviewed permissions", connecting_accounts

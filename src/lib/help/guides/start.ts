@@ -111,8 +111,12 @@ export const signIn: HelpGuide = {
           a: "Click **Different email** under the code box and start again.",
         },
         {
-          q: "The code says it's invalid or expired.",
-          a: "A code works once, for 10 minutes. Ask for a new one with **Resend code** and use the newest email. If it says there were too many tries, wait a few minutes first.",
+          q: "\"That code is wrong or has expired. Codes last 10 minutes: use the newest email, or ask for a new one.\"",
+          a: "A code works once, for 10 minutes. Ask for a new one with **Resend code** and use the newest email.",
+        },
+        {
+          q: "\"Too many tries. Wait a few minutes, then try again.\"",
+          a: "Wait about five minutes. If your code is older than 10 minutes by then, ask for a new one.",
         },
       ],
     },

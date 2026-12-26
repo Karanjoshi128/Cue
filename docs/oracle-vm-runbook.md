@@ -62,6 +62,9 @@ and Supabase pg_cron runs the scheduled jobs.
     header, which Caddy sets on every request to `/auth/v1/*` and visitors can't choose.
     Cue's own calls come from 127.0.0.1 and get no header, so they aren't limited. Keep it that way:
     Cue renews everyone's session from this machine, and a 429 on a renewal signs that person out.
+    It depends on the line `127.0.0.1 trycue.space` in `/etc/hosts`, which `05-auth.sh` adds.
+  - It sends at most 60 emails an hour, for everyone together. The count is kept in memory:
+    `sudo systemctl restart cue-auth` starts it again.
   - It signs sessions with an ES256 key, and the app verifies them locally via
     `/auth/v1/.well-known/jwks.json`.
   - Its keys are in `/etc/cue-auth/keys.json`, which also holds the anon key the app uses.

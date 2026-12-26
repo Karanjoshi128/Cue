@@ -126,6 +126,11 @@ EOF
 chown root:cueauth $CONF/auth.env $CONF/keys.env $CONF/smtp.env
 chmod 640 $CONF/auth.env $CONF/keys.env $CONF/smtp.env
 
+echo "== the app reaches this server on 127.0.0.1"
+# Caddy leaves those calls out of the limits above. By the public address they
+# would all count as one visitor, and a refused renewal signs a customer out.
+grep -qE '^127\.0\.0\.1\s+trycue\.space\b' /etc/hosts || echo '127.0.0.1 trycue.space www.trycue.space' >> /etc/hosts
+
 echo "== systemd unit"
 cat > /etc/systemd/system/cue-auth.service <<EOF
 [Unit]

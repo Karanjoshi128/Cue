@@ -113,6 +113,15 @@ const hashSelect = {
 
 type HashablePost = Prisma.PostGetPayload<{ select: typeof hashSelect }>;
 
+/** hashSelect, plus the accounts to name in a review (for reviewOf). */
+export const reviewSelect = {
+  ...hashSelect,
+  targets: {
+    ...hashSelect.targets,
+    select: { ...hashSelect.targets.select, platform: true, account: { select: { displayName: true } } },
+  },
+} satisfies Prisma.PostSelect;
+
 /** hashSelect, plus when each file was added to the post (for anyFileReplaced). */
 const checkSelect = {
   ...hashSelect,
@@ -413,11 +422,7 @@ function otherSettings(post: Pick<HashablePost, "publishOptions" | "youtubeTags"
  * that. Both come from one read of the post, so nobody approves a version they
  * weren't shown. The post's media and accounts have to be in hashSelect's order.
  */
-export function reviewOf(
-  post: Omit<HashablePost, "targets"> & {
-    targets: (HashablePost["targets"][number] & { platform: Platform; account: { displayName: string } })[];
-  },
-) {
+export function reviewOf(post: Prisma.PostGetPayload<{ select: typeof reviewSelect }>) {
   const preview = post.media.find((m) => m.role === "COVER") ?? post.media.find((m) => m.role === "CONTENT");
   const file = post.media.find((m) => m.type === "DOCUMENT");
   return {
@@ -456,14 +461,10 @@ export async function waitingForApproval(workspaceId: string, clientId?: string)
       orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
       take: BULK_APPROVE_MAX,
       select: {
-        ...hashSelect,
+        ...reviewSelect,
         id: true,
         scheduledAt: true,
         client: { select: { name: true, color: true } },
-        targets: {
-          orderBy: hashSelect.targets.orderBy,
-          select: { ...hashSelect.targets.select, platform: true, account: { select: { displayName: true } } },
-        },
         approvalLinks: { where: openLink(), orderBy: { createdAt: "asc" }, select: { email: true } },
       },
     }),

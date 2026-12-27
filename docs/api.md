@@ -311,9 +311,10 @@ set once the [first comment](#first-comment) is posted, and `commentError`
 holds the last failed attempt's message. All three stay `null` until then, and
 always on LinkedIn targets. The post's `status` doesn't wait for the comment.
 
-### `GET /posts?clientId=&status=&limit=`
+### `GET /posts?clientId=&status=&limit=&cursor=`
 
-Newest first, in the same shape as above but without `targets`.
+A list, newest first. Each post has its `id`, `status`, `approval`,
+`scheduledAt` and `title`.
 
 ```bash
 curl -s "$CUE/posts?clientId=$CLIENT_ID&status=FAILED&limit=50" -H "Authorization: Bearer $CUE_KEY"
@@ -322,6 +323,24 @@ curl -s "$CUE/posts?clientId=$CLIENT_ID&status=FAILED&limit=50" -H "Authorizatio
 - All parameters are optional. Empty ones (`?status=`) are ignored.
 - `limit` is 1-100 (default 20). Values outside that range are rejected with
   400, not clamped.
+- When there are more posts, the response has an **`X-Next-Cursor`** header.
+  Send its value as `cursor`, with the other parameters unchanged, to get the
+  next page. The last page doesn't have the header.
+- A cursor keeps working when posts are added or deleted in between. One that
+  can't be read is a 400.
+
+Every post, 100 at a time:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+CURSOR=
+while :; do
+  curl -sf -D headers.txt "$CUE/posts?limit=100&cursor=$CURSOR" -H "Authorization: Bearer $CUE_KEY"
+  CURSOR=$(awk 'tolower($1) == "x-next-cursor:" { print $2 }' headers.txt | tr -d '\r')
+  [ -n "$CURSOR" ] || break
+done | jq -s add > posts.json
+```
 
 ### `DELETE /posts/:id`
 

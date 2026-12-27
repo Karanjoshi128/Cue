@@ -1,7 +1,7 @@
 "use client";
 
 import { retryYoutubeThumbnail } from "@/lib/actions";
-import { useMemo, useOptimistic, useState, useTransition } from "react";
+import { useEffect, useMemo, useOptimistic, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { format, isToday, isTomorrow } from "date-fns";
@@ -21,13 +21,14 @@ import {
   setApproval,
 } from "@/lib/actions";
 import { unwrap } from "@/lib/action-result";
+import { useOnline } from "@/lib/use-online";
 import {
   ApprovalDecisionNote,
   ApprovalShareButton,
   type ApprovalDecisionLite,
   type ApprovalLinkLite,
 } from "@/components/approval-share";
-import { POST_FILTERS, type PostFilter } from "@/lib/post-filters";
+import { POST_FILTERS, PUBLISHED_MAX, PUBLISHED_PAGE, searchText, type PostFilter } from "@/lib/post-filters";
 import { ApproveAll, type WaitingList } from "@/components/approve-all";
 import { ReviewDetails } from "@/components/post-review";
 import type { PostReview } from "@/lib/approvals";
@@ -85,7 +86,6 @@ interface PostLite {
   status: PostStatus;
   approval: ApprovalStatus;
   createdVia: string;
-  requiresApproval: boolean;
   /** What the approver has to see; null when there's nothing to approve. */
   review: PostReview | null;
   approvalLinks: ApprovalLinkLite[];
@@ -179,9 +179,10 @@ const byTime = (dir: 1 | -1) => (a: PostLite, b: PostLite) =>
  * The queue as sections, in the order a manager works through them: what
  * needs them, then what's going out (day by day, soonest first), drafts, and
  * what already went out (latest first). Drafts keep the incoming order,
- * which is newest first.
+ * which is newest first. Only the published posts may not all be here, so
+ * their number comes separately.
  */
-function arrangeQueue(posts: PostLite[], ctx: DateCtx): QueueRow[] {
+function arrangeQueue(posts: PostLite[], ctx: DateCtx, publishedTotal: number): QueueRow[] {
   const rows: QueueRow[] = [];
   const add = (
     key: string,
@@ -190,9 +191,10 @@ function arrangeQueue(posts: PostLite[], ctx: DateCtx): QueueRow[] {
     tone: string,
     list: PostLite[],
     timeOnly = false,
+    count = list.length,
   ) => {
     if (!list.length) return;
-    rows.push({ kind: "header", key, title, hint, tone, count: list.length });
+    rows.push({ kind: "header", key, title, hint, tone, count });
     for (const post of list) rows.push({ kind: "post", post, timeOnly });
   };
 
@@ -250,8 +252,18 @@ function arrangeQueue(posts: PostLite[], ctx: DateCtx): QueueRow[] {
     "Latest first",
     "text-live",
     rest.filter((p) => p.status === "PUBLISHED").sort(byTime(-1)),
+    false,
+    publishedTotal,
   );
   return rows;
+}
+
+/** This page's address with one parameter changed. The rest stays: another `status` would start the list over. */
+function addressWith(param: "published" | "q", value: string): string {
+  const url = new URL(window.location.href);
+  if (value) url.searchParams.set(param, value);
+  else url.searchParams.delete(param);
+  return `${url.pathname}${url.search}`;
 }
 
 const approvalMeta: Record<
@@ -271,6 +283,10 @@ const approvalMeta: Record<
 
 export function QueueList({
   posts: serverPosts,
+  counts: serverCounts,
+  published,
+  search,
+  moreMatches,
   initialFilter = "ALL",
   currentUserId,
   currentUserName,
@@ -278,6 +294,13 @@ export function QueueList({
   waiting,
 }: {
   posts: PostLite[];
+  /** Of every post, loaded or not. */
+  counts: Record<Filter, number>;
+  /** How many of the latest published posts are loaded, at most. */
+  published: number;
+  /** The search these posts are for, and how many published matches aren't loaded. */
+  search: string;
+  moreMatches: number;
   initialFilter?: Filter;
   currentUserId: string;
   /** Shown on a note while it's being saved. */
@@ -290,20 +313,31 @@ export function QueueList({
   const [posts, applyOptimistic] = useOptimistic(serverPosts, applyChange);
   const ctx = useMemo(() => ({ in: zoned(timeZone) }), [timeZone]);
   const [filter, setFilter] = useState<Filter>(initialFilter);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(search);
+  const online = useOnline();
   const [pending, startTransition] = useTransition();
+  // Apart from the actions, so their buttons stay usable while more posts load.
+  const [loading, startLoading] = useTransition();
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [openComments, setOpenComments] = useState<Set<string>>(new Set());
   const [drafts, setDrafts] = useState<Record<string, string>>({});
 
+  // The database's numbers, moved by what an action shows early.
   const counts = useMemo(() => {
-    const c = Object.fromEntries(FILTERS.map((f) => [f, 0])) as Record<Filter, number>;
-    c.ALL = posts.length;
-    for (const p of posts) c[p.status as Filter] = (c[p.status as Filter] ?? 0) + 1;
+    const c = { ...serverCounts };
+    for (const p of serverPosts) {
+      c.ALL--;
+      c[p.status]--;
+    }
+    for (const p of posts) {
+      c.ALL++;
+      c[p.status]++;
+    }
     return c;
-  }, [posts]);
+  }, [serverCounts, serverPosts, posts]);
 
-  const q = query.trim().toLowerCase();
+  const typed = searchText(query);
+  const q = typed.toLowerCase();
   const shown = posts.filter(
     (p) =>
       (filter === "ALL" || p.status === filter) &&
@@ -311,7 +345,41 @@ export function QueueList({
         p.body.toLowerCase().includes(q) ||
         p.clientName.toLowerCase().includes(q)),
   );
-  const rows = arrangeQueue(shown, ctx);
+  const allLoaded = serverPosts.length === serverCounts.ALL;
+  const withPublished = filter === "ALL" || filter === "PUBLISHED";
+  const searching = withPublished && !allLoaded && q !== "" && typed !== search;
+  const shownPublished = shown.filter((p) => p.status === "PUBLISHED").length;
+  const publishedTotal = q ? shownPublished + (typed === search ? moreMatches : 0) : counts.PUBLISHED;
+  const rows = arrangeQueue(shown, ctx, publishedTotal);
+
+  // What the end of the list says about the published ones.
+  const more = withPublished && !searching && publishedTotal > shownPublished;
+  let note = "";
+  if (searching) {
+    note = !online
+      ? "You're offline. Older posts are searched once you're connected again."
+      : pending && !loading
+        ? "Older posts are searched when the last change is done."
+        : "Searching older posts…";
+  } else if (more) {
+    note = `Showing ${shownPublished} of ${publishedTotal} published posts`;
+    if (published >= PUBLISHED_MAX) note += ". Search to find older ones.";
+    else if (!online) note += ". You're offline.";
+  } else if (withPublished && shownPublished > PUBLISHED_PAGE) {
+    note = `Showing all ${shownPublished} published posts`;
+  }
+
+  // The list above is filtered at once; this asks the server for the published
+  // posts that aren't loaded. Not during an action: a navigation drops its result.
+  const nothingToAsk = typed === search || (allLoaded && !search);
+  useEffect(() => {
+    if (nothingToAsk || pending || loading || !online) return;
+    const timer = setTimeout(
+      () => startLoading(() => router.replace(addressWith("q", typed), { scroll: false })),
+      300,
+    );
+    return () => clearTimeout(timer);
+  }, [typed, nothingToAsk, pending, loading, online, router]);
 
   function when(iso: string) {
     const d = new Date(iso);
@@ -471,7 +539,7 @@ export function QueueList({
 
       <ApproveAll waiting={waiting} timeZone={timeZone} disabled={pending} />
 
-      {shown.length === 0 ? (
+      {shown.length === 0 && !searching ? (
         <div className="bg-card relative overflow-hidden rounded-2xl border px-6 py-20 text-center">
           <div
             aria-hidden
@@ -825,6 +893,27 @@ export function QueueList({
           </AnimatePresence>
         </ul>
       )}
+      <div className="text-muted-foreground flex flex-wrap items-center justify-center gap-3 pt-1 text-xs">
+        {/* Always there: a screen reader only says what changes in an element it knows. */}
+        <p role="status">{note}</p>
+        {more && published < PUBLISHED_MAX && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="data-disabled:opacity-50"
+            disabled={pending || loading || !online}
+            // Or the next Tab would start from the top of the page.
+            focusableWhenDisabled
+            onClick={() =>
+              startLoading(() =>
+                router.replace(addressWith("published", String(published + PUBLISHED_PAGE)), { scroll: false }),
+              )
+            }
+          >
+            Show more
+          </Button>
+        )}
+      </div>
 
       <Dialog
         open={Boolean(confirmId)}

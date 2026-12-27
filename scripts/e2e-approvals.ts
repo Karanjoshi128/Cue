@@ -45,6 +45,7 @@ import {
   verifyTrust,
 } from "@/lib/approvals";
 import { createPostForUser, postSchema } from "@/lib/posts";
+import { loadQueue } from "@/lib/queue";
 import { measureMedia } from "@/lib/media";
 import { publishingOptionsSchema } from "@/lib/publishing-options";
 import { publishDueTargets, publishPostNow, rollUpPostStatus } from "@/lib/publish";
@@ -655,17 +656,10 @@ async function main() {
   await prisma.post.delete({ where: { id: onLinkedIn.id } });
   await prisma.post.update({ where: { id: full.id }, data: { publishOptions: { unknown: true } } });
   check("options that can't be read don't break the list", (await waitingForApproval(ws.id, otherClient.id)).items.some((p) => p.id === full.id));
-  // The Queue's cards load whole rows, not just the fields that count.
-  const asQueue = (id: string) => prisma.post.findUniqueOrThrow({
-    where: { id },
-    include: {
-      client: true, comments: true,
-      media: { orderBy: { sortOrder: "asc" } },
-      targets: { orderBy: { accountId: "asc" }, include: { account: true } },
-    },
-  });
+  // The Queue's cards load more than the fields that count.
+  const queue = new Map((await loadQueue(ws.id)).posts.map((p) => [p.id, p]));
   const cards = await Promise.all([full.id, linked.id, polled.id, pdf.id].map(async (id) =>
-    reviewOf(await asQueue(id)).hash === (await contentHash(id))));
+    reviewOf(queue.get(id)!).hash === (await contentHash(id))));
   check("a Queue card's fingerprint matches the publisher's", cards.every(Boolean), cards);
   await prisma.post.deleteMany({ where: { id: { in: [full.id, linked.id, polled.id, pdf.id, untitled.id] } } });
   // Every approval so far stores this fingerprint. If it ever changes, each approved post goes back to waiting.

@@ -143,32 +143,6 @@ export async function getClient(id: string) {
   });
 }
 
-export async function getPosts(filter?: {
-  clientId?: string;
-  status?: string;
-}) {
-  const workspaceId = await requireWorkspaceId();
-  return prisma.post.findMany({
-    where: {
-      client: { workspaceId },
-      ...(filter?.clientId ? { clientId: filter.clientId } : {}),
-      ...(filter?.status ? { status: filter.status as never } : {}),
-    },
-    // Queue shows newest first - the most recently created posts on top.
-    orderBy: { createdAt: "desc" },
-    include: {
-      client: true,
-      // Media and accounts in the order the approval fingerprint uses (reviewOf).
-      media: { orderBy: { sortOrder: "asc" } },
-      targets: { orderBy: { accountId: "asc" }, include: { account: true } },
-      comments: {
-        include: { author: true },
-        orderBy: { createdAt: "asc" },
-      },
-    },
-  });
-}
-
 export async function getPost(id: string) {
   const workspaceId = await requireWorkspaceId();
   return prisma.post.findFirst({

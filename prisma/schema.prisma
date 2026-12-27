@@ -391,6 +391,10 @@ model Post {
 
   // Postgres treats NULLs as distinct, so posts made without a key never clash.
   @@unique([clientId, idempotencyKey])
+  // The API's post list, page by page.
+  @@index([clientId, createdAt(sort: Desc), id(sort: Desc)])
+  // The Queue's latest published posts.
+  @@index([clientId, status, scheduledAt])
 }
 
 enum PostStatus {
@@ -489,6 +493,8 @@ model PostTarget {
   enhancementAttempts Int       @default(0)
   enhancementClaimedAt DateTime?
   enhancedAt          DateTime?
+
+  @@index([postId])
 }
 
 enum TargetStatus {
@@ -519,6 +525,7 @@ model MediaAsset {
   removalTriedAt DateTime? // last failed attempt; a failing bucket is retried a day later
   removalError   String?
 
+  @@index([postId])
   // Duplicated posts share a file; retention and cleanup look rows up by key.
   @@index([storageKey])
 }
@@ -537,6 +544,8 @@ model Comment {
   authorId  String
   body      String
   createdAt DateTime @default(now())
+
+  @@index([postId])
 }
 
 // ---------------------------------------------------------------------------

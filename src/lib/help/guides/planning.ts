@@ -94,7 +94,7 @@ export const queue: HelpGuide = {
   title: "Use the queue",
   summary:
     "Every post as a list, in order, with what needs attention at the top. Approve, edit, retry and leave notes here.",
-  keywords: ["list", "failed posts", "retry", "drafts", "published", "search posts", "overdue"],
+  keywords: ["list", "failed posts", "retry", "drafts", "published", "search posts", "old posts", "show more", "overdue"],
   screens: ["src/app/(app)/queue/page.tsx", "src/components/queue-list.tsx"],
   related: ["approvals-and-notes", "why-did-my-post-fail", "change-a-post"],
   sections: [
@@ -104,7 +104,8 @@ export const queue: HelpGuide = {
       title: "Tabs and search",
       points: [
         "Tabs across the top filter by status: **All**, **Drafts**, **Scheduled**, **Publishing**, **Published**, **Partial**, **Failed**. Each shows a count.",
-        "**Search posts or clients** finds a post by its words or its client's name.",
+        "**Search posts or clients** finds a post by its words or its client's name, however old it is.",
+        "Of the published posts, the latest 50 are listed. Click **Show more** at the end of the list for older ones, up to 500.",
       ],
     },
     {

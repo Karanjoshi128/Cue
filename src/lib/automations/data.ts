@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireWorkspaceId } from "@/lib/auth";
 import { hasFeature } from "@/lib/plans";
 import { aiEnabled } from "@/lib/ai";
-import { hasAutomationScopes } from "./config";
+import { hasAutomationScopes, POST_GONE_AFTER_MS } from "./config";
 
 // The Automations page. Self-scoped to the caller's workspace like
 // src/lib/data.ts, and returns plain values so it can go straight to the
@@ -179,6 +179,12 @@ export async function getAutomationsPage(clientId?: string, period: 7 | 30 = 7, 
       trigger: r.trigger,
       scope: r.scope,
       mediaId: r.mediaId,
+      // A paused rule isn't checked, so its date says nothing about today.
+      postMissing:
+        r.enabled &&
+        (!r.endsAt || r.endsAt > new Date()) &&
+        !!r.mediaMissingSince &&
+        r.mediaMissingSince.getTime() < Date.now() - POST_GONE_AFTER_MS,
       mediaPermalink: r.mediaPermalink,
       mediaCaption: r.mediaCaption,
       mediaThumbUrl: r.mediaThumbUrl,

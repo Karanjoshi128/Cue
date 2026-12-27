@@ -245,18 +245,36 @@ export function AutomationsView({
     });
   }
 
-  function checkNow(accountId: string) {
+  /** Checks a whole account. Started from a rule, only that rule's own post is reported missing. */
+  function checkNow(accountId: string, rule?: AutomationRuleView) {
     setChecking(accountId);
     startTransition(async () => {
       try {
         const r = unwrap(await checkCommentsNow(accountId));
+        router.refresh();
+        const missing = rule ? r.missing.filter((m) => m.ruleIds.includes(rule.id)) : r.missing;
+        const gone = !missing.length
+          ? null
+          : rule
+            ? "Instagram can't find this automation's post. It may be deleted or archived."
+            : missing.length === 1
+              ? "Instagram can't find 1 watched post. It may be deleted or archived."
+              : `Instagram can't find ${missing.length} watched posts. They may be deleted or archived.`;
+        if (gone && !r.matched) {
+          toast.warning(gone, r.error ? { description: r.error } : undefined);
+          return;
+        }
+        if (r.error && !r.comments) {
+          toast.error(r.error);
+          return;
+        }
+        const notes = [gone, r.error].filter(Boolean).join(" ");
         toast.success(
           r.matched
             ? `${r.matched} new match${r.matched === 1 ? "" : "es"}, ${r.sent} sent`
             : `Checked ${r.comments} comment${r.comments === 1 ? "" : "s"}. No new matches.`,
-          r.error ? { description: r.error } : undefined,
+          notes ? { description: notes } : undefined,
         );
-        router.refresh();
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Couldn't check comments.");
       } finally {
@@ -384,7 +402,7 @@ export function AutomationsView({
                           onEdit={() => openEdit(rule)}
                           onRecover={() => setRecoveryRule(rule)}
                             onDuplicate={() => openDuplicate(rule)}
-                          onCheck={() => checkNow(rule.accountId)}
+                          onCheck={() => checkNow(rule.accountId, rule)}
                           onDelete={() => setToDelete(rule)}
                           onShowFailed={() => showTab("activity", "failed")}
                         />
@@ -857,7 +875,7 @@ const RULE_FILTERS: {
   {
     key: "attention",
     label: "Needs attention",
-    match: (r, blocked) => (r.enabled && blocked) || (r.week.FAILED ?? 0) > 0,
+    match: (r, blocked) => (r.enabled && blocked) || r.postMissing || (r.week.FAILED ?? 0) > 0,
   },
 ];
 
@@ -1097,6 +1115,7 @@ function RuleCard({
   const failed = rule.week.FAILED ?? 0;
   const waitingForPost = rule.scope === "ONE_POST" && !rule.mediaId && (!!rule.postId || rule.nextPost);
   const postGone = rule.scope === "ONE_POST" && !rule.mediaId && !rule.postId && !rule.nextPost;
+  const postMissing = !blockedBy && rule.scope === "ONE_POST" && !!rule.mediaId && rule.postMissing;
 
   return (
     <article
@@ -1217,6 +1236,8 @@ function RuleCard({
               </span>
             ) : postGone ? (
               <span className="text-fault-ink font-medium">a post that was deleted</span>
+            ) : postMissing ? (
+              <span className="text-fault-ink font-medium">a post Instagram can&apos;t find</span>
             ) : (
               <a
                 href={rule.mediaPermalink ?? undefined}
@@ -1233,6 +1254,12 @@ function RuleCard({
         )}
         {waitingForPost && (
           <p className="text-standby-ink text-xs">Starts when the post goes live.</p>
+        )}
+        {postMissing && (
+          <p className="text-fault-ink text-xs">
+            It may be deleted or archived. Restore it on Instagram and this automation works again by itself, or edit it
+            and pick another post.
+          </p>
         )}
 
         <ul className="space-y-1.5">

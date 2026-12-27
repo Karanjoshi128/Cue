@@ -605,6 +605,7 @@ model AutomationRule {
   mediaPermalink String?
   mediaCaption   String?
   mediaThumbUrl  String?
+  mediaMissingSince DateTime? // since when Instagram says mediaId doesn't exist; any other answer clears it
   post           Post?           @relation(fields: [postId], references: [id], onDelete: SetNull)
   postId         String?
 

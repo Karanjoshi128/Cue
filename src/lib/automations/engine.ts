@@ -10,7 +10,7 @@ import { featureAvailableAnywhere } from "@/lib/plans";
 import { PRIVATE_REPLY_WINDOW_MS } from "./config";
 import { automationSettings, campaignActive, compareRules, ruleMatch } from "./settings";
 import {
-  listComments,
+  listCommentsUnlessGone,
   listRecentMedia,
   replyToComment,
   sendMessage,
@@ -99,8 +99,9 @@ async function resolveScheduledPostRules(accountId: string) {
       select: { externalPostId: true, permalink: true },
     });
     if (target) {
-      await prisma.automationRule.update({
-        where: { id: rule.id },
+      // Only while it still waits for this post: it may have just been given another one.
+      await prisma.automationRule.updateMany({
+        where: { id: rule.id, scope: "ONE_POST", mediaId: null, postId: rule.postId },
         data: { mediaId: target.externalPostId, mediaPermalink: target.permalink },
       });
     }
@@ -498,6 +499,8 @@ export async function processRun(runId: string): Promise<AutomationRunStatus | n
 
 export interface PollResult {
   comments: number;
+  /** Watched posts that aren't on Instagram any more, with the rules watching them. */
+  missing: { mediaId: string; ruleIds: string[] }[];
   matched: number;
   sent: number;
   error?: string;
@@ -513,19 +516,24 @@ export async function pollAccount(accountId: string): Promise<PollResult> {
     where: { id: accountId },
     select: accountSelect,
   });
-  if (!account) return { comments: 0, matched: 0, sent: 0, error: "Account not found." };
+  if (!account) return { comments: 0, missing: [], matched: 0, sent: 0, error: "Account not found." };
   const blocker = automationBlocker(account);
-  if (blocker) return { comments: 0, matched: 0, sent: 0, error: blocker };
-
-  await resolveScheduledPostRules(account.id);
-  await resolveNextPostRules(account);
-  const rules = await prisma.automationRule.findMany({
-    where: { accountId, enabled: true, trigger: "COMMENT" },
-    select: { scope: true, mediaId: true },
-  });
-  if (!rules.length) return { comments: 0, matched: 0, sent: 0 };
+  if (blocker) return { comments: 0, missing: [], matched: 0, sent: 0, error: blocker };
 
   let error: string | undefined;
+  await resolveScheduledPostRules(account.id);
+  try {
+    await resolveNextPostRules(account);
+  } catch (err) {
+    error = asApiError(err).message;
+  }
+  const rules = await prisma.automationRule.findMany({
+    where: { accountId, enabled: true, trigger: "COMMENT" },
+    select: { id: true, scope: true, mediaId: true, endsAt: true, mediaMissingSince: true },
+  });
+  if (!rules.length) return { comments: 0, missing: [], matched: 0, sent: 0, error };
+
+  const missing: PollResult["missing"] = [];
   const comments: IncomingComment[] = [];
   try {
     const token = await ensureFreshAccessToken(account);
@@ -537,15 +545,34 @@ export async function pollAccount(accountId: string): Promise<PollResult> {
     }
     for (const mediaId of mediaIds) {
       try {
-        const list = await listComments(token, mediaId);
-        comments.push(...list.map((c) => commentFromApi(c, mediaId)));
+        const list = await listCommentsUnlessGone(token, mediaId);
+        if (list) {
+          comments.push(...list.map((c) => commentFromApi(c, mediaId)));
+          continue;
+        }
+        // Nothing to report for a post that was only on the list of newest
+        // posts, or whose campaigns are over.
+        const ruleIds = rules
+          .filter((r) => r.scope === "ONE_POST" && r.mediaId === mediaId && (!r.endsAt || r.endsAt > new Date()))
+          .map((r) => r.id);
+        if (ruleIds.length) missing.push({ mediaId, ruleIds });
       } catch (err) {
-        // A deleted post shouldn't stop the others being checked.
         error ??= asApiError(err).message;
       }
     }
   } catch (err) {
-    error = asApiError(err).message;
+    error ??= asApiError(err).message;
+  }
+
+  // The date stands only while every check says the post is gone; any other
+  // answer, an error included, clears it.
+  for (const rule of rules) {
+    const gone = missing.some((m) => m.ruleIds.includes(rule.id));
+    if (gone === !!rule.mediaMissingSince) continue;
+    await prisma.automationRule.updateMany({
+      where: { id: rule.id, mediaId: rule.mediaId },
+      data: { mediaMissingSince: gone ? new Date() : null },
+    });
   }
 
   const result = await ingestComments(account, comments, "POLL");
@@ -553,7 +580,7 @@ export async function pollAccount(accountId: string): Promise<PollResult> {
     where: { id: account.id },
     data: { commentsCheckedAt: new Date() },
   });
-  return { comments: comments.length, ...result, error };
+  return { comments: comments.length, missing, ...result, error };
 }
 
 /**

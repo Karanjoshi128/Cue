@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import type { Plan } from "@prisma/client";
 import { audit, getPlatformAdminEmail } from "@/lib/admin-guard";
+import { apiErrorResponse } from "@/lib/api";
 import { listAudit, listUsers, listWorkspaces, WORKSPACE_SORTS, type WorkspaceSort } from "@/lib/admin-data";
 import { AUDIT_GROUPS, describeAudit, type AuditGroup } from "@/lib/admin-audit";
 import { PLAN_ORDER, PLANS } from "@/lib/plans";
@@ -28,7 +29,12 @@ function csv(header: string[], rows: Row[]): string {
 }
 
 export async function GET(req: NextRequest, ctx: RouteContext<"/admin/export/[kind]">) {
-  const actor = await getPlatformAdminEmail();
+  let actor: string | null;
+  try {
+    actor = await getPlatformAdminEmail();
+  } catch (e) {
+    return apiErrorResponse(e);
+  }
   if (!actor) return new Response("Not found", { status: 404 });
   const { kind } = await ctx.params;
   const sp = req.nextUrl.searchParams;

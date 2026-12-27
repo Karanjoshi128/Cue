@@ -108,7 +108,7 @@ export function TeamManager({
         });
       } else {
         toast.success(`Invite created for ${address}`, {
-          description: "Email isn't set up yet, so share the link yourself.",
+          description: "The email may not have gone out, so share the link yourself.",
           action: { label: "Copy link", onClick: () => void copy(link) },
           duration: 15_000,
         });

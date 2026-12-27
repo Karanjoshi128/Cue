@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useRun } from "@/components/admin/admin-controls";
 import { EmailEditor, type EditorFooter } from "@/components/admin/mailer/email-editor";
+import { answered } from "@/lib/action-result";
 import { deleteTemplate, saveTemplate } from "@/lib/mailer/actions";
 
 export function TemplateEditor({
@@ -31,7 +32,7 @@ export function TemplateEditor({
 
   function save() {
     start(async () => {
-      const r = await saveTemplate({ id: template?.id, name, subject, preheader, bodyHtml: body });
+      const r = await answered(saveTemplate({ id: template?.id, name, subject, preheader, bodyHtml: body }));
       if (!r.ok) {
         toast.error(r.error);
         return;

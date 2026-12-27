@@ -8,22 +8,23 @@ import { validateByteRanges, uploadSidecars, type VideoSidecars } from "./linked
 export const LINKEDIN_VERSION = "202606";
 export const LINKEDIN_REST = "https://api.linkedin.com/rest";
 const REST = LINKEDIN_REST;
-// Images and documents are downloaded from storage before upload; a stalled
-// download must fail its target, not hold up the whole publish run.
-const FETCH_MEDIA_TIMEOUT_MS = 60_000;
-
-// Videos: the download, each uploaded part, and how long to wait for
-// LinkedIn to process the file before posting. Together they stay inside the
-// 300 s publish function (publish.ts stops claiming targets at 200 s).
-const FETCH_VIDEO_TIMEOUT_MS = 60_000;
-const VIDEO_CALL_TIMEOUT_MS = 30_000;
-const VIDEO_PART_TIMEOUT_MS = 60_000;
+// A call that stalls must fail its target, not hold up the whole publish run:
+// each has its own limit, and all of a post's uploads share one. Together they
+// stay inside the 300 s publish function (publish.ts stops claiming targets at
+// 200 s).
+const UPLOADS_TIMEOUT_MS = 210_000;
+const CALL_TIMEOUT_MS = 30_000;
+/** Downloading a file from storage, or sending one (of a video: one part). */
+const FILE_TIMEOUT_MS = 60_000;
 const VIDEO_PARTS_AT_ONCE = 4;
 const VIDEO_WAIT = { attempts: 24, intervalMs: 5_000 };
+const DOCUMENT_WAIT = { totalMs: 40_000, callMs: 10_000, intervalMs: 2_500 };
+/** Waiting for a file to be ready leaves this much time to create the post. */
+const POST_RESERVE_MS = 10_000;
 
 function remaining(deadline: number, maximum: number) {
   const ms = deadline - Date.now();
-  if (ms <= 0) throw new Error("LinkedIn video upload timed out.");
+  if (ms <= 0) throw new Error("LinkedIn upload timed out.");
   return Math.min(maximum, ms);
 }
 
@@ -55,6 +56,7 @@ export const linkedinAdapter: PlatformAdapter = {
     const doc = input.media.find((m) => m.type === "DOCUMENT");
     const video = input.media.find((m) => m.type === "VIDEO");
     const options = input.options?.linkedin;
+    const deadline = Math.min(input.deadline ?? Infinity, Date.now() + UPLOADS_TIMEOUT_MS);
 
     let content: Record<string, unknown> | undefined;
 
@@ -67,7 +69,7 @@ export const linkedinAdapter: PlatformAdapter = {
         },
       };
     } else if (article) {
-      const thumbnail = input.cover ? await uploadAsset("images", externalId, accessToken, input.cover.url) : undefined;
+      const thumbnail = input.cover ? await uploadAsset("images", externalId, accessToken, input.cover.url, deadline) : undefined;
       // LinkedIn does NOT scrape the URL - we pass title/description ourselves.
       content = {
         article: {
@@ -78,13 +80,13 @@ export const linkedinAdapter: PlatformAdapter = {
         },
       };
     } else if (doc) {
-      const id = await uploadDocument(externalId, accessToken, doc.url);
+      const id = await uploadDocument(externalId, accessToken, doc.url, deadline);
       content = { media: { title: doc.title ?? "Document", id } };
     } else if (images.length >= 2) {
       const urns = await Promise.all(
         images
           .slice(0, 20)
-          .map((m) => uploadAsset("images", externalId, accessToken, m.url)),
+          .map((m) => uploadAsset("images", externalId, accessToken, m.url, deadline)),
       );
       content = { multiImage: { images: urns.map((id, i) => ({ id, ...(images[i].altText ? { altText: images[i].altText } : {}) })) } };
     } else if (images.length === 1) {
@@ -93,11 +95,11 @@ export const linkedinAdapter: PlatformAdapter = {
         externalId,
         accessToken,
         images[0].url,
+        deadline,
       );
       content = { media: { id, ...(images[0].altText ? { altText: images[0].altText } : {}) } };
     } else if (video) {
-      const deadline = Math.min(input.deadline ?? Infinity, Date.now() + 210_000);
-      const file = await fetchMedia(video.url, remaining(deadline, FETCH_VIDEO_TIMEOUT_MS));
+      const file = await fetchMedia(video.url, remaining(deadline, FILE_TIMEOUT_MS));
       const id = await uploadLinkedInVideo(
         externalId,
         accessToken,
@@ -156,11 +158,13 @@ async function uploadAsset(
   ownerUrn: string,
   accessToken: string,
   fileUrl: string,
+  deadline: number,
 ): Promise<string> {
   const initRes = await fetch(`${REST}/${kind}?action=initializeUpload`, {
     method: "POST",
     headers: jsonHeaders(accessToken),
     body: JSON.stringify({ initializeUploadRequest: { owner: ownerUrn } }),
+    signal: AbortSignal.timeout(remaining(deadline, CALL_TIMEOUT_MS)),
   });
   if (!initRes.ok) {
     throw new Error(
@@ -172,11 +176,12 @@ async function uploadAsset(
   };
   const urn = init.value.image ?? init.value.document ?? "";
 
-  const { bytes } = await fetchMedia(fileUrl, FETCH_MEDIA_TIMEOUT_MS);
+  const { bytes } = await fetchMedia(fileUrl, remaining(deadline, FILE_TIMEOUT_MS));
   const putRes = await fetch(init.value.uploadUrl, {
     method: "PUT",
     headers: { Authorization: `Bearer ${accessToken}` },
     body: bytes,
+    signal: AbortSignal.timeout(remaining(deadline, FILE_TIMEOUT_MS)),
   });
   if (!putRes.ok) {
     throw new Error(`LinkedIn ${kind} upload failed (${putRes.status})`);
@@ -184,29 +189,33 @@ async function uploadAsset(
   return urn;
 }
 
-/** Uploads a document and waits for LinkedIn to finish processing it. */
+/**
+ * Uploads a document and waits for LinkedIn to finish processing it. When the
+ * wait runs out, the URN is returned anyway and the post is tried, also when
+ * LinkedIn doesn't say how far it is.
+ */
 async function uploadDocument(
   ownerUrn: string,
   accessToken: string,
   fileUrl: string,
+  deadline: number,
 ): Promise<string> {
-  const urn = await uploadAsset("documents", ownerUrn, accessToken, fileUrl);
+  const urn = await uploadAsset("documents", ownerUrn, accessToken, fileUrl, deadline);
 
-  // Documents process asynchronously - poll until AVAILABLE before posting.
-  for (let i = 0; i < 12; i++) {
+  const until = Math.min(Date.now() + DOCUMENT_WAIT.totalMs, deadline - POST_RESERVE_MS);
+  for (let left = until - Date.now(); left > 0; left = until - Date.now()) {
     const res = await fetch(`${REST}/documents/${encodeURIComponent(urn)}`, {
       headers: jsonHeaders(accessToken),
-    });
-    if (res.ok) {
-      const { status } = (await res.json()) as { status?: string };
-      if (status === "AVAILABLE") return urn;
-      if (status === "PROCESSING_FAILED") {
-        throw new Error("LinkedIn document processing failed");
-      }
+      signal: AbortSignal.timeout(Math.min(DOCUMENT_WAIT.callMs, left)),
+    }).catch(() => null);
+    const { status } = (res?.ok ? await res.json().catch(() => ({})) : {}) as { status?: string };
+    if (status === "AVAILABLE") return urn;
+    if (status === "PROCESSING_FAILED") {
+      throw new Error("LinkedIn document processing failed");
     }
-    await new Promise((r) => setTimeout(r, 2500));
+    await new Promise((r) => setTimeout(r, DOCUMENT_WAIT.intervalMs));
   }
-  return urn; // best-effort: proceed even if status never flipped
+  return urn;
 }
 
 type VideoStatus = "WAITING_UPLOAD" | "PROCESSING" | "AVAILABLE" | "PROCESSING_FAILED";
@@ -253,7 +262,7 @@ export async function uploadLinkedInVideo(
   file: { bytes: Uint8Array<ArrayBuffer>; contentType: string | null; url: string },
   wait = VIDEO_WAIT,
   sidecars: VideoSidecars = {},
-  deadline = Date.now() + 210_000,
+  deadline = Date.now() + UPLOADS_TIMEOUT_MS,
 ): Promise<string> {
   assertMp4(file);
   const size = file.bytes.byteLength;
@@ -274,7 +283,7 @@ export async function uploadLinkedInVideo(
         uploadThumbnail: !!sidecars.coverUrl,
       },
     }),
-    signal: AbortSignal.timeout(remaining(deadline, VIDEO_CALL_TIMEOUT_MS)),
+    signal: AbortSignal.timeout(remaining(deadline, CALL_TIMEOUT_MS)),
   });
   if (!initRes.ok) {
     throw new Error(`LinkedIn video init failed (${initRes.status}): ${await initRes.text()}`);
@@ -311,7 +320,7 @@ export async function uploadLinkedInVideo(
         },
         body: chunk,
         redirect: "error",
-        signal: AbortSignal.timeout(remaining(deadline, VIDEO_PART_TIMEOUT_MS)),
+        signal: AbortSignal.timeout(remaining(deadline, FILE_TIMEOUT_MS)),
       });
     let res = await put(false);
     if (canSendToken && (res.status === 401 || res.status === 403)) res = await put(true);
@@ -331,7 +340,7 @@ export async function uploadLinkedInVideo(
     body: JSON.stringify({
       finalizeUploadRequest: { video: urn, uploadToken: init.value.uploadToken ?? "", uploadedPartIds: etags },
     }),
-    signal: AbortSignal.timeout(remaining(deadline, VIDEO_CALL_TIMEOUT_MS)),
+    signal: AbortSignal.timeout(remaining(deadline, CALL_TIMEOUT_MS)),
   });
   if (!finRes.ok) {
     throw new Error(`LinkedIn video finalize failed (${finRes.status}): ${await finRes.text()}`);
@@ -340,7 +349,7 @@ export async function uploadLinkedInVideo(
   let last: VideoStatus | "no status yet" = "no status yet";
   for (let i = 0; i < wait.attempts; i++) {
     // Leave time to create the post if processing is still asynchronous.
-    const statusBudget = Math.min(VIDEO_CALL_TIMEOUT_MS, deadline - Date.now() - 10_000);
+    const statusBudget = Math.min(CALL_TIMEOUT_MS, deadline - Date.now() - POST_RESERVE_MS);
     if (statusBudget <= 0) break;
     const res = await fetch(`${REST}/videos/${encodeURIComponent(urn)}`, {
       headers: jsonHeaders(accessToken),
@@ -348,7 +357,7 @@ export async function uploadLinkedInVideo(
     }).catch(() => null);
     if (!res || res.status === 401 || res.status === 403) break;
     if (res.ok) {
-      const v = (await res.json()) as { status?: VideoStatus; processingFailureReason?: string };
+      const v = (await res.json().catch(() => ({}))) as { status?: VideoStatus; processingFailureReason?: string };
       if (v.status === "AVAILABLE") return urn;
       if (v.status === "PROCESSING_FAILED") {
         throw new Error(
@@ -358,7 +367,7 @@ export async function uploadLinkedInVideo(
       if (v.status) last = v.status;
     }
     if (i + 1 < wait.attempts) {
-      await new Promise((r) => setTimeout(r, Math.min(wait.intervalMs, Math.max(0, deadline - Date.now() - 10_000))));
+      await new Promise((r) => setTimeout(r, Math.min(wait.intervalMs, Math.max(0, deadline - Date.now() - POST_RESERVE_MS))));
     }
   }
   console.warn(`[linkedin] video ${urn} still ${last} after processing check; posting anyway`);

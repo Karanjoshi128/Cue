@@ -261,7 +261,7 @@ async function main() {
     check("removing an admin from the allowlist rejects an existing bearer", denied.status === 401);
     process.env.PLATFORM_ADMIN_EMAILS = admin;
 
-    for (let i = 0; i < 7; i++) await verify(outsider);
+    await Promise.all(Array.from({ length: 7 }, () => verify(outsider)));
     const limited = await verify(outsider);
     const wait = Number(limited.retryAfter);
     check("OTP verification is rate limited per IP and email, and says how long",

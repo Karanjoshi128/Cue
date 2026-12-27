@@ -44,7 +44,7 @@ const THEN_EVERY = 3 * HOUR;
 
 const SERVICES = {
   caddy: ["Web server (caddy)", "Nobody can open Cue."],
-  "cue-auth": ["Sign-in server (cue-auth)", "Nobody can sign in, and people who are signed in are signed out within the hour."],
+  "cue-auth": ["Sign-in server (cue-auth)", "Nobody can sign in, and people who are signed in can't use Cue until it's back. They stay signed in."],
   "postgresql@17-main": ["Database (Postgres)", "Cue can't do anything without it."],
   garage: ["Media storage (garage)", "Uploaded pictures and videos don't open, and new uploads go to R2."],
   "pm2-cue": ["App manager (pm2-cue)", "Cue won't start by itself when it stops."],

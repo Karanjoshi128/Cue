@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useRun } from "@/components/admin/admin-controls";
+import { answered } from "@/lib/action-result";
 import { cancelCampaign, deleteCampaign, duplicateCampaign, unscheduleCampaign } from "@/lib/mailer/actions";
 
 type Status = "DRAFT" | "SCHEDULED" | "SENDING" | "SENT" | "FAILED" | "CANCELLED";
@@ -82,7 +83,7 @@ export function CampaignActions({ id, status, sent }: { id: string; status: Stat
         disabled={dup}
         onClick={() =>
           startDup(async () => {
-            const r = await duplicateCampaign(id);
+            const r = await answered(duplicateCampaign(id));
             if (!r.ok) return void toast.error(r.error);
             toast.success(r.message);
             router.push(`/admin/mailer/campaigns/${r.id}`);

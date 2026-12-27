@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { answered } from "@/lib/action-result";
 import { EmailEditor, type EditorFooter } from "@/components/admin/mailer/email-editor";
 import {
   previewAudience,
@@ -130,7 +131,7 @@ export function CampaignEditor({
   const previewFooter = account ? { ...footer, contactEmail: account.replyTo || account.fromEmail } : footer;
 
   async function save(quiet = false): Promise<string | null> {
-    const r = await saveCampaign({ id, name, accountId, subject, preheader, bodyHtml: body, audience });
+    const r = await answered(saveCampaign({ id, name, accountId, subject, preheader, bodyHtml: body, audience }));
     if (!r.ok) {
       toast.error(r.error);
       return null;
@@ -343,7 +344,7 @@ export function CampaignEditor({
               disabled={busy || !testTo}
               onClick={() =>
                 start(async () => {
-                  const r = await sendCampaignTest({ accountId, subject, preheader, bodyHtml: body, to: testTo, asContact: testAs });
+                  const r = await answered(sendCampaignTest({ accountId, subject, preheader, bodyHtml: body, to: testTo, asContact: testAs }));
                   if (!r.ok) toast.error(r.error);
                   else {
                     toast.success(r.message ?? "Test sent.");
@@ -383,7 +384,7 @@ export function CampaignEditor({
                 start(async () => {
                   const cid = await save(true);
                   if (!cid) return;
-                  const r = await scheduleCampaign(cid, new Date(when).toISOString());
+                  const r = await answered(scheduleCampaign(cid, new Date(when).toISOString()));
                   if (!r.ok) {
                     toast.error(r.error);
                     return;
@@ -429,7 +430,7 @@ export function CampaignEditor({
                 start(async () => {
                   const cid = await save(true);
                   if (!cid || !count) return;
-                  const r = await sendCampaignNow(cid, count.reachable);
+                  const r = await answered(sendCampaignNow(cid, count.reachable));
                   if (!r.ok) {
                     toast.error(r.error);
                     return;

@@ -116,6 +116,7 @@ Sign in with ${args.to} to accept. The invitation expires in ${INVITE_DAYS} days
       html,
       text,
     }),
+    signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
     console.error("[invites] Resend refused the email:", res.status, await res.text().catch(() => ""));

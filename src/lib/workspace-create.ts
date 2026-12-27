@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { getAuth } from "@/lib/auth";
+import { ApiError } from "@/lib/api";
+import { BANNED_MESSAGE, knownAuth } from "@/lib/auth";
 import { SIGNUP_PLAN } from "@/lib/plans";
 import { resetClientScope } from "@/lib/client-scope";
 
@@ -10,23 +11,23 @@ import { resetClientScope } from "@/lib/client-scope";
 
 export const workspaceNameSchema = z.string().trim().min(1).max(60);
 export const MAX_ADMIN_WORKSPACES = 10;
-export const BANNED_MESSAGE = "This account has been suspended. Contact Cue support.";
 
 /**
  * The signed-in email creates a workspace, becomes its admin and switches to
- * it. Throws with a message the person can read when they may not.
+ * it. Throws an ApiError, whose message they can read, when they may not.
  */
 export async function createWorkspaceForSignedInUser(name: string) {
-  const { email, viewAs, blocked } = await getAuth();
-  if (!email) throw new Error("UNAUTHENTICATED");
-  if (viewAs) throw new Error("Exit view mode first.");
-  if (blocked?.kind === "banned") throw new Error(BANNED_MESSAGE);
+  const { email, viewAs, blocked } = await knownAuth();
+  if (!email) throw new ApiError(401, "Sign in to continue.");
+  if (viewAs) throw new ApiError(403, "Exit view mode first.");
+  if (blocked?.kind === "banned") throw new ApiError(403, BANNED_MESSAGE);
   const wsName = workspaceNameSchema.parse(name);
   // Each workspace comes with its own allowances (invite emails, storage,
   // posts), so how many one person can run is capped.
   const adminOf = await prisma.membership.count({ where: { user: { email }, role: "ADMIN" } });
   if (adminOf >= MAX_ADMIN_WORKSPACES) {
-    throw new Error(
+    throw new ApiError(
+      403,
       `You're already an admin of ${MAX_ADMIN_WORKSPACES} workspaces. Contact Cue support to add more.`,
     );
   }

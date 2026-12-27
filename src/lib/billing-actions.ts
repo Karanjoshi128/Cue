@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
-import { getAuth } from "@/lib/auth";
+import { getAuth, type AuthState } from "@/lib/auth";
+import { ApiError } from "@/lib/api";
 import { prisma } from "@/lib/prisma";
 import type { ActionResult } from "@/lib/action-result";
 import { PRICING, type BillingPeriod, type PaidPricingPlan } from "@/lib/pricing";
@@ -22,6 +23,7 @@ import { createWorkspaceForSignedInUser, workspaceNameSchema } from "@/lib/works
 import { completeGuestCheckout, emailProblem, hashIp } from "@/lib/guest-checkout";
 import { getPlanPricesFresh } from "@/lib/plan-prices";
 import { clientIp, takeLimit } from "@/lib/rate-limit";
+import { SIGN_IN_UNREACHABLE } from "@/lib/sign-in-unreachable";
 
 // Checkout and auto-renew controls. Only a workspace admin can pay for or
 // cancel a workspace's plan. Failures are returned, not thrown, so the
@@ -40,8 +42,7 @@ const GUEST_STARTS_PER_EMAIL = 4;
 const fail = (error: string) => ({ ok: false as const, error });
 
 /** The signed-in person's ADMIN membership of a live workspace, or null. */
-async function adminWorkspace(workspaceId: string) {
-  const auth = await getAuth();
+async function adminWorkspace(auth: AuthState, workspaceId: string) {
   if (!auth.user || !auth.email || auth.viewAs || auth.blocked) return null;
   const m = await prisma.membership.findFirst({
     where: {
@@ -79,7 +80,9 @@ export async function startCheckout(input: unknown): Promise<ActionResult<Checko
   };
   if (!paymentsConfigured()) return fail(NOT_AVAILABLE);
 
-  const admin = await adminWorkspace(workspaceId);
+  const auth = await getAuth();
+  if (auth.unreachable) return fail(SIGN_IN_UNREACHABLE);
+  const admin = await adminWorkspace(auth, workspaceId);
   if (!admin) return fail("Only an admin of this workspace can buy a plan for it. " + SIGN_IN);
   const { workspace, email } = admin;
   if (workspace.plan === "UNLIMITED") return fail(`${workspace.name} already has every feature.`);
@@ -139,6 +142,7 @@ export async function createCheckoutWorkspace(input: unknown): Promise<ActionRes
   if (!parsed.success) return fail("Enter a workspace name (up to 60 characters).");
   if (!paymentsConfigured()) return fail(NOT_AVAILABLE);
   const auth = await getAuth();
+  if (auth.unreachable) return fail(SIGN_IN_UNREACHABLE);
   if (!auth.email || auth.viewAs || auth.blocked) return fail(SIGN_IN);
   if (auth.user) {
     const adminOf = await prisma.membership.count({ where: { userId: auth.user.id, role: "ADMIN" } });
@@ -148,8 +152,7 @@ export async function createCheckoutWorkspace(input: unknown): Promise<ActionRes
     return { ok: true, data: await createWorkspaceForSignedInUser(parsed.data.name) };
   } catch (e) {
     console.error("[billing] checkout workspace failed:", e);
-    const message = e instanceof Error ? e.message : "";
-    return fail(message.startsWith("You're already an admin") ? message : "We couldn't create the workspace. Try again.");
+    return fail(e instanceof ApiError ? e.message : "We couldn't create the workspace. Try again.");
   }
 }
 
@@ -195,6 +198,7 @@ export async function startGuestCheckout(input: unknown): Promise<ActionResult<C
   if (!paymentsConfigured()) return fail(NOT_AVAILABLE);
 
   const auth = await getAuth();
+  if (auth.unreachable) return fail(SIGN_IN_UNREACHABLE);
   if (auth.email) return fail("You're signed in. Reload the page to pay for one of your workspaces.");
 
   const ip = clientIp(await headers());
@@ -248,6 +252,8 @@ export type CheckoutDone = {
   /** Set for a pay-first checkout: the email to sign in with. */
   signInEmail?: string;
   existingAccount?: boolean;
+  /** Cue emailed them how to sign in. */
+  emailed?: boolean;
 };
 
 const confirmInput = z.object({
@@ -280,6 +286,7 @@ export async function confirmCheckout(input: unknown): Promise<ActionResult<Chec
           workspace: guest.workspace,
           signInEmail: guest.email,
           existingAccount: guest.existingAccount,
+          emailed: guest.emailed,
         },
       };
     }
@@ -293,9 +300,19 @@ export async function confirmCheckout(input: unknown): Promise<ActionResult<Chec
   }
   const row = await prisma.subscription.findUnique({
     where: { razorpaySubscriptionId: p.razorpay_subscription_id },
-    select: { workspaceId: true },
+    select: { workspaceId: true, status: true },
   });
-  if (!row || !(await adminWorkspace(row.workspaceId))) return fail(SIGN_IN);
+  if (!row) return fail(SIGN_IN);
+  const auth = await getAuth();
+  if (auth.unreachable) {
+    // Nobody can say who this is while the sign-in service is down. Razorpay's
+    // signature is proof enough to switch on what was just paid for: left
+    // undone, the plan would still look unpaid, and they could pay for it
+    // again. It never expires, though, so it is good for nothing else.
+    if (row.status !== "created") return { ok: true, data: { active: false, plan: "", workspace: "" } };
+  } else if (!(await adminWorkspace(auth, row.workspaceId))) {
+    return fail(SIGN_IN);
+  }
   try {
     const synced = await syncSubscription(p.razorpay_subscription_id, undefined, "charge");
     if (!synced) return fail(SIGN_IN);
@@ -319,8 +336,9 @@ export async function confirmCheckout(input: unknown): Promise<ActionResult<Chec
  */
 export async function cancelAutoRenew(): Promise<ActionResult<{ until: string | null }>> {
   const auth = await getAuth();
+  if (auth.unreachable) return fail(SIGN_IN_UNREACHABLE);
   if (!auth.user) return fail(SIGN_IN);
-  if (!(await adminWorkspace(auth.user.workspaceId))) return fail("Only a workspace admin can change billing.");
+  if (!(await adminWorkspace(auth, auth.user.workspaceId))) return fail("Only a workspace admin can change billing.");
   const sub = await currentSubscription(auth.user.workspaceId);
   if (!sub) return fail("This workspace has no plan that renews.");
   if (sub.cancelAtPeriodEnd) return { ok: true, data: { until: sub.currentEnd?.toISOString() ?? null } };

@@ -4,6 +4,7 @@ import type { Platform } from "@prisma/client";
 import { AppSidebar, type NextCueData } from "@/components/app-sidebar";
 import { AppTopbar } from "@/components/app-topbar";
 import { AppBanners } from "@/components/app-banners";
+import { SignInUnreachable } from "@/components/sign-in-unreachable";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { getAuth, getMyWorkspaces } from "@/lib/auth";
 import { decrypt } from "@/lib/crypto";
@@ -30,7 +31,9 @@ export default async function AppLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { user, email, needsOnboarding, blocked, viewAs } = await getAuth();
+  const auth = await getAuth();
+  if (auth.unreachable) return <SignInUnreachable />;
+  const { user, email, needsOnboarding, blocked, viewAs } = auth;
 
   // Banned, or the workspace is suspended: a notice, not a login loop.
   if (blocked) redirect("/locked");

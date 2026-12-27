@@ -6,6 +6,7 @@ import { getAuth } from "@/lib/auth";
 import { hashInviteToken, inviteState } from "@/lib/invites";
 import { AuthShell } from "@/components/auth-shell";
 import { InviteActions } from "@/components/invite-actions";
+import { SignInUnreachable } from "@/components/sign-in-unreachable";
 import { Button } from "@/components/ui/button";
 
 export const dynamic = "force-dynamic";
@@ -83,7 +84,9 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
     );
   }
 
-  const { email } = await getAuth();
+  const auth = await getAuth();
+  if (auth.unreachable) return <SignInUnreachable />;
+  const { email } = auth;
   const here = `/invite/${token}`;
   const signIn = `/login?${new URLSearchParams({ email: invite.email, next: here })}`;
 

@@ -11,6 +11,7 @@ import { requestOrigin } from "@/lib/connector/origin";
 import { hidesYoutubeData } from "@/lib/approvals";
 import { answerAuthorization } from "@/lib/connector/actions";
 import { AuthShell } from "@/components/auth-shell";
+import { SignInUnreachable } from "@/components/sign-in-unreachable";
 import { Button } from "@/components/ui/button";
 
 // The consent screen an assistant (Claude, ChatGPT) sends a member to when
@@ -50,7 +51,9 @@ export default async function AuthorizePage({
   const check = await checkAuthorizeRequest(params, origin);
   if (!check.ok && "redirect" in check) redirect(check.redirect);
 
-  const { user, viewAs, needsOnboarding, blocked } = await getAuth();
+  const auth = await getAuth();
+  if (auth.unreachable) return <SignInUnreachable />;
+  const { user, viewAs, needsOnboarding, blocked } = auth;
   if (check.ok && !user && !blocked) {
     const back = `${AUTHORIZE_PATH}?${new URLSearchParams(params)}`;
     redirect(needsOnboarding ? "/onboarding" : `/login?next=${encodeURIComponent(back)}`);

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Lock } from "lucide-react";
 import { getAuth } from "@/lib/auth";
 import { Logo } from "@/components/brand/logo";
+import { SignInUnreachable } from "@/components/sign-in-unreachable";
 import { CONTACT_EMAIL } from "@/components/marketing/site-chrome";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +17,9 @@ export const metadata: Metadata = {
 // Where a banned person, or a member of a suspended workspace, lands instead
 // of the app. Anyone else is sent on to where they belong.
 export default async function LockedPage() {
-  const { user, blocked } = await getAuth();
+  const auth = await getAuth();
+  if (auth.unreachable) return <SignInUnreachable />;
+  const { user, blocked } = auth;
   if (!blocked) redirect(user ? "/dashboard" : "/login");
 
   const suspended = blocked.kind === "suspended";

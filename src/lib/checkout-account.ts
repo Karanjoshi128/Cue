@@ -1,6 +1,6 @@
 "use server";
 
-import { getAuth } from "@/lib/auth";
+import { knownAuth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { paymentsConfigured } from "@/lib/razorpay";
@@ -10,7 +10,7 @@ export async function getCheckoutAccount() {
   const payments = paymentsConfigured();
 
   try {
-    const auth = await getAuth();
+    const auth = await knownAuth();
     if (auth.viewAs || auth.blocked) return { kind: "unavailable" } as const;
     if (!auth.email) return { kind: "signed-out", payments } as const;
 

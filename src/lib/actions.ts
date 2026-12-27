@@ -17,18 +17,14 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getAuth, requireUser, requireAdmin } from "@/lib/auth";
+import { BANNED_MESSAGE, knownAuth, requireUser, requireAdmin } from "@/lib/auth";
 import { publishPostNow } from "@/lib/publish";
 import { ApiError, generateApiKey } from "@/lib/api";
 import type { ActionResult } from "@/lib/action-result";
 import { toResult } from "@/lib/to-result";
 import { encrypt } from "@/lib/crypto";
 import { limitProblem, workspaceHasFeature } from "@/lib/plans";
-import {
-  BANNED_MESSAGE,
-  createWorkspaceForSignedInUser,
-  workspaceNameSchema,
-} from "@/lib/workspace-create";
+import { createWorkspaceForSignedInUser, workspaceNameSchema } from "@/lib/workspace-create";
 import { isPublishingPaused, PAUSED_MESSAGE } from "@/lib/platform-settings";
 import { deleteObject, makeTarget, settingsFromConfig } from "@/lib/storage";
 import { removeUnusedMediaAfterResponse } from "@/lib/media";
@@ -80,9 +76,11 @@ const roleSchema = z.enum(["ADMIN", "MANAGER"]);
  * it. First-time sign-ins come here from onboarding; people who already belong
  * somewhere come from the workspace switcher's "Create a workspace".
  */
-export async function createWorkspace(name: string) {
-  await createWorkspaceForSignedInUser(name);
-  redirect("/dashboard");
+export async function createWorkspace(name: string): Promise<ActionResult> {
+  return toResult(async () => {
+    await createWorkspaceForSignedInUser(name);
+    redirect("/dashboard");
+  });
 }
 
 /** Work in another workspace this person belongs to. */
@@ -299,7 +297,7 @@ export async function revokeInvite(id: string): Promise<ActionResult> {
 
 /** The open invite behind a link, for the signed-in person it was sent to. */
 async function inviteForMe(token: string) {
-  const auth = await getAuth();
+  const auth = await knownAuth();
   if (!auth.email) throw new ApiError(401, "Sign in to respond to this invite.");
   if (auth.viewAs) throw new ApiError(403, "Exit view mode first.");
   if (auth.blocked?.kind === "banned") throw new ApiError(403, BANNED_MESSAGE);

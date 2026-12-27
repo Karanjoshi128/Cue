@@ -79,9 +79,9 @@ function done(message?: string): AdminResult {
 // ---------------------------------------------------------------------------
 
 export async function suspendWorkspace(workspaceId: string, reason: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const why = requiredReason.parse(reason);
     const wsId = id.parse(workspaceId);
     const { count } = await prisma.workspace.updateMany({
@@ -98,9 +98,9 @@ export async function suspendWorkspace(workspaceId: string, reason: string): Pro
 }
 
 export async function unsuspendWorkspace(workspaceId: string, reason?: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const wsId = id.parse(workspaceId);
     // A workspace waiting to be deleted stays suspended until it's restored.
     const { count } = await prisma.workspace.updateMany({
@@ -122,9 +122,9 @@ export async function unsuspendWorkspace(workspaceId: string, reason?: string): 
  * refused until usage comes down, and the message says which limits.
  */
 export async function setWorkspacePlan(workspaceId: string, plan: string, reason?: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const next = z.enum(PLAN_ORDER as [Plan, ...Plan[]]).parse(plan);
     const why = optionalReason.parse(reason);
     const before = await prisma.workspace.findUniqueOrThrow({
@@ -167,9 +167,9 @@ export async function setWorkspaceFeature(
   enabled: boolean,
   reason?: string,
 ): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     if (!isFeatureKey(feature)) return { ok: false, error: "Unknown feature." };
     if (feature === "custom_storage" && !OWN_STORAGE_ENABLED) {
       return { ok: false, error: "Own storage isn't offered to anyone at the moment." };
@@ -200,9 +200,9 @@ export async function setEarlyFeature(
   feature: string,
   unlocked: boolean,
 ): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     if (!isEarlyFeature(feature)) return { ok: false, error: "Unknown feature." };
     const on = z.boolean().parse(unlocked);
     const ws = await prisma.workspace.findUniqueOrThrow({
@@ -228,9 +228,9 @@ export async function setOptInFeature(
   feature: string,
   enabled: boolean,
 ): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const key = z.string().parse(feature);
     if (!isOptInFeature(key)) return { ok: false, error: "Unknown feature." };
     const on = z.boolean().parse(enabled);
@@ -260,9 +260,9 @@ const dateLabel = (d: Date) =>
  * exact name.
  */
 export async function scheduleWorkspaceDeletion(workspaceId: string, confirmName: string, reason: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const why = requiredReason.parse(reason);
     const ws = await prisma.workspace.findUniqueOrThrow({
       where: { id: id.parse(workspaceId) },
@@ -304,9 +304,9 @@ export async function scheduleWorkspaceDeletion(workspaceId: string, confirmName
 
 /** Undoes a scheduled deletion, putting the workspace back as it was. */
 export async function restoreWorkspace(workspaceId: string, reason?: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const why = optionalReason.parse(reason);
     const ws = await prisma.workspace.findUniqueOrThrow({
       where: { id: id.parse(workspaceId) },
@@ -345,9 +345,9 @@ export async function restoreWorkspace(workspaceId: string, reason?: string): Pr
  * FRESH_SIGN_IN_MINUTES as well as the typed name.
  */
 export async function deleteWorkspaceNow(workspaceId: string, confirmName: string, reason: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const why = requiredReason.parse(reason);
     const ws = await prisma.workspace.findUniqueOrThrow({
       where: { id: id.parse(workspaceId) },
@@ -387,9 +387,9 @@ export async function deleteWorkspaceNow(workspaceId: string, confirmName: strin
  * audit entry, so notes are append-only and carry their author and time.
  */
 export async function addWorkspaceNote(workspaceId: string, text: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const note = z.string().trim().min(2, "Write the note first.").max(2000, "Keep notes under 2,000 characters.").parse(text);
     const ws = await prisma.workspace.findUniqueOrThrow({ where: { id: id.parse(workspaceId) }, select: { id: true } });
     await audit({ actor, action: "workspace.note", targetType: "workspace", targetId: ws.id, workspaceId: ws.id, details: { note } });
@@ -499,9 +499,9 @@ export async function adminSearch(query: string): Promise<AdminSearchHit[]> {
 // ---------------------------------------------------------------------------
 
 export async function startViewAs(workspaceId: string, reason?: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const ws = await prisma.workspace.findUniqueOrThrow({
       where: { id: id.parse(workspaceId) },
       select: { id: true, _count: { select: { memberships: true } } },
@@ -552,9 +552,9 @@ async function userForAction(userId: string) {
 }
 
 export async function banUser(userId: string, reason: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const why = requiredReason.parse(reason);
     const u = await userForAction(userId);
     if (isPlatformAdminEmail(u.email)) return { ok: false, error: "Platform admins can't be banned." };
@@ -567,9 +567,9 @@ export async function banUser(userId: string, reason: string): Promise<AdminResu
 }
 
 export async function unbanUser(userId: string, reason?: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const u = await userForAction(userId);
     await prisma.user.update({ where: { id: u.id }, data: { bannedAt: null, bannedReason: null } });
     await audit({ actor, action: "user.unban", targetType: "user", targetId: u.id, workspaceId: u.workspaceId, reason: optionalReason.parse(reason), details: { email: u.email } });
@@ -596,9 +596,9 @@ async function otherAdmins(workspaceId: string, exceptId: string) {
  * For trusted internal accounts only; every change is audited.
  */
 export async function setYoutubeRuleExempt(userId: string, exempt: boolean): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const on = z.boolean().parse(exempt);
     const u = await userForAction(userId);
     await prisma.user.update({ where: { id: u.id }, data: { youtubeRuleExempt: on } });
@@ -626,9 +626,9 @@ export async function setUserRole(
   workspaceId?: string | null,
   reason?: string,
 ): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const next = z.enum(["ADMIN", "MANAGER"]).parse(role);
     const u = await userForAction(userId);
     const wsId = workspaceId ? id.parse(workspaceId) : u.workspaceId;
@@ -656,9 +656,9 @@ export async function setUserRole(
 }
 
 export async function removeUser(userId: string, reason: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const why = requiredReason.parse(reason);
     const u = await userForAction(userId);
     if (isPlatformAdminEmail(u.email)) return { ok: false, error: "Platform admins can't be removed here." };
@@ -761,9 +761,9 @@ async function releaseStep(actor: string, t: ActionTarget, why?: string, bulk?: 
 
 /** Puts a failed target back in the queue for the publisher's next run. */
 export async function retryTarget(targetId: string, reason?: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const r = await retryStep(actor, await targetForAction(targetId), optionalReason.parse(reason));
     return r.ok ? done("Queued. The publisher picks it up within 5 minutes.") : r;
   } catch (e) {
@@ -773,9 +773,9 @@ export async function retryTarget(targetId: string, reason?: string): Promise<Ad
 
 /** Stops a scheduled target from going out. */
 export async function cancelTarget(targetId: string, reason: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const why = requiredReason.parse(reason);
     const r = await cancelStep(actor, await targetForAction(targetId), why);
     return r.ok ? done("Cancelled.") : r;
@@ -786,9 +786,9 @@ export async function cancelTarget(targetId: string, reason: string): Promise<Ad
 
 /** Hands a target stuck mid-publish back to the queue. */
 export async function releaseStuckTarget(targetId: string, reason?: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const r = await releaseStep(actor, await targetForAction(targetId), optionalReason.parse(reason));
     return r.ok ? done("Released. The publisher retries it within 5 minutes.") : r;
   } catch (e) {
@@ -804,9 +804,9 @@ const BULK_MAX = 100;
  * skipped and counted, not fatal.
  */
 export async function bulkTargetAction(action: string, targetIds: string[], reason?: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const kind = z.enum(["retry", "cancel", "release"]).parse(action);
     const ids = [...new Set(
       z.array(id).min(1, "Select at least one post.").max(BULK_MAX, `Select at most ${BULK_MAX} at a time.`).parse(targetIds),
@@ -850,9 +850,9 @@ export async function bulkTargetAction(action: string, targetIds: string[], reas
 // ---------------------------------------------------------------------------
 
 export async function adminRevokeApiKey(keyId: string, reason?: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const key = await prisma.apiKey.findUniqueOrThrow({
       where: { id: id.parse(keyId) },
       select: { id: true, name: true, prefix: true, workspaceId: true, revokedAt: true },
@@ -869,9 +869,9 @@ export async function adminRevokeApiKey(keyId: string, reason?: string): Promise
 export async function adminRetestStorage(
   workspaceId: string,
 ): Promise<StorageTestResult | { ok: false; checks: []; error: string }> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return { ok: false, checks: [], error: "Not found." };
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return { ok: false, checks: [], error: "Not found." };
     const cfg = await prisma.storageConfig.findUniqueOrThrow({ where: { workspaceId: id.parse(workspaceId) } });
     const result = await testStorage(settingsFromConfig(cfg));
     // The browser part of the test is for the workspace's own admins.
@@ -890,9 +890,9 @@ export async function adminRetestStorage(
 
 /** Sends a workspace's uploads back to Cue's storage. */
 export async function adminRemoveStorage(workspaceId: string, reason: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const why = requiredReason.parse(reason);
     const cfg = await prisma.storageConfig.findUniqueOrThrow({
       where: { workspaceId: id.parse(workspaceId) },
@@ -911,9 +911,9 @@ export async function adminRemoveStorage(workspaceId: string, reason: string): P
 // ---------------------------------------------------------------------------
 
 export async function setPublishingPaused(paused: boolean, reason?: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const why = paused ? requiredReason.parse(reason) : optionalReason.parse(reason);
     await updatePlatformSettings({ publishingPaused: paused, pausedReason: paused ? why : null, updatedBy: actor });
     await audit({ actor, action: paused ? "platform.pause" : "platform.resume", targetType: "platform", reason: why });
@@ -924,9 +924,9 @@ export async function setPublishingPaused(paused: boolean, reason?: string): Pro
 }
 
 export async function setAnnouncement(text: string, tone: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const message = z.string().trim().min(3, "Write the message first.").max(280).parse(text);
     const t = z.enum(["info", "warning"]).parse(tone);
     await updatePlatformSettings({ announcement: message, announcementTone: t, announcementAt: new Date(), updatedBy: actor });
@@ -938,9 +938,9 @@ export async function setAnnouncement(text: string, tone: string): Promise<Admin
 }
 
 export async function clearAnnouncement(): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     await updatePlatformSettings({ announcement: null, announcementAt: null, updatedBy: actor });
     await audit({ actor, action: "platform.announce_clear", targetType: "platform" });
     return done("Banner removed.");
@@ -950,9 +950,9 @@ export async function clearAnnouncement(): Promise<AdminResult> {
 }
 
 export async function setSiteTheme(key: string): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const theme = z.enum(SITE_THEME_KEYS).parse(key);
     await updatePlatformSettings({ siteTheme: theme, updatedBy: actor });
     await audit({ actor, action: "platform.theme", targetType: "platform", details: { theme } });
@@ -983,9 +983,9 @@ const monthlyPrice = z
  * nothing. New checkouts pay the new price; existing subscriptions keep theirs.
  */
 export async function setPlanPrices(input: { PRO: number; AGENCY: number }): Promise<AdminResult> {
-  const actor = await getPlatformAdminEmail();
-  if (!actor) return NOT_ALLOWED;
   try {
+    const actor = await getPlatformAdminEmail();
+    if (!actor) return NOT_ALLOWED;
     const next = z.object({ PRO: monthlyPrice, AGENCY: monthlyPrice }).parse(input);
     const before = await getPlanPricesFresh();
     const changed = (["PRO", "AGENCY"] as PaidPricingPlan[]).filter((plan) => next[plan] !== before[plan]);

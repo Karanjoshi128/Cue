@@ -4,6 +4,7 @@ import { ensureFreshAccessToken } from "@/lib/tokens";
 import { featureAvailable, hasFeature } from "@/lib/plans";
 import { IG_COMMENT_SCOPE } from "@/lib/automations/config";
 import { listComments, listRecentMedia } from "@/lib/automations/instagram-api";
+import { failureText } from "@/lib/platforms/failure";
 import { aiEnabled, classifyComments } from "@/lib/ai";
 import { classifyComment } from "./classify";
 import { listChannelComments, myChannelId, videoTitles } from "./youtube";
@@ -220,8 +221,7 @@ export async function syncReplyDesk(
     try {
       summary.added += await syncAccount(account);
     } catch (err) {
-      const why = err instanceof Error ? err.message : String(err);
-      summary.errors.push(`${account.displayName}: ${why}`.slice(0, 200));
+      summary.errors.push(`${account.displayName}: ${failureText(err)}`.slice(0, 200));
     }
   }
   if (!opts.workspaceId) {

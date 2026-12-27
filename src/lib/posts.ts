@@ -2,7 +2,7 @@ import { z } from "zod";
 import { hidesYoutubeData, mustApprove, type PostOrigin } from "@/lib/approvals";
 import { Prisma, type Platform, type Post, type User } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { publishPostNow } from "@/lib/publish";
+import { sendDuePost, sendDuePostAfterResponse } from "@/lib/publish";
 import { ApiError } from "@/lib/api";
 import { cleanYoutubeTags, youtubeTagsProblem } from "@/lib/youtube-tags";
 import { limitProblem } from "@/lib/plans";
@@ -347,13 +347,15 @@ function isUniqueViolation(e: unknown): boolean {
  * That matters most for `now`, where a duplicate would publish twice to a live
  * channel.
  *
- * Publishing still goes through the one existing path: `now` calls
- * publishPostNow(), and `schedule` is left for the /api/cron/publish sweep.
+ * Publishing still goes through the one existing path: `now` makes the post
+ * due and sends it, and `schedule` is left for the /api/cron/publish sweep.
+ * With `wait: false` the sending happens after the response, for a screen that
+ * watches the post by itself.
  */
 export async function createPostForUser(
   user: User,
   data: PostData,
-  { idempotencyKey, via = "app" }: { idempotencyKey?: string; via?: PostOrigin } = {},
+  { idempotencyKey, via = "app", wait = true }: { idempotencyKey?: string; via?: PostOrigin; wait?: boolean } = {},
 ): Promise<{ post: Post; created: boolean }> {
   if (idempotencyKey) {
     const existing = await findByIdempotencyKey(
@@ -421,9 +423,13 @@ export async function createPostForUser(
   }
 
   if (data.action === "now" && !held) {
-    await publishPostNow(post.id);
-    // Report where publishing actually landed, not the PUBLISHING it started as.
-    post = await prisma.post.findUniqueOrThrow({ where: { id: post.id } });
+    if (!wait) {
+      await sendDuePostAfterResponse(post.id);
+    } else {
+      await sendDuePost(post.id);
+      // Report where publishing actually landed, not the PUBLISHING it started as.
+      post = await prisma.post.findUniqueOrThrow({ where: { id: post.id } });
+    }
   }
 
   return { post, created: true };

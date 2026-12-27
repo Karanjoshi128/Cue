@@ -7,7 +7,7 @@ Every pull request runs all of these on GitHub ([tests.yml](../.github/workflows
 |---|---|---|
 | `pnpm lint` | Code rules (ESLint) | 20 s |
 | `pnpm typecheck` | Types (TypeScript) | 40 s |
-| `pnpm test` | 25 suites, about 1,170 checks: publishing, approvals, the Queue, billing, automations, the API and connector, request limits, time limits, the mobile API, alerts, response times, the server's log, media clean-up, the help guides, the deploy script, the server's watcher and its backup | 1 min |
+| `pnpm test` | 27 suites, about 1,300 checks: publishing, "Post now", approvals, the Queue, billing, automations, the API and connector, request limits, time limits, the mobile API, alerts, response times, the server's log, media clean-up, the help guides, the deploy script, the server's watcher and its backup | 1 min |
 | `pnpm test:browser` | The production build in Chromium: public pages, signing in, every page of the app and admin panel on a computer and a phone, connecting accounts, writing and publishing a post, a Queue with many posts | 4 min |
 
 ## What you need

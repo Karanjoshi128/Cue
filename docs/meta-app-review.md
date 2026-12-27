@@ -181,7 +181,7 @@ the moment it's in use, so one video serves both.
 | 7 | Click **Compose** in the sidebar. Pick the client, then in **Publish to** tick the Instagram account. Circle **@username** in the list. | "instagram_business_basic: the username identifies the account the post will be published to." | 3 (basic) |
 | 8 | Write a caption, e.g. "Testing Cue for Meta App Review 🚀". Drag in the JPG. Show the **Live preview**: it carries the same username as the connected account. | "The user writes a caption and uploads an image. The live preview shows exactly what will be posted, and to which account (username from instagram_business_basic)." | 3 (publish) |
 | 9 | Point to **Schedule** and **Post now** (don't click Schedule). | Arrows on both: "'Schedule' publishes at a chosen time. 'Post now' publishes immediately. Publishing only happens when the user chooses it." | 4 |
-| 10 | Click **Post now**. The "Publishing…" toast shows and Cue opens the Calendar. Click **Queue** and show the post marked Published. (Use an image, not a Reel: Reels wait for Instagram to finish processing.) | "instagram_business_content_publish: Cue creates a media container with the image and caption, then publishes it to the connected account." | 3 (publish) |
+| 10 | Click **Post now**. The "Publishing…" toast shows, Cue opens the Calendar, and a few seconds later the "Published" message appears by itself: wait for it. Click **Queue** and show the post marked Published. (Use an image, not a Reel: Reels wait for Instagram to finish processing.) | "instagram_business_content_publish: Cue creates a media container with the image and caption, then publishes it to the connected account." | 3 (publish) |
 | 11 | New tab: `instagram.com/<username>`. Refresh. Open the new post so the caption is readable. | "The post is now live on the user's Instagram account, published by Cue through instagram_business_content_publish." | 3 (publish) |
 | 12 | Back in Cue → Clients → the **disconnect** (×) on the account → confirm. Then open `trycue.space/data-deletion`. | "The user can disconnect the account at any time. Cue's data deletion instructions are public at trycue.space/data-deletion." | trust |
 
@@ -216,7 +216,8 @@ Cue is a web app at https://trycue.space. No download or special setup needed.
    Test Instagram Business account: <username> / <password>
 7. The username now appears on the client card (instagram_business_basic).
 8. Click Compose, choose the client, tick the Instagram account under "Publish to",
-   write a caption, upload an image, and click "Post now".
+   write a caption, upload an image, and click "Post now". Wait a few seconds
+   for the "Published" message.
 9. Open https://www.instagram.com/<username> - the post is published there
    (instagram_business_content_publish).
 ```

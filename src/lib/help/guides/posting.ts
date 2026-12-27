@@ -106,7 +106,7 @@ export const writeAPost: HelpGuide = {
         head: ["Button", "What happens"],
         rows: [
           ["**Schedule**", "Publishes at the time you set. You land on the calendar."],
-          ["**Post now**", "Publishes straight away, without waiting."],
+          ["**Post now**", "Sends it straight away. You land on the calendar, and Cue tells you once it's out."],
           ["**Save draft**", "Keeps it in Cue without publishing. You land on the queue."],
         ],
       },
@@ -446,7 +446,7 @@ export const draftScheduleOrPostNow: HelpGuide = {
         rows: [
           ["Draft", "Saved, not scheduled."],
           ["Scheduled", "Waiting for its time."],
-          ["Publishing", "Being sent right now."],
+          ["Publishing", "Being sent right now. If an account fails, Cue tries it again a few minutes later."],
           ["Published", "Live on every account."],
           ["Partial", "Live on some accounts, failed on others."],
           ["Failed", "Didn't go out. Open it in **Queue** to see why and **Retry**."],
@@ -501,6 +501,7 @@ export const changeAPost: HelpGuide = {
       points: [
         "On the **Calendar**, hold `Alt` while you drop a post: a copy is made at the new time, as a draft. Click **Open** in the toast to edit it.",
         "Or click a post on the calendar and choose **Duplicate**. The copy is saved as a draft.",
+        "If the original went out to only some of its accounts, the copy is for the others.",
         "If the original's video has already been deleted (7 days after it went live), the copy is made without it. Add the video again before you schedule the copy.",
       ],
     },

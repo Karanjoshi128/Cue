@@ -187,7 +187,7 @@ Captions are optional for Google but help; add them in Clipchamp.
 | 4 | Hold on the scope list ("Manage your YouTube videos" / upload), then **Continue / Allow**. | "Cue requests youtube.upload to upload videos the user schedules." |
 | 5 | Back on Clients: the green toast and the channel listed on the card. | "The channel is connected. Its Google account name labels it (openid, email, profile)." |
 | 6 | **Compose** → pick the client → tick the YouTube channel → attach the video → fill **Video title**, description, **Visibility: Unlisted**, category, tags. | "The user writes the video's details." |
-| 7 | Click **Post now** → Queue shows it Published. | "youtube.upload: Cue uploads the video with those details." |
+| 7 | Click **Post now**, wait for the "Published" message (a video takes a minute or so) → Queue shows it Published. | "youtube.upload: Cue uploads the video with those details." |
 | 8 | Open the video link (or YouTube Studio → Content) and show it with the same title. | "The video is now on the user's channel." |
 | 9 | Clients → disconnect the channel → confirm; then open `trycue.space/data-deletion`. | "The user can disconnect at any time; tokens are deleted." |
 

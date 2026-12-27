@@ -73,7 +73,7 @@ export default async function QueuePage({
       error: t.error,
       permalink: t.permalink,
       enhancementError: t.enhancementError,
-      thumbnailPending: t.platform === "YOUTUBE" && t.status === "PUBLISHED" && !t.enhancedAt && p.media.some((m) => m.role === "COVER"),
+      thumbnailPending: t.platform === "YOUTUBE" && !t.enhancedAt && p.media.some((m) => m.role === "COVER"),
     })),
     comments: p.comments.map((c) => ({
       id: c.id,

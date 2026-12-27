@@ -75,6 +75,7 @@ async function main() {
   const failedMail = sent.find((m) => /didn't go out/.test(m.subject));
   check("one failed-post email, to opted-in admins only", failedMail?.to.join() === "admin@example.com", sent);
   check("it names the post and the reason", /Launch day!/.test(failedMail?.text ?? "") && /timed out/.test(failedMail?.text ?? ""));
+  check("its button opens the Queue with everything, because a post that is partly out isn't under Failed", /\/queue(?!\?)/.test(failedMail?.text ?? ""), failedMail?.text);
   check("a post with retries left isn't reported", !/Still trying/.test(failedMail?.text ?? ""));
   const expMail = sent.find((m) => /reconnecting/.test(m.subject));
   check("expiring account without a refresh token is reported", /@acme/.test(expMail?.text ?? ""), expMail);

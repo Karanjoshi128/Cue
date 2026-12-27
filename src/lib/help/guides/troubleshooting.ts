@@ -23,7 +23,7 @@ export const whyDidMyPostFail: HelpGuide = {
           text: "The reason is shown at the top of the post's card, for each account that failed.",
           shot: {"id": "queue-failed", "path": "/queue?status=FAILED", "alt": "A failed post in the queue with the reason shown and a Retry button.", "crop": {"css": "li.bg-card:has-text('roast lighter')"}, "highlight": [{"role": "button", "name": "Retry"}]},
         },
-        { text: "Fix the cause using the table below, then click **Retry**." },
+        { text: "Fix the cause using the table below, then click **Retry**. The post moves to the **Publishing** tab until Cue knows how it went." },
       ],
       tips: [
         "**Retry** only resends to the accounts that failed. Accounts that already published aren't posted to twice.",

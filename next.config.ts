@@ -35,7 +35,8 @@ const nextConfig: NextConfig = {
     agentUpgrade: "security",
     // How long a page loaded ahead of a click (the sidebar does this on hover)
     // can be shown as is. The default, 5 minutes, would show a queue that old;
-    // 30 seconds keeps statuses current. A change made in Cue clears it anyway.
+    // 30 seconds keeps statuses current. A change made in Cue clears it anyway,
+    // and a list asks at once about posts that were going out (post-watch.ts).
     staleTimes: { static: 30 },
   },
   images: {

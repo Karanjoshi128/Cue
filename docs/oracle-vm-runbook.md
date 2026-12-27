@@ -155,8 +155,10 @@ What `cue-deploy deploy` does:
 3. Runs `pnpm install --frozen-lockfile`, then `pnpm build`.
 4. Starts it on the spare port (3000/3001), and waits for `/api/health` to return 200
    (the app is up and the database answers).
-5. Points Caddy at the new port (a graceful reload, so no requests drop). Then it
-   stops the old process with a 30 s grace period, so `after()` work finishes.
+5. Points Caddy at the new port (a graceful reload, so no requests drop). The old
+   process stays until no post is being sent to a platform, 8 minutes at most. (One
+   that is cut off is sent again about 20 minutes later, so it can be there twice.)
+   Then it is stopped, with a 30 s grace period for other work that runs after a response.
 6. Keeps this release and the two before it that were live, and deletes the others.
 
 If any step fails, the live release keeps serving and the workflow turns red.
@@ -191,16 +193,23 @@ production database:
   `ssh -L 15432:127.0.0.1:5432 -i ~/.ssh/ssh-key-2026-11-18.key ubuntu@130.210.64.74`
 
 **Rollback**: Actions → deploy-vm → Run workflow → `rollback`, or `sudo cue-deploy rollback`
-on the VM. It restarts the newest previous release (already built) and switches to it in seconds.
+on the VM. It restarts the newest previous release (already built) and switches to it in seconds:
+the line `traffic now on`. The bad copy then finishes the posts it is sending, so the command itself
+can take 9 minutes; let it end, or start another rollback if the older release is bad too.
 It only picks a release that was live before, was never rolled back, and was built for the current
 environment. After the stage 2 switch, older releases still point at Supabase, so for those it says
 to deploy an older commit instead.
 A rollback doesn't wait for tests. If the bad commit's run is still testing or waiting, cancel that run
 in Actions first, or it goes live afterwards. If its deploy has started, just start the rollback: it
-waits for the deploy to finish, then undoes it.
+waits for the deploy to finish, then undoes it. A deploy or rollback that only waits for posts (step 5) stops
+waiting at once, and may cut one off. Look at Admin → Posts → Stuck 10 minutes later. If a post there
+is on the platform already, **Release** it, then **Cancel** it under Overdue right away: the publisher
+runs every 5 minutes and would send it a second time.
 
 **Deploying without the tests** (GitHub is down, or a test itself is broken and a fix can't wait):
-`sudo cue-deploy deploy <sha>` on the VM. The commit has to be on `main`.
+`sudo cue-deploy deploy <sha>` on the VM. The commit has to be on `main`. Keep the terminal open until
+the line `starting on`: closing it during the build ends the deploy, and the live site stays as it was.
+After that line it finishes by itself.
 
 **Status**: `sudo cue-deploy status` (live release, commit, pm2 list).
 

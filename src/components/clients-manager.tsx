@@ -545,7 +545,7 @@ export function ClientsManager({
                                     title: `Disconnect ${a.displayName}?`,
                                     body: "Cue will no longer be able to publish to this account until it's reconnected.",
                                     action: "Disconnect",
-                                    run: () => disconnectAccount(a.id),
+                                    run: async () => unwrap(await disconnectAccount(a.id)),
                                   })
                                 }
                               >

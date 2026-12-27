@@ -36,7 +36,7 @@ export type ApprovalMode = "direct" | "approve";
 /** A post can be edited, approved or sent back only before it starts going out. */
 const EDITABLE = ["DRAFT", "SCHEDULED"] as const;
 /** None of it has gone out or is going out. A post stays SCHEDULED until a run is done with all its accounts. */
-const NOT_STARTED = { none: { status: { in: ["PROCESSING", "PUBLISHED"] } } } satisfies Prisma.PostTargetListRelationFilter;
+export const NOT_STARTED = { none: { status: { in: ["PROCESSING", "PUBLISHED"] } } } satisfies Prisma.PostTargetListRelationFilter;
 
 export const APPROVAL_LINK_DAYS = 7;
 const CODE_MINUTES = 10;
@@ -170,6 +170,35 @@ export async function resetApprovalIfChanged(postId: string): Promise<boolean> {
     data: { approval: "PENDING", approvedHash: null, approvedAt: null, approvedBy: null },
   });
   return true;
+}
+
+/**
+ * Removes an account, if `where` holds at that moment. Posts that were approved
+ * with it stay approved: for the other accounts nothing has changed. False if
+ * the account is still there.
+ */
+export async function removeAccount(accountId: string, where: Prisma.SocialAccountWhereInput): Promise<boolean> {
+  return prisma.$transaction(
+    async (tx) => {
+      // Posts are locked before their accounts, as everywhere, so nobody waits for each other.
+      await tx.$queryRaw`
+        SELECT 1 FROM "Post" WHERE "status" <> 'PUBLISHED' AND "id" IN (SELECT "postId" FROM "PostTarget" WHERE "accountId" = ${accountId})
+        ORDER BY "id" FOR UPDATE`;
+      const approved = await tx.post.findMany({
+        where: { status: { not: "PUBLISHED" }, approvedHash: { not: null }, targets: { some: { accountId } } },
+        select: { ...hashSelect, id: true, approvedHash: true },
+      });
+      const { count } = await tx.socialAccount.deleteMany({ where: { ...where, id: accountId } });
+      if (count === 0) return false;
+      for (const post of approved) {
+        if (post.approvedHash !== hashPostContent(post)) continue; // changed since: it has to be approved again
+        const rest = { ...post, targets: post.targets.filter((t) => t.accountId !== accountId) };
+        await tx.post.update({ where: { id: post.id }, data: { approvedHash: hashPostContent(rest) } });
+      }
+      return true;
+    },
+    { timeout: 20_000 },
+  );
 }
 
 /**

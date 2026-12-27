@@ -53,9 +53,15 @@ export interface CalendarPost {
   }[];
 }
 
-/** Toast note when a duplicate couldn't take its video with it. */
-export const VIDEO_GONE_FROM_COPY =
-  "The video wasn't copied: it was deleted from storage 7 days after the post went live. Add it again before scheduling.";
+/** What the toast says about a copy that isn't like the original, if it isn't. */
+export function copyNote({ videoRemoved, forTheRest }: { videoRemoved: boolean; forTheRest: boolean }): string | undefined {
+  const notes = [
+    forTheRest && "It's for the accounts that didn't get the post.",
+    videoRemoved &&
+      "The video wasn't copied: it was deleted from storage 7 days after the post went live. Add it again before scheduling.",
+  ];
+  return notes.filter(Boolean).join(" ") || undefined;
+}
 
 export interface ClientOption {
   id: string;
@@ -75,8 +81,9 @@ export function isEditable(p: Pick<CalendarPost, "status">): boolean {
   return p.status === "DRAFT" || p.status === "SCHEDULED";
 }
 
-export function needsApproval(p: Pick<CalendarPost, "approval">): boolean {
-  return p.approval === "PENDING" || p.approval === "CHANGES_REQUESTED";
+/** One that is partly out isn't asked for: nobody can approve that any more. */
+export function needsApproval(p: Pick<CalendarPost, "status" | "approval">): boolean {
+  return isEditable(p) && p.approval !== "APPROVED";
 }
 
 // ---------------------------------------------------------------------------

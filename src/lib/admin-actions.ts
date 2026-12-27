@@ -35,8 +35,7 @@ import { getPlanPricesFresh, PLAN_PRICES_TAG } from "@/lib/plan-prices";
 import { formatRupees, MAX_MONTHLY_PRICE, PRICING, STANDARD_PRICES, type PaidPricingPlan } from "@/lib/pricing";
 import { checkoutPlanId, paymentsConfigured } from "@/lib/razorpay";
 import { holdExemptedPosts } from "@/lib/approvals";
-import { MAX_ATTEMPTS, rollUpPostStatus, staleProcessingWhere } from "@/lib/publish";
-import { STUCK_AFTER_MS } from "@/lib/admin-data";
+import { MAX_ATTEMPTS, rollUpPostStatus, staleProcessingWhere, STUCK_AFTER_MS } from "@/lib/publish";
 import { settingsFromConfig } from "@/lib/storage";
 import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 import { DELETE_AFTER_DAYS, hasPlatformAdminMember, purgeWorkspace, SCHEDULED_REASON } from "@/lib/workspace-deletion";
@@ -696,7 +695,7 @@ const TARGET_SELECT = {
   status: true,
   platform: true,
   postId: true,
-  post: { select: { approval: true, client: { select: { workspaceId: true } } } },
+  post: { select: { status: true, approval: true, client: { select: { workspaceId: true } } } },
 } satisfies Prisma.PostTargetSelect;
 type ActionTarget = Prisma.PostTargetGetPayload<{ select: typeof TARGET_SELECT }>;
 type Step = { ok: true } | { ok: false; error: string };
@@ -711,7 +710,14 @@ async function targetForAction(targetId: string) {
 
 async function retryStep(actor: string, t: ActionTarget, why?: string, bulk?: boolean): Promise<Step> {
   if (t.status !== "FAILED") return { ok: false, error: "Only failed posts can be retried." };
-  if (t.post.approval !== "APPROVED") return { ok: false, error: "This post is waiting for approval in its workspace." };
+  if (t.post.approval !== "APPROVED") {
+    return {
+      ok: false,
+      error: t.post.status === "PARTIAL"
+        ? "This post isn't approved any more, and part of it is out. The workspace can duplicate it in the calendar for the other accounts."
+        : "This post is waiting for approval in its workspace.",
+    };
+  }
   const gone = await removedVideoProblem(t.postId);
   if (gone) return { ok: false, error: gone };
   // Conditional on status, so two admins retrying at once don't both count.
@@ -750,7 +756,8 @@ async function releaseStep(actor: string, t: ActionTarget, why?: string, bulk?: 
   // Releasing one a live run still holds would publish it twice.
   const res = await prisma.postTarget.updateMany({
     where: { id: t.id, ...staleProcessingWhere(new Date(), STUCK_AFTER_MS) },
-    data: { status: "SCHEDULED", error: "Released by Cue support after a publish attempt stalled." },
+    // With new tries: after its last one the publisher would never look at it again.
+    data: { status: "SCHEDULED", attempts: 0, error: "Released by Cue support after a publish attempt stalled." },
   });
   if (res.count === 0) {
     return { ok: false, error: "A publisher run picked it up under 10 minutes ago and may still be uploading. Try again later." };
@@ -790,8 +797,12 @@ export async function releaseStuckTarget(targetId: string, reason?: string): Pro
   try {
     const actor = await getPlatformAdminEmail();
     if (!actor) return NOT_ALLOWED;
-    const r = await releaseStep(actor, await targetForAction(targetId), optionalReason.parse(reason));
-    return r.ok ? done("Released. The publisher retries it within 5 minutes.") : r;
+    const t = await targetForAction(targetId);
+    const r = await releaseStep(actor, t, optionalReason.parse(reason));
+    if (!r.ok) return r;
+    return done(t.post.approval === "APPROVED"
+      ? "Released. The publisher retries it within 5 minutes."
+      : "Released. The publisher doesn't send it, because the post isn't approved any more.");
   } catch (e) {
     return fail(e);
   }
@@ -838,7 +849,9 @@ export async function bulkTargetAction(action: string, targetIds: string[], reas
     if (doneCount === 0) {
       return { ok: false, error: `None of the ${ids.length} could be ${verb.toLowerCase()}. ${topReason}`.trim() };
     }
-    const after = kind === "cancel" ? "" : " The publisher picks them up within 5 minutes.";
+    // Only "release" gets as far with a post that isn't approved any more.
+    const unapproved = kind === "release" && rows.some((t) => t.post.approval !== "APPROVED");
+    const after = kind === "cancel" ? "" : ` The publisher picks them up within 5 minutes${unapproved ? ", except what isn't approved any more" : ""}.`;
     const skipNote = skippedTotal ? ` ${skippedTotal} skipped: ${topReason}` : "";
     return done(`${verb} ${doneCount} of ${ids.length}.${skipNote}${after}`);
   } catch (e) {

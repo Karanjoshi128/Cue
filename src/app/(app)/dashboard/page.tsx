@@ -142,7 +142,8 @@ export default async function DashboardPage() {
       label: "Faults",
       caption: failed ? "Need a retry" : "Nothing failed",
       value: failed,
-      href: "/queue?status=FAILED",
+      // All tabs: a post that is partly out isn't under Failed. What failed comes first there.
+      href: "/queue",
       tone: "bg-fault",
     },
     {
@@ -159,7 +160,7 @@ export default async function DashboardPage() {
       label: "Failed to publish",
       hint: "Open the queue and retry",
       value: failed,
-      href: "/queue?status=FAILED",
+      href: "/queue",
       icon: AlertTriangle,
       tone: "text-fault-ink bg-fault/12",
     },
@@ -204,7 +205,8 @@ export default async function DashboardPage() {
       href: "/clients",
     },
     {
-      done: scheduled + published + drafts > 0,
+      // The first one may be on its way right now, which none of the three counts.
+      done: scheduled + published + drafts + horizon.length > 0,
       label: "Write and schedule a post",
       href: "/composer",
     },

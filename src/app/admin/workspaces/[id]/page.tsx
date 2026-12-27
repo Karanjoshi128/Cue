@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { format } from "date-fns";
 import { getWorkspaceDetail } from "@/lib/admin-data";
+import { needsApproval } from "@/lib/calendar-shared";
 import { FRESH_SIGN_IN_MINUTES, signedInRecently } from "@/lib/admin-guard";
 import { DELETE_AFTER_DAYS } from "@/lib/workspace-deletion";
 import {
@@ -442,7 +443,7 @@ export default async function AdminWorkspacePage({ params }: { params: Promise<{
                   <StatusBadge status={p.status} />
                   <span className="text-muted-foreground text-xs">
                     {p.client.name} · {p.scheduledAt ? <>due <When date={p.scheduledAt} pattern="d MMM, HH:mm" /></> : "no date"}
-                    {p.approval !== "APPROVED" && ` · ${p.approval === "PENDING" ? "awaiting approval" : "changes requested"}`}
+                    {needsApproval(p) && ` · ${p.approval === "PENDING" ? "awaiting approval" : "changes requested"}`}
                   </span>
                 </div>
                 <p className="mt-1.5 text-sm">{truncate(p.title || p.body, 140)}</p>

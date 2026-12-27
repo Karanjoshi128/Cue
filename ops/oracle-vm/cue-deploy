@@ -10,16 +10,18 @@
 # Releases live in /srv/cue/releases/<utc-time>-<sha7>. The live one runs under
 # pm2 (user cue) on 127.0.0.1:3000 or :3001; a new release starts on the other
 # port, must pass a health check, then Caddy is pointed at it (graceful
-# reload) and the old one is stopped with a 30 s grace period for after() work.
+# reload). The old one is stopped once it has sent the posts it was sending, with
+# a 30 s grace period for anything else that runs after a response.
 # A failed build or health check leaves the live site untouched.
 #
 # A release gets a WENT_LIVE file when traffic is switched to it, and loses it
 # when it is rolled back. Only releases that have one are kept or rolled back to.
 # scripts/test/deploy-script.sh tests all of this.
 set -euo pipefail
-# GitHub may hang up (a cancelled run). Finish anyway: stopping halfway could
-# leave two copies of Cue running, or bring back the old one after a reboot.
-trap '' PIPE
+# GitHub may hang up (a cancelled run), or a terminal is closed. Finish anyway:
+# stopping halfway leaves two copies of Cue running. Only a build by hand ends with
+# its terminal, as it does with Ctrl+C: nothing has changed yet at that point.
+trap '' PIPE HUP
 
 REPO_URL=https://github.com/Karanjoshi128/Cue.git
 BASE=/srv/cue
@@ -27,13 +29,18 @@ GIT_DIR=$BASE/repo.git
 RELEASES=$BASE/releases
 SHARED=$BASE/shared
 UPSTREAM=/etc/caddy/cue-upstream.caddy
+HURRY=/run/cue-deploy.hurry # and a number: one file for each rollback that waits for its turn
+LOOK_SECONDS=10
 KEEP=3
 export PM2_HOME=$BASE/.pm2
 export PATH=/usr/bin:/usr/local/bin:$PATH
 
 log() { echo "[cue-deploy $(date -u +%H:%M:%S)] $*" 2>/dev/null || true; }
-as_cue() { runuser -u cue -- env HOME=$BASE PM2_HOME="$PM2_HOME" PATH="$PATH" "$@"; }
-pm2c() { as_cue pm2 "$@"; }
+AS_CUE=(runuser -u cue -- env HOME=$BASE PM2_HOME="$PM2_HOME" PATH="$PATH")
+as_cue() { "${AS_CUE[@]}" "$@"; }
+# In a session of its own, out of reach of the terminal: Node forgets that this
+# script ignores a closed one, and pm2 would stop halfway.
+pm2c() { setsid -w "${AS_CUE[@]}" pm2 "$@"; }
 live_port() { grep -o '127.0.0.1:[0-9]*' "$UPSTREAM" | cut -d: -f2; }
 other_port() { [ "$1" = 3000 ] && echo 3001 || echo 3000; }
 live_release() { readlink -f "$BASE/current" 2>/dev/null || true; }
@@ -65,15 +72,60 @@ start_on() { # $1 = release dir, $2 = port
     -- start -p "$2" -H 127.0.0.1 >/dev/null
 }
 
-switch_to() { # $1 = release dir, $2 = port it runs on
-  local old_port; old_port=$(live_port)
+# The posts that the old copy may be sending to a platform right now. One from
+# before it went live was begun by a copy that is gone, and one that Cue left
+# behind 20 minutes ago isn't sent any more. In UTC, as in the database.
+going_out() { # $1 = when the old copy went live; nothing if the database doesn't say
+  timeout "$LOOK_SECONDS" runuser -u postgres -- psql -d cue -Atqc "select count(*) from \"PostTarget\"
+    where status = 'PROCESSING' and \"claimedAt\" >= greatest('$1', (now() at time zone 'utc') - interval '20 minutes')" 2>/dev/null || true
+}
+
+# "Post now" and the publisher send a post after their answer, and a video takes
+# minutes. If Cue is stopped halfway, nobody knows whether the post arrived: 20
+# minutes later it is sent again, so it can be there twice, or marked as failed
+# if that was its last try. Two looks in a row have to find nothing: between two
+# accounts of one post there is a moment without any.
+wait_for_posts() { # $1 = when the old copy went live. 8 minutes at most, longer than one post takes; 5 seconds at least
+  local i n quiet=0
+  for i in $(seq 1 96); do
+    # The version that just went live is a bad one, and every second counts.
+    # (Older than 31 minutes, the file is from a rollback that was killed.)
+    if [ -n "$(find "$HURRY".* -mmin -31 2>/dev/null)" ]; then
+      log "a rollback is waiting: stopping the old copy now, also in the middle of a post"; return
+    fi
+    n=$(going_out "$1")
+    if [ "${n:-0}" = 0 ]; then quiet=$((quiet + 1)); else quiet=0; fi
+    if [ "$quiet" = 2 ]; then return; fi
+    if [ "$quiet" = 0 ] && [ $((i % 12)) = 1 ]; then log "the old copy stays until $n account(s) have their post"; fi
+    sleep 5
+  done
+  log "still sending after 8 minutes, stopping the old copy anyway"
+}
+
+switch_to() { # $1 = release dir, $2 = port it runs on, $3 = "back" for a rollback
+  local old old_port since
+  old=$(live_release); old_port=$(live_port)
+  since=$(date -u -r "$UPSTREAM" '+%F %T') # written when the old copy went live, just before its first request
+  cp -p "$UPSTREAM" "$UPSTREAM.before"
   echo "reverse_proxy 127.0.0.1:$2" > "$UPSTREAM"
-  systemctl reload caddy
+  if ! systemctl reload caddy; then
+    # A mistake in the Caddyfile, for example. Caddy goes on with the old copy, so
+    # its file has to name that one: the next deploy stops the other.
+    mv "$UPSTREAM.before" "$UPSTREAM"
+    systemctl reload caddy || true # should it have switched after all
+    pm2c delete "cue-$2" >/dev/null 2>&1 || true
+    log "Caddy couldn't reload; live site untouched"; exit 1
+  fi
+  rm "$UPSTREAM.before"
   ln -sfn "$1" "$BASE/current"
   as_cue touch "$1/WENT_LIVE"
+  # So that no later rollback comes back to it. Before the wait: someone may stop this script there.
+  if [ "${3:-}" = back ]; then rm -f "$old/WENT_LIVE"; fi
   log "traffic now on :$2 ($(basename "$1"))"
   if [ "$old_port" != "$2" ]; then
-    sleep 5 # let requests in flight on the old one finish
+    # After a reboot now, Caddy needs the new one. (The save below is the next try.)
+    pm2c save --force >/dev/null || log "pm2 couldn't save its list"
+    wait_for_posts "$since"
     pm2c stop "cue-$old_port" >/dev/null 2>&1 || true
     pm2c delete "cue-$old_port" >/dev/null 2>&1 || true
   fi
@@ -146,8 +198,8 @@ rollback() {
   log "rolling back to $(basename "$prev") on :$port"
   start_on "$prev" "$port"
   health "$port" || { pm2c delete "cue-$port" >/dev/null 2>&1 || true; log "rollback FAILED its health check; nothing changed"; exit 1; }
-  switch_to "$prev" "$port"
-  rm -f "$live/WENT_LIVE" # so that no later rollback comes back to it
+  switch_to "$prev" "$port" back
+  log "rolled back"
 }
 
 status() {
@@ -171,11 +223,18 @@ if [ "$cmd" = ssh ]; then
   esac
   cmd=$1
 fi
-exec 9>/run/cue-deploy.lock
-flock -w 1800 9 || { echo "another deploy is still running" >&2; exit 1; }
 case "$cmd" in
-  deploy) deploy "${2:-}" "${3:-}" ;;
-  rollback) rollback ;;
-  status) status ;;
+  deploy | rollback) ;;
+  status) status; exit ;;
   *) echo "usage: cue-deploy deploy <sha> | rollback | status" >&2; exit 2 ;;
 esac
+exec 9>/run/cue-deploy.lock
+if [ "$cmd" = rollback ]; then
+  trap 'rm -f "$HURRY.$$"' EXIT # also when it's stopped, or never gets its turn
+  touch "$HURRY.$$"
+fi
+if ! flock -n 9; then
+  log "another deploy or rollback is running: waiting for it, 30 minutes at most"
+  flock -w 1800 9 || { echo "another deploy is still running" >&2; exit 1; }
+fi
+if [ "$cmd" = rollback ]; then rm -f "$HURRY.$$"; rollback; else deploy "${2:-}" "${3:-}"; fi

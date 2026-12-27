@@ -12,6 +12,9 @@ export const POST_FILTERS = [
 
 export type PostFilter = (typeof POST_FILTERS)[number];
 
+/** The most posts `/api/posts/status` answers about at once. */
+export const STATUS_IDS_MAX = 50;
+
 /** Published posts per page of the Queue, and the most "Show more" goes to. */
 export const PUBLISHED_PAGE = 50;
 export const PUBLISHED_MAX = 500;

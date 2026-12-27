@@ -93,7 +93,7 @@ async function buildApp() {
   if (result.code !== 0) fail(`The production build failed:\n${result.output.split("\n").slice(-60).join("\n")}`);
 }
 async function seed() {
-  for (const file of ["help-demo-seed.ts", "engage-demo-seed.ts"]) {
+  for (const file of ["help-demo-seed.ts", "engage-demo-seed.ts", "test/queue-seed.ts"]) {
     const result = await runScript(file, { env: { ...env, NODE_ENV: "test" } });
     if (result.code !== 0) fail(`${file} failed:\n${result.output}`);
   }

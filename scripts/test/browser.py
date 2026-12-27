@@ -27,6 +27,7 @@ OUT = Path(os.environ["CUE_TEST_OUT"])
 
 OWNER = "maya@northwind.example"  # also a platform admin, see run-browser-tests.mjs
 MANAGER = "sam@northwind.example"
+BAKER = "theo@lakeside.example"  # 120 published posts, a draft and a failed one, see queue-seed.ts
 SESSION_COOKIE = "sb-localhost-auth-token"
 SCREENS = {"computer": {"width": 1440, "height": 900}, "phone": {"width": 390, "height": 844}}
 # More at once is slower: every page is drawn by the processor.
@@ -562,6 +563,205 @@ async def a_refused_post_says_why(browser, states):
         v.assert_no_problems()
 
 
+# --------------------------------------------- a Queue with more than it loads
+
+async def hold(page, pattern, method):
+    """Keeps the page's requests waiting until the event it returns is set."""
+    released = asyncio.Event()
+
+    async def wait(route):
+        if route.request.method == method:
+            await released.wait()
+        await route.continue_()
+
+    await page.route(pattern, wait)
+    return released
+
+
+def tab(page, name):
+    return page.get_by_role("tab", name=name)
+
+
+async def more_published_posts(browser, states):
+    def showing(page, words):
+        return page.get_by_text(f"Showing {words} published posts")
+
+    async with Visitor(browser, states[BAKER]) as v:
+        page = v.page
+        assert "122 posts" in (await v.open("/queue")).lower()
+        await expect(tab(page, "Published")).to_have_text("Published120")
+        await tab(page, "Published").click()
+        await expect(showing(page, "50 of 120")).to_be_visible()
+        more = page.get_by_role("button", name="Show more")
+        await more.scroll_into_view_if_needed()
+        last = row_with(page, "Bread of the day 50")
+        before = await last.bounding_box()
+        await more.press("Enter")
+        await expect(showing(page, "100 of 120")).to_be_visible()
+        await expect(more).to_be_focused()
+        after = await last.bounding_box()
+        assert abs(after["y"] - before["y"]) < 5, f"Show more moved the page: {before} to {after}"
+        await expect(tab(page, "Published")).to_have_attribute("aria-selected", "true")
+
+        # Deleting one moves the numbers before the server has answered, and the list stays as long.
+        answer = await hold(page, "**/queue?*", "POST")
+        await row_with(page, "Bread of the day 60").get_by_role("button", name="Delete post").click()
+        await page.get_by_role("dialog").get_by_role("button", name="Delete post").click()
+        await expect(tab(page, "Published")).to_have_text("Published119")
+        await expect(showing(page, "99 of 119")).to_be_visible()
+        await expect(more).to_be_disabled()  # going to another page would drop the answer
+        answer.set()
+        await expect(showing(page, "100 of 119")).to_be_visible()
+        await expect(tab(page, "All")).to_have_text("All121")
+        await more.click()
+        await expect(page.get_by_role("status").get_by_text("Showing all 119 published posts")).to_be_visible()
+        await expect(more).to_have_count(0)
+        v.assert_no_problems()
+
+    async with Visitor(browser, states[BAKER]) as v:
+        page = v.page
+        await v.go("/queue?status=FAILED")
+        await expect(tab(page, "Failed")).to_have_attribute("aria-selected", "true")
+        await tab(page, "Published").click()
+        await page.get_by_role("button", name="Show more").click()
+        await expect(showing(page, "100 of 119")).to_be_visible()
+        await expect(tab(page, "Published")).to_have_attribute("aria-selected", "true")
+        await tab(page, "Failed").click()
+        await expect(page.get_by_text("Showing ")).to_have_count(0)
+        answer = await hold(page, "**/queue?*", "POST")
+        await row_with(page, "Burnt bread").get_by_role("button", name="Retry").click()
+        await expect(tab(page, "Publishing")).to_have_text("Publishing1")
+        await expect(tab(page, "Failed")).to_have_text("Failed0")
+        answer.set()
+        await expect(tab(page, "Published")).to_have_text("Published120")
+        v.assert_no_problems()
+
+
+async def an_old_post_is_found(browser, states):
+    tart = "The first marmalade tart"
+    async with Visitor(browser, states[BAKER]) as v:
+        page = v.page
+        await v.open("/queue?status=draft&status=failed&published=lots&q=%00")
+        box = page.get_by_label("Search posts or clients")
+        await expect(page.get_by_text(tart)).to_have_count(0)
+        answer = await hold(page, "**/queue?*q=marm*", "GET")
+        await box.fill("marmalade")
+        await expect(page.get_by_text("Searching older posts…")).to_be_visible()
+        await expect(page.get_by_text("No match for")).to_have_count(0)
+        answer.set()
+        await expect(row_with(page, tart)).to_be_visible()
+        await expect(page.get_by_text("Searching older posts…")).to_have_count(0)
+        await expect(box).to_be_focused()
+        await box.fill("no such bread")
+        await expect(page.get_by_text("No match for")).to_be_visible()
+        await box.fill("bread of the day")
+        await expect(page.get_by_text("Showing 50 of 11")).to_be_visible()
+        await page.get_by_role("button", name="Show more").click()
+        await expect(page.get_by_text("Showing 100 of 11")).to_be_visible()
+
+        # While an action runs the search waits, or the page would forget what the action did.
+        await box.fill("still a draft")
+        await page.wait_for_url("**q=still**")
+        answer = await hold(page, "**/queue?*", "POST")
+        await row_with(page, "Rye bread").get_by_role("button", name="Send for approval").click()
+        asked = []
+        page.on("request", lambda r: "marmalade" in r.url and asked.append(r.url))
+        await box.fill("marmalade")
+        await expect(page.get_by_text("Older posts are searched when the last change is done.")).to_be_visible()
+        await page.wait_for_timeout(1000)
+        assert not asked, "the search didn't wait for the action"
+        answer.set()
+        await expect(row_with(page, tart)).to_be_visible()
+        await box.fill("rye")
+        await expect(row_with(page, "Rye bread").get_by_text("In review")).to_be_visible()
+
+        await page.wait_for_url("**q=rye**")
+        await box.fill("marmalade")
+        await page.wait_for_url("**q=marmalade**")
+        await page.reload()
+        await expect(box).to_have_value("marmalade")
+        await expect(row_with(page, tart)).to_be_visible()
+        v.assert_no_problems()
+
+
+async def the_list_stays_where_it_is(browser, states):
+    async def note_on_the_last(page):
+        """Leaves a note on the last post shown, takes it away again, and checks that the list didn't move."""
+        row = page.get_by_role("listitem").filter(has=page.get_by_role("button", name="Delete post")).last
+        await row.get_by_role("button", name="Toggle comments").click()
+        note = row.get_by_label("Add a note")
+        await note.fill("Browser check: a note")
+        await note.scroll_into_view_if_needed()
+        before = await row.bounding_box()
+        assert await page.evaluate("() => document.querySelector('#app-panel').scrollTop") > 100, "there was nothing to scroll"
+        await note.press("Enter")
+        saved = row.get_by_role("button", name="Delete comment")
+        await expect(saved).to_be_visible()
+        after = await row.bounding_box()
+        assert abs(after["y"] - before["y"]) < 5, f"the note moved the page: {before} to {after}"
+        await saved.click()
+        await expect(row.get_by_text("Browser check: a note")).to_have_count(0)
+
+    # Everything is loaded: the list finds them itself.
+    async with Visitor(browser, states[MANAGER]) as v:
+        await v.go("/queue")
+        asked = []
+        v.page.on("request", lambda r: "/queue" in r.url and r.method == "GET" and asked.append(r.url))
+        await v.page.get_by_label("Search posts or clients").fill("kiln")
+        await expect(row_with(v.page, "Sunmeadow Organics")).to_have_count(0)
+        await v.page.wait_for_timeout(1000)
+        await note_on_the_last(v.page)
+        assert not asked, f"it asked for {asked}"
+        v.assert_no_problems()
+
+    # The server was asked.
+    async with Visitor(browser, states[BAKER]) as v:
+        await v.go("/queue")
+        await v.page.get_by_label("Search posts or clients").fill("bread of the day 1")
+        await v.page.wait_for_url("**q=bread**")
+        await note_on_the_last(v.page)
+        v.assert_no_problems()
+
+
+async def a_search_waits_for_the_connection(browser, states):
+    async with Visitor(browser, states[BAKER]) as v:
+        page = v.page
+        await v.go("/queue")
+        row = row_with(page, "Rye bread")
+        await row.get_by_role("button", name="Toggle comments").click()
+        note = row.get_by_label("Add a note")
+        await note.fill("Half a no")
+        await v.context.set_offline(True)
+        box = page.get_by_label("Search posts or clients")
+        await box.fill("marmalade")
+        await expect(page.get_by_text("You're offline. Older posts are searched once you're connected again.")).to_be_visible()
+        await page.wait_for_timeout(1000)
+        await box.fill("")
+        await expect(page.get_by_text(re.compile(r"^Showing 50 of \d+ published posts\. You're offline\.$"))).to_be_visible()
+        await expect(page.get_by_role("button", name="Show more")).to_be_disabled()
+        await box.fill("marmalade")
+        await v.context.set_offline(False)
+        v.problems.clear()  # what the browser couldn't load meanwhile
+        await expect(row_with(page, "The first marmalade tart")).to_be_visible()
+        await box.fill("")
+        await expect(note).to_have_value("Half a no")
+        v.assert_no_problems()
+
+
+async def an_admin_looks_in(browser, states):
+    async with Visitor(browser, states[OWNER]) as v:
+        page = v.page
+        await v.go("/admin/workspaces/queue-demo")
+        await page.get_by_role("button", name="View as admin").click()
+        await page.get_by_role("dialog").get_by_role("button", name="Open read-only view").click()
+        await page.wait_for_url("**/dashboard")
+        await v.go("/queue")
+        await expect(page.get_by_text("as its admin, read-only.")).to_be_visible()
+        await page.get_by_role("button", name="Show more").click()
+        await expect(page.get_by_text("Showing 100 of ")).to_be_visible()
+        v.assert_no_problems()
+
+
 def all_checks():
     for path in PUBLIC_PAGES:
         yield f"public {path}", public_page(path)
@@ -581,6 +781,11 @@ def all_checks():
     yield "compose: draft, schedule, delete", drafts_and_schedules
     yield "compose: post now", post_now
     yield "compose: a refused post says why", a_refused_post_says_why
+    yield "queue: more published posts when asked", more_published_posts
+    yield "queue: a search finds an old post", an_old_post_is_found
+    yield "queue: the list stays where it is", the_list_stays_where_it_is
+    yield "queue: a search waits for the connection", a_search_waits_for_the_connection
+    yield "queue: an admin looking in can see more too", an_admin_looks_in
 
 
 async def main():
@@ -594,7 +799,7 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(args=[ONLY_THIS_MACHINE])
         states = {}
-        for email in (OWNER, MANAGER):
+        for email in (OWNER, MANAGER, BAKER):
             async with Visitor(browser) as v:
                 await sign_in(v, email)
                 await v.page.wait_for_url("**/dashboard")

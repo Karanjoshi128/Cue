@@ -211,7 +211,10 @@ export const apiKeys: HelpGuide = {
           ["`POST /media/presign`", "Gives a short-lived link to upload a file, then you PUT the file to it."],
           ["`POST /posts`", "Creates a post. `action` is `draft`, `schedule` or `now`. A YouTube post always waits for approval."],
           ["`GET /posts/:id`", "A post and the status of each account. YouTube links and ids aren't included."],
-          ["`GET /posts?clientId=&status=&limit=`", "Lists posts (up to 100)."],
+          [
+            "`GET /posts?clientId=&status=&limit=`",
+            "Lists posts, up to 100 at a time. When there are more, send the value of the `X-Next-Cursor` header as `cursor` to get them.",
+          ],
           ["`DELETE /posts/:id`", "Deletes a draft or scheduled post."],
         ],
       },

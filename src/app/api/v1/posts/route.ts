@@ -44,6 +44,22 @@ export async function POST(req: Request) {
   }
 }
 
+/**
+ * Where the next page starts: after this post in the list's order. Its time and
+ * id, not just its id, because the post may be deleted before the next call.
+ */
+const cursorAfter = (post: { createdAt: Date; id: string }) =>
+  Buffer.from(`${post.createdAt.getTime()}|${post.id}`).toString("base64url");
+
+const cursorSchema = z
+  .string()
+  .transform((cursor) => Buffer.from(cursor, "base64url").toString())
+  .pipe(z.string().regex(/^\d{13}\|[\w-]+$/, "cursor must be a value from the X-Next-Cursor header."))
+  .transform((after) => {
+    const [createdAt, id] = after.split("|");
+    return { createdAt: new Date(Number(createdAt)), id };
+  });
+
 const listQuerySchema = z.object({
   clientId: z.string().min(1).optional(),
   status: z
@@ -55,11 +71,13 @@ const listQuerySchema = z.object({
     .min(1, "limit must be between 1 and 100.")
     .max(100, "limit must be between 1 and 100.")
     .default(20),
+  cursor: cursorSchema.optional(),
 });
 
 /**
- * GET /api/v1/posts?clientId=&status=&limit= - newest first. Empty query
- * params are treated as absent, so `?clientId=&status=` lists everything.
+ * GET /api/v1/posts?clientId=&status=&limit=&cursor= - newest first. Empty query
+ * params are treated as absent, so `?clientId=&status=` lists everything. When
+ * there are more, X-Next-Cursor holds the cursor for the next call.
  */
 export async function GET(req: Request) {
   try {
@@ -67,19 +85,29 @@ export async function GET(req: Request) {
     const params = Object.fromEntries(
       [...new URL(req.url).searchParams].filter(([, v]) => v !== ""),
     );
-    const query = listQuerySchema.parse(params);
+    const { cursor: after, ...query } = listQuerySchema.parse(params);
 
+    // One more than asked for, to know whether there are more.
     const posts = await prisma.post.findMany({
       where: {
         client: { workspaceId: user.workspaceId },
         ...(query.clientId ? { clientId: query.clientId } : {}),
         ...(query.status ? { status: query.status } : {}),
+        ...(after && {
+          createdAt: { lte: after.createdAt },
+          OR: [{ createdAt: { lt: after.createdAt } }, { id: { lt: after.id } }],
+        }),
       },
-      orderBy: { createdAt: "desc" },
-      take: query.limit,
-      select: apiPostSummarySelect,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: query.limit + 1,
+      select: { ...apiPostSummarySelect, createdAt: true },
     });
-    return NextResponse.json(posts);
+    const page = posts.slice(0, query.limit);
+    return NextResponse.json(
+      // createdAt is only for the cursor.
+      page.map((post) => ({ ...post, createdAt: undefined })),
+      { headers: posts.length > page.length ? { "X-Next-Cursor": cursorAfter(page[page.length - 1]) } : {} },
+    );
   } catch (e) {
     return apiErrorResponse(e);
   }

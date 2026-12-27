@@ -1,8 +1,9 @@
 import { optInFeatureOn } from "@/lib/plans";
-import { getPosts, getWorkspace } from "@/lib/data";
+import { getWorkspace } from "@/lib/data";
+import { loadQueue } from "@/lib/queue";
 import { approvalActivity, reviewOf, waitingForApproval } from "@/lib/approvals";
 import { getScopeClientId } from "@/lib/client-scope";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, requireWorkspaceId } from "@/lib/auth";
 import { POST_FILTERS, type PostFilter } from "@/lib/post-filters";
 import { QueueList } from "@/components/queue-list";
 import { PageHeader } from "@/components/page-header";
@@ -16,49 +17,48 @@ export const dynamic = "force-dynamic";
 export default async function QueuePage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const { status } = await searchParams;
-  const upper = status?.toUpperCase();
+  const { status, published, q } = await searchParams;
+  const upper = String(status ?? "").toUpperCase();
   const initialFilter: PostFilter = POST_FILTERS.includes(upper as PostFilter)
     ? (upper as PostFilter)
     : "ALL";
 
-  const clientId = await getScopeClientId();
-  const [posts, user, timeZone, workspace] = await Promise.all([
-    getPosts({ clientId }),
+  const [workspaceId, clientId] = await Promise.all([requireWorkspaceId(), getScopeClientId()]);
+  const [queue, user, timeZone, workspace] = await Promise.all([
+    loadQueue(workspaceId, { clientId, published: Number(published), search: String(q ?? "") }),
     getCurrentUser(),
     getTimeZone(),
     getWorkspace(),
   ]);
   const [activity, waiting] = await Promise.all([
-    user ? approvalActivity(user.workspaceId, posts.map((p) => p.id)) : { links: [], events: [] },
+    user ? approvalActivity(user.workspaceId, queue.posts.map((p) => p.id)) : { links: [], events: [] },
     workspace && optInFeatureOn(workspace, "bulk_approve")
       ? waitingForApproval(workspace.id, clientId)
       : null,
   ]);
-  const plain = posts.map((p) => ({
+  const links = Map.groupBy(activity.links, (l) => l.postId);
+  const events = Map.groupBy(activity.events, (e) => e.postId);
+  const plain = queue.posts.map((p) => ({
     id: p.id,
     body: p.body,
     status: p.status,
     approval: p.approval,
     createdVia: p.createdVia,
-    requiresApproval: p.requiresApproval,
     // Everything the approver has to see, while the card offers Approve.
     review:
       p.approval !== "APPROVED" && (p.status === "DRAFT" || p.status === "SCHEDULED") ? reviewOf(p) : null,
-    approvalLinks: activity.links
-      .filter((l) => l.postId === p.id)
-      .map((l) => ({
-        id: l.id,
-        email: l.email,
-        state: l.state,
-        url: l.url,
-        viewedAt: l.viewedAt?.toISOString() ?? null,
-        expiresAt: l.expiresAt.toISOString(),
-      })),
+    approvalLinks: (links.get(p.id) ?? []).map((l) => ({
+      id: l.id,
+      email: l.email,
+      state: l.state,
+      url: l.url,
+      viewedAt: l.viewedAt?.toISOString() ?? null,
+      expiresAt: l.expiresAt.toISOString(),
+    })),
     lastDecision: (() => {
-      const e = activity.events.find((x) => x.postId === p.id);
+      const e = events.get(p.id)?.[0];
       return e
         ? { decision: e.decision, actor: e.actorName || e.actorEmail, via: e.via, verifiedBy: e.verifiedBy, note: e.note, at: e.createdAt.toISOString() }
         : null;
@@ -83,9 +83,6 @@ export default async function QueuePage({
       createdAt: c.createdAt.toISOString(),
     })),
   }));
-  const awaiting = posts.filter(
-    (p) => p.approval === "PENDING" || p.approval === "CHANGES_REQUESTED",
-  ).length;
 
   return (
     <div className="mx-auto max-w-5xl space-y-8">
@@ -94,11 +91,11 @@ export default async function QueuePage({
           <>
             Queue
             <span className="text-border">/</span>
-            {posts.length} post{posts.length === 1 ? "" : "s"}
-            {awaiting > 0 && (
+            {queue.counts.ALL} post{queue.counts.ALL === 1 ? "" : "s"}
+            {queue.awaiting > 0 && (
               <>
                 <span className="text-border">/</span>
-                <span className="text-standby-ink">{awaiting} in review</span>
+                <span className="text-standby-ink">{queue.awaiting} in review</span>
               </>
             )}
           </>
@@ -119,6 +116,10 @@ export default async function QueuePage({
       <QueueList
         key={initialFilter}
         posts={plain}
+        counts={queue.counts}
+        published={queue.published}
+        search={queue.search}
+        moreMatches={queue.moreMatches}
         initialFilter={initialFilter}
         currentUserId={user?.id ?? ""}
         currentUserName={user?.name ?? user?.email ?? ""}

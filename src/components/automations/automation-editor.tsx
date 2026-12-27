@@ -187,17 +187,17 @@ function draftFrom(rule: AutomationRuleView | null, accountId: string, timeZone:
     enabled: rule.enabled,
     trigger: rule.trigger,
     scope: rule.scope,
-    source: rule.postId ? "cue" : "instagram",
-    media:
-      rule.mediaId && !rule.postId
-        ? {
-            id: rule.mediaId,
-            permalink: rule.mediaPermalink,
-            caption: rule.mediaCaption,
-            thumbUrl: rule.mediaThumbUrl,
-          }
-        : null,
-    postId: rule.postId,
+    // A post that was scheduled in Cue is one of Instagram's once it's out.
+    source: rule.postId && !rule.mediaId ? "cue" : "instagram",
+    media: rule.mediaId
+      ? {
+          id: rule.mediaId,
+          permalink: rule.mediaPermalink,
+          caption: rule.mediaCaption,
+          thumbUrl: rule.mediaThumbUrl,
+        }
+      : null,
+    postId: rule.mediaId ? null : rule.postId,
     matchMode: rule.matchMode,
     keywords: rule.keywords,
     fuzzy: rule.fuzzy,

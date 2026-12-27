@@ -4,6 +4,7 @@ import { RUN_RETENTION_DAYS } from "./config";
 import { pollAccount, processRun } from "./engine";
 import { sendFollowUps } from "./conversation";
 import { runSpikeAlerts } from "@/lib/alerts";
+import { cut } from "@/lib/cut";
 import { log } from "@/lib/log";
 
 /**
@@ -57,7 +58,7 @@ export async function runAutomations(budgetMs = 45_000) {
     }
     if (reason !== undefined) {
       summary.errors++;
-      summary.problems.push(`${displayName}: ${reason}`.slice(0, 200));
+      summary.problems.push(cut(`${displayName}: ${reason}`, 200));
     }
   }
 

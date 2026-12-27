@@ -252,14 +252,15 @@ export function AutomationsView({
       try {
         const r = unwrap(await checkCommentsNow(accountId));
         router.refresh();
-        const missing = rule ? r.missing.filter((m) => m.ruleIds.includes(rule.id)) : r.missing;
+        const missing = rule ? r.missing.filter((m) => m.rules.some((x) => x.id === rule.id)) : r.missing;
+        const names = missing.flatMap((m) => m.rules.map((x) => `“${x.name}”`)).join(", ");
         const gone = !missing.length
           ? null
           : rule
             ? "Instagram can't find this automation's post. It may be deleted or archived."
             : missing.length === 1
-              ? "Instagram can't find 1 watched post. It may be deleted or archived."
-              : `Instagram can't find ${missing.length} watched posts. They may be deleted or archived.`;
+              ? `Instagram can't find the post of ${names}. It may be deleted or archived.`
+              : `Instagram can't find the posts of ${names}. They may be deleted or archived.`;
         if (gone && !r.matched) {
           toast.warning(gone, r.error ? { description: r.error } : undefined);
           return;
@@ -1237,7 +1238,13 @@ function RuleCard({
             ) : postGone ? (
               <span className="text-fault-ink font-medium">a post that was deleted</span>
             ) : postMissing ? (
-              <span className="text-fault-ink font-medium">a post Instagram can&apos;t find</span>
+              <span
+                title={rule.mediaCaption ?? undefined}
+                className="line-clamp-2 max-w-full min-w-0 font-medium wrap-break-word"
+              >
+                <span className="text-fault-ink">a post Instagram can&apos;t find</span>
+                {rule.mediaCaption && `: “${rule.mediaCaption}”`}
+              </span>
             ) : (
               <a
                 href={rule.mediaPermalink ?? undefined}
@@ -1258,7 +1265,7 @@ function RuleCard({
         {postMissing && (
           <p className="text-fault-ink text-xs">
             It may be deleted or archived. Restore it on Instagram and this automation works again by itself, or edit it
-            and pick another post.
+            {rule.nextPost && ", choose “One post”"} and pick another post.
           </p>
         )}
 

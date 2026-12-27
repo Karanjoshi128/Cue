@@ -51,7 +51,7 @@ function check(name: string, cond: unknown, extra?: unknown) {
 const IG = "17841400000000001";
 type Call = { method: string; url: string; path: string; body: Record<string, unknown> | undefined };
 const calls: Call[] = [];
-let media: { id: string; timestamp: string }[] = [];
+let media: { id: string; timestamp: string; caption?: string }[] = [];
 const comments: Record<string, unknown[]> = {};
 type FakeError = { code: number; message: string; error_subcode?: number; is_transient?: boolean };
 const missingMedia = new Set<string>();
@@ -486,7 +486,8 @@ async function main() {
   const gone = await runAutomations();
   check("a missing watched post isn't a cron error", gone.errors === 0 && gone.missingPosts === 1 && gone.problems.length === 0, gone);
   const firstMissing = await watchedRule();
-  check("rule stays on and records when the post went missing", firstMissing.enabled && firstMissing.mediaMissingSince);
+  check("rule stays on and records when the post went missing", firstMissing.enabled &&
+    Math.abs(Date.now() - Number(firstMissing.mediaMissingSince)) < 60_000, firstMissing.mediaMissingSince);
   check("the other rule still answers", (await runOf("c_live")).status === "SENT");
 
   const again = await runAutomations();
@@ -498,7 +499,7 @@ async function main() {
   const polled = await pollAccount(account.id);
   check("a check names the missing post, with comments on another one",
     polled.missing.length === 1 && polled.missing[0].mediaId === "m_missing" &&
-    polled.missing[0].ruleIds.join() === watched.id && polled.comments > 0 && !polled.error, polled);
+    polled.missing[0].rules.map((r) => r.id).join() === watched.id && polled.comments > 0 && !polled.error, polled);
 
   missingMedia.delete("m_missing");
   comments.m_missing = [comment("c_restored", "restore", "returning.fan")];
@@ -508,6 +509,17 @@ async function main() {
 
   const expiredToken = { code: 190, message: "Invalid access token" };
   missingMedia.add("m_missing");
+  // Somebody picks another post while the check is asking for this one.
+  const instagram = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/m_missing?fields=id")) await prisma.automationRule.update({ where: { id: watched.id }, data: { mediaId: "m_live" } });
+    return instagram(input, init);
+  }) as typeof fetch;
+  const overtaken = await pollAccount(account.id);
+  globalThis.fetch = instagram;
+  check("a post picked during the check isn't called missing", overtaken.missing.length === 1 &&
+    (await watchedRule()).mediaId === "m_live" && (await watchedRule()).mediaMissingSince === null, overtaken);
+  await prisma.automationRule.update({ where: { id: watched.id }, data: { mediaId: "m_missing" } });
   await runAutomations();
   const flagged = (await watchedRule()).mediaMissingSince;
   commentErrors.set("m_missing", expiredToken);
@@ -602,10 +614,16 @@ async function main() {
   const twoDaysAgo = new Date(Date.now() - 2 * 86400_000);
   const setWatched = (data: Prisma.AutomationRuleUncheckedUpdateInput) => prisma.automationRule.update({ where: { id: watched.id }, data });
   const saysGone = async () => (await as(user.email, () => getAutomationsPage())).rules.find((r) => r.id === watched.id)?.postMissing;
-  await setWatched({ mediaMissingSince: twoDaysAgo });
+  const lastCheck = (at: Date) => prisma.socialAccount.update({ where: { id: account.id }, data: { commentsCheckedAt: at } });
+  await lastCheck(new Date());
+  await setWatched({ mediaMissingSince: new Date(Date.now() - 31 * 60_000) });
   check("the card says that the post is gone", (await saysGone()) === true);
-  await setWatched({ mediaMissingSince: new Date(Date.now() - 20 * 60_000) });
+  await setWatched({ mediaMissingSince: new Date(Date.now() - 29 * 60_000) });
   check("...not in the first half hour", (await saysGone()) === false);
+  await setWatched({ mediaMissingSince: twoDaysAgo });
+  await lastCheck(twoDaysAgo);
+  check("...not after a single answer, however old it is", (await saysGone()) === false);
+  await lastCheck(new Date());
   await setWatched({ mediaMissingSince: twoDaysAgo, endsAt: hourAgo });
   check("...not once the campaign is over", (await saysGone()) === false);
   await setWatched({ endsAt: null, enabled: false });
@@ -632,13 +650,49 @@ async function main() {
   check("...with the next post", (await afterSaving({ nextPost: true, media: null })) === null);
   check("...and when that switches it on", (await afterSaving({}, { enabled: false })) === null);
 
+  // On for three weeks, and now told to wait for the next post.
+  await afterSaving({ nextPost: true, media: null }, { activeSince: new Date(Date.now() - 21 * 86400_000) });
+  media.push({ id: "m_older", timestamp: twoDaysAgo.toISOString() });
+  comments.m_older = [comment("c_older", "restore", "older.fan", 0)];
+  await pollAccount(account.id);
+  check("a post from before that isn't the next one", (await watchedRule()).mediaId === null &&
+    (await prisma.automationRun.count({ where: { commentId: "c_older" } })) === 0, await watchedRule());
+  const upTo = (length: number) => "a".repeat(length - 1);
+  media.push({ id: "m_newer", timestamp: new Date(Date.now() + 1000).toISOString(), caption: `${upTo(300)}🍞` });
+  comments.m_newer = [comment("c_newer", `restore ${upTo(2200 - "restore ".length)}🍞`, "newer.fan", 0)];
+  const bound = await pollAccount(account.id);
+  const newer = await watchedRule();
+  check("one from after it is", newer.mediaId === "m_newer" && (await runOf("c_newer")).status === "SENT", { bound, newer });
+  check("a long caption and comment are cut before an emoji, not through it", newer.mediaCaption === upTo(300) &&
+    (await runOf("c_newer")).commentText.endsWith("a"), newer.mediaCaption?.slice(-5));
+  media.splice(-2);
+  delete comments.m_older;
+  delete comments.m_newer;
+  await afterSaving({ media: { id: "m_live", caption: `${upTo(300)}🍞` } });
+  check("...also of a post that is picked", (await watchedRule()).mediaCaption === upTo(300));
+  const emojiPost = await prisma.post.create({
+    data: {
+      clientId: client.id, authorId: user.id, body: `${upTo(300)}🍞`, status: "SCHEDULED",
+      targets: { create: { accountId: account.id, platform: "INSTAGRAM" } },
+    },
+  });
+  await afterSaving({ media: null, postId: emojiPost.id });
+  check("...and of one that is scheduled in Cue", (await watchedRule()).mediaCaption === upTo(300));
+  await prisma.post.delete({ where: { id: emojiPost.id } });
+  await afterSaving({});
+  const start = `${account.displayName}: Instagram error 100: `;
+  commentErrors.set("m_missing", { code: 100, message: `${upTo(200 - start.length)}🍞` });
+  const longReason = (await runAutomations()).problems[0];
+  check("...and of a reason in Admin", longReason === start + upTo(200 - start.length), longReason);
+  commentErrors.delete("m_missing");
+
   const checkNow = () => as(user.email, () => checkCommentsNow(account.id));
   await afterSaving({});
   missingMedia.add("m_missing");
   for (const id of ["m_live", ...Object.keys(comments)]) if (id !== "m_missing") commentErrors.set(id, expiredToken);
   const told = await checkNow();
   check("Check now tells which post is gone, and the error with it", told.ok && told.data.comments === 0 &&
-    told.data.missing.map((m) => m.ruleIds.join()).join() === watched.id && /reconnect/i.test(told.data.error ?? ""), told);
+    told.data.missing.flatMap((m) => m.rules.map((r) => r.name)).join() === "Missing post" && /reconnect/i.test(told.data.error ?? ""), told);
   missingMedia.delete("m_missing");
   commentErrors.set("m_missing", expiredToken);
   const refused = await checkNow();
@@ -647,7 +701,7 @@ async function main() {
   comments.m_any.pop();
   delete comments.m_live;
   delete comments.m_missing;
-  await prisma.automationRun.deleteMany({ where: { commentId: { in: ["c_live", "c_restored", "c_after_vanish"] } } });
+  await prisma.automationRun.deleteMany({ where: { commentId: { in: ["c_live", "c_restored", "c_after_vanish", "c_newer"] } } });
   await prisma.automationRule.deleteMany({ where: { id: { in: [watched.id, live.id] } } });
 
   void ingestComments;

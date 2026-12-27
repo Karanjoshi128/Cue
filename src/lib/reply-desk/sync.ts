@@ -6,6 +6,7 @@ import { IG_COMMENT_SCOPE } from "@/lib/automations/config";
 import { listComments, listRecentMedia } from "@/lib/automations/instagram-api";
 import { failureText } from "@/lib/platforms/failure";
 import { aiEnabled, classifyComments } from "@/lib/ai";
+import { cut } from "@/lib/cut";
 import { log } from "@/lib/log";
 import { classifyComment } from "./classify";
 import { listChannelComments, myChannelId, videoTitles } from "./youtube";
@@ -57,7 +58,7 @@ async function readInstagram(account: DeskAccount, token: string): Promise<NewCo
       out.push({
         externalId: c.id,
         mediaId: m.id,
-        mediaTitle: m.caption?.slice(0, 120) ?? null,
+        mediaTitle: m.caption ? cut(m.caption, 120) : null,
         mediaUrl: m.permalink ?? null,
         author,
         authorId: c.from?.id ?? null,
@@ -79,7 +80,7 @@ async function readYouTube(token: string): Promise<NewComment[]> {
   return comments.map((c) => ({
     externalId: c.id,
     mediaId: c.videoId,
-    mediaTitle: titles.get(c.videoId)?.slice(0, 120) ?? null,
+    mediaTitle: cut(titles.get(c.videoId) ?? "", 120) || null,
     mediaUrl: `https://www.youtube.com/watch?v=${c.videoId}&lc=${c.id}`,
     author: c.author,
     authorId: c.authorChannelId,
@@ -222,7 +223,7 @@ export async function syncReplyDesk(
     try {
       summary.added += await syncAccount(account);
     } catch (err) {
-      summary.errors.push(`${account.displayName}: ${failureText(err)}`.slice(0, 200));
+      summary.errors.push(cut(`${account.displayName}: ${failureText(err)}`, 200));
     }
   }
   if (!opts.workspaceId) {

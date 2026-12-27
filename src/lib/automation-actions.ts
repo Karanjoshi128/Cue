@@ -10,6 +10,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
+import { cut } from "@/lib/cut";
 import { toResult } from "@/lib/to-result";
 import { workspaceFeatureAvailable, workspaceHasFeature } from "@/lib/plans";
 import { ensureFreshAccessToken } from "@/lib/tokens";
@@ -203,7 +204,7 @@ export async function saveAutomation(id: string | null, input: AutomationInput) 
       target = {
         mediaId: igTarget.status === "PUBLISHED" ? igTarget.externalPostId : null,
         mediaPermalink: igTarget.permalink,
-        mediaCaption: post.body.slice(0, 300),
+        mediaCaption: cut(post.body, 300),
         mediaThumbUrl: null,
         postId: post.id,
       };
@@ -211,7 +212,7 @@ export async function saveAutomation(id: string | null, input: AutomationInput) 
       target = {
         mediaId: data.media.id,
         mediaPermalink: data.media.permalink ?? null,
-        mediaCaption: data.media.caption?.slice(0, 300) ?? null,
+        mediaCaption: data.media.caption ? cut(data.media.caption, 300) : null,
         mediaThumbUrl: data.media.thumbUrl ?? null,
         postId: null,
       };
@@ -274,6 +275,8 @@ export async function saveAutomation(id: string | null, input: AutomationInput) 
           ...(!existing.enabled && data.enabled
             ? { activeSince: new Date(), mediaMissingSince: null }
             : {}),
+          // Its next post is one from now on, not one from since it was switched on.
+          ...(fields.nextPost && !existing.nextPost ? { activeSince: new Date() } : {}),
         },
       });
       savedId = existing.id;

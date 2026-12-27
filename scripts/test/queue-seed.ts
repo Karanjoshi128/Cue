@@ -53,7 +53,7 @@ async function main() {
   const instagram = await prisma.socialAccount.create({
     data: {
       clientId, platform: "INSTAGRAM", displayName: "@lakesidebakery", externalId: "17841400000002001", accessToken: encrypt("demo-not-a-real-token"), tokenExpires: hoursAgo(-1000),
-      scopes: "instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages",
+      scopes: "instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages", commentsCheckedAt: new Date(),
     },
   });
   // Instagram's stand-in (fake-platforms.mjs) has the posts called "here-" and none called "gone-".
@@ -63,7 +63,8 @@ async function main() {
   });
   await prisma.automationRule.createMany({
     data: [
-      watching("Sourdough class", "gone-class", 48),
+      { ...watching("Sourdough class", "gone-class", 48), postId: published[0].id }, // as if it was scheduled in Cue
+      { ...watching("Newest loaf", "gone-loaf", 48), nextPost: true },
       watching("Rye course", "gone-just-now", 0.1),
       watching("Opening hours", "here-again", 48),
       { name: "Price list", clientId, accountId: instagram.id, trigger: "DM_KEYWORD", keywords: ["price"], dmText: "Here you go" },

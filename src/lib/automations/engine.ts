@@ -30,6 +30,7 @@ import {
 import { recordLead } from "./leads";
 import { holdReason } from "./moderation";
 import { aiEnabled } from "@/lib/ai";
+import { cut } from "@/lib/cut";
 import { log } from "@/lib/log";
 
 /*
@@ -117,7 +118,7 @@ async function resolveNextPostRules(account: AutomationAccount) {
     const since = Math.max(rule.activeSince.getTime(), rule.startsAt?.getTime() ?? 0);
     const next = media.filter((m) => m.timestamp && m.media_product_type !== "STORY" && new Date(m.timestamp).getTime() >= since && (!rule.endsAt || new Date(m.timestamp) < rule.endsAt)).sort((a, b) => new Date(a.timestamp!).getTime() - new Date(b.timestamp!).getTime())[0];
     if (!next) continue;
-    await prisma.automationRule.updateMany({ where: { id: rule.id, nextPost: true, mediaId: null }, data: { mediaId: next.id, mediaPermalink: next.permalink, mediaCaption: next.caption?.slice(0, 300), mediaThumbUrl: next.thumbnail_url ?? (next.media_type === "VIDEO" ? null : next.media_url) } });
+    await prisma.automationRule.updateMany({ where: { id: rule.id, nextPost: true, mediaId: null }, data: { mediaId: next.id, mediaPermalink: next.permalink, mediaCaption: next.caption && cut(next.caption, 300), mediaThumbUrl: next.thumbnail_url ?? (next.media_type === "VIDEO" ? null : next.media_url) } });
   }
 }
 
@@ -184,7 +185,7 @@ export async function createRun(p: {
           mediaId: p.mediaId,
           commenterId: p.commenterId,
           commenterUsername: p.username,
-          commentText: p.text.slice(0, 2200),
+          commentText: cut(p.text, 2200),
           commentedAt: p.at,
           source: p.source,
           status,
@@ -500,7 +501,7 @@ export async function processRun(runId: string): Promise<AutomationRunStatus | n
 export interface PollResult {
   comments: number;
   /** Watched posts that aren't on Instagram any more, with the rules watching them. */
-  missing: { mediaId: string; ruleIds: string[] }[];
+  missing: { mediaId: string; rules: { id: string; name: string }[] }[];
   matched: number;
   sent: number;
   error?: string;
@@ -529,7 +530,7 @@ export async function pollAccount(accountId: string): Promise<PollResult> {
   }
   const rules = await prisma.automationRule.findMany({
     where: { accountId, enabled: true, trigger: "COMMENT" },
-    select: { id: true, scope: true, mediaId: true, endsAt: true, mediaMissingSince: true },
+    select: { id: true, name: true, scope: true, mediaId: true, endsAt: true, mediaMissingSince: true },
   });
   if (!rules.length) return { comments: 0, missing: [], matched: 0, sent: 0, error };
 
@@ -552,10 +553,10 @@ export async function pollAccount(accountId: string): Promise<PollResult> {
         }
         // Nothing to report for a post that was only on the list of newest
         // posts, or whose campaigns are over.
-        const ruleIds = rules
+        const watching = rules
           .filter((r) => r.scope === "ONE_POST" && r.mediaId === mediaId && (!r.endsAt || r.endsAt > new Date()))
-          .map((r) => r.id);
-        if (ruleIds.length) missing.push({ mediaId, ruleIds });
+          .map(({ id, name }) => ({ id, name }));
+        if (watching.length) missing.push({ mediaId, rules: watching });
       } catch (err) {
         error ??= asApiError(err).message;
       }
@@ -567,7 +568,7 @@ export async function pollAccount(accountId: string): Promise<PollResult> {
   // The date stands only while every check says the post is gone; any other
   // answer, an error included, clears it.
   for (const rule of rules) {
-    const gone = missing.some((m) => m.ruleIds.includes(rule.id));
+    const gone = missing.some((m) => m.rules.some((r) => r.id === rule.id));
     if (gone === !!rule.mediaMissingSince) continue;
     await prisma.automationRule.updateMany({
       where: { id: rule.id, mediaId: rule.mediaId },

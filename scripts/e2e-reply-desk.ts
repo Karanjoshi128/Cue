@@ -23,6 +23,8 @@ function check(name: string, cond: unknown, extra?: unknown) {
 }
 
 const calls: { host: string; path: string; method: string; body?: unknown }[] = [];
+let caption = "New menu is live!";
+let title = "How we roast our beans";
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const u = new URL(String(input));
@@ -31,7 +33,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   calls.push({ host: u.host, path: u.pathname, method, body });
   const path = u.pathname.replace(/^\/v[\d.]+/, "");
   if (u.host === "graph.instagram.com") {
-    if (path === "/me/media") return json({ data: [{ id: "m1", caption: "New menu is live!", permalink: "https://instagram.com/p/m1" }] });
+    if (path === "/me/media") return json({ data: [{ id: "m1", caption, permalink: "https://instagram.com/p/m1" }] });
     if (path === "/m1/comments") {
       return json({
         data: [
@@ -54,7 +56,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         ],
       });
     }
-    if (path === "/youtube/v3/videos") return json({ items: [{ id: "v1", snippet: { title: "How we roast our beans" } }] });
+    if (path === "/youtube/v3/videos") return json({ items: [{ id: "v1", snippet: { title } }] });
     if (path === "/youtube/v3/comments" && method === "POST") return json({ id: "reply1" });
   }
   throw new Error(`unhandled ${method} ${u.host}${u.pathname}`);
@@ -132,6 +134,14 @@ async function main() {
   check("refresh scoped to a client with no accounts reads nothing", calls.length === before);
   await syncReplyDesk({ workspaceId: ws.id, clientId: client.id });
   check("refresh scoped to the client reads its accounts", calls.length > before);
+
+  console.log("\nlong titles");
+  caption = `${"a".repeat(119)}🍞`;
+  title = `${"b".repeat(119)}🍞`;
+  await prisma.inboxComment.deleteMany();
+  const long = await syncReplyDesk({ workspaceId: ws.id });
+  const titles = await prisma.inboxComment.findMany({ where: { externalId: { in: ["ig1", "yt1"] } }, select: { mediaTitle: true }, orderBy: { externalId: "asc" } });
+  check("a title is cut before an emoji, not through it", titles.map((c) => c.mediaTitle).join() === `${"a".repeat(119)},${"b".repeat(119)}`, { long, titles });
 
   console.log("\nreply");
   check("YouTube reply posts under the thread", (await replyToYouTubeComment("t", "yt1", "About 2 weeks!")) === "reply1" && (calls.at(-1)!.body as { snippet: { parentId: string } }).snippet.parentId === "yt1");

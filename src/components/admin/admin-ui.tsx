@@ -594,9 +594,14 @@ export function TimelineLine({ event }: { event: TimelineEvent }) {
 export function summaryWords(summary: Prisma.JsonValue | null | undefined): string {
   if (!summary || typeof summary !== "object" || Array.isArray(summary)) return "-";
   const parts = Object.entries(summary)
-    .filter(([, v]) => typeof v === "number" || typeof v === "boolean" || typeof v === "string")
-    .map(([k, v]) => {
+    // Lists of texts come last, or the counts after them are hard to find.
+    .sort(([, a], [, b]) => Number(Array.isArray(a)) - Number(Array.isArray(b)))
+    .flatMap(([k, v]) => {
       const words = k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
+      if (Array.isArray(v)) {
+        return v.length && v.every((item) => typeof item === "string") ? `${words}: ${v.join(" · ")}` : [];
+      }
+      if (typeof v !== "number" && typeof v !== "boolean" && typeof v !== "string") return [];
       return typeof v === "boolean" ? (v ? words : `not ${words}`) : `${v} ${words}`;
     });
   return parts.length ? parts.join(" · ") : "-";

@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireWorkspaceId } from "@/lib/auth";
 import { hasFeature } from "@/lib/plans";
 import { aiEnabled } from "@/lib/ai";
-import { hasAutomationScopes } from "./config";
+import { hasAutomationScopes, POST_GONE_AFTER_MS } from "./config";
 
 // The Automations page. Self-scoped to the caller's workspace like
 // src/lib/data.ts, and returns plain values so it can go straight to the
@@ -53,7 +53,7 @@ export async function getAutomationsPage(clientId?: string, period: 7 | 30 = 7, 
       where: { client: inScope },
       include: {
         client: { select: { name: true, color: true } },
-        account: { select: { displayName: true } },
+        account: { select: { displayName: true, commentsCheckedAt: true } },
         post: { select: { body: true, scheduledAt: true, status: true } },
       },
       orderBy: { createdAt: "desc" },
@@ -179,6 +179,13 @@ export async function getAutomationsPage(clientId?: string, period: 7 | 30 = 7, 
       trigger: r.trigger,
       scope: r.scope,
       mediaId: r.mediaId,
+      // A paused rule isn't checked, so its date says nothing about today. The
+      // time counts up to the last check: one answer alone isn't enough.
+      postMissing:
+        r.enabled &&
+        (!r.endsAt || r.endsAt > new Date()) &&
+        !!r.mediaMissingSince &&
+        (r.account.commentsCheckedAt?.getTime() ?? 0) - r.mediaMissingSince.getTime() > POST_GONE_AFTER_MS,
       mediaPermalink: r.mediaPermalink,
       mediaCaption: r.mediaCaption,
       mediaThumbUrl: r.mediaThumbUrl,

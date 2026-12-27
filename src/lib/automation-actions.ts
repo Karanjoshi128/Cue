@@ -10,6 +10,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
+import { cut } from "@/lib/cut";
 import { toResult } from "@/lib/to-result";
 import { workspaceFeatureAvailable, workspaceHasFeature } from "@/lib/plans";
 import { ensureFreshAccessToken } from "@/lib/tokens";
@@ -203,7 +204,7 @@ export async function saveAutomation(id: string | null, input: AutomationInput) 
       target = {
         mediaId: igTarget.status === "PUBLISHED" ? igTarget.externalPostId : null,
         mediaPermalink: igTarget.permalink,
-        mediaCaption: post.body.slice(0, 300),
+        mediaCaption: cut(post.body, 300),
         mediaThumbUrl: null,
         postId: post.id,
       };
@@ -211,7 +212,7 @@ export async function saveAutomation(id: string | null, input: AutomationInput) 
       target = {
         mediaId: data.media.id,
         mediaPermalink: data.media.permalink ?? null,
-        mediaCaption: data.media.caption?.slice(0, 300) ?? null,
+        mediaCaption: data.media.caption ? cut(data.media.caption, 300) : null,
         mediaThumbUrl: data.media.thumbUrl ?? null,
         postId: null,
       };
@@ -262,13 +263,20 @@ export async function saveAutomation(id: string | null, input: AutomationInput) 
       if (existing.accountId !== account.id) {
         throw new ApiError(400, "An automation stays on its account. Duplicate it to use it on another one.");
       }
+      const keepNextPost = existing.nextPost && fields.nextPost && existing.mediaId;
+      const mediaId = keepNextPost ? existing.mediaId : fields.mediaId;
       await prisma.automationRule.update({
         where: { id: existing.id },
         data: {
           ...fields,
-          ...(existing.nextPost && data.nextPost && existing.mediaId ? { mediaId: existing.mediaId, mediaPermalink: existing.mediaPermalink, mediaCaption: existing.mediaCaption, mediaThumbUrl: existing.mediaThumbUrl } : {}),
+          ...(keepNextPost ? { mediaId: existing.mediaId, mediaPermalink: existing.mediaPermalink, mediaCaption: existing.mediaCaption, mediaThumbUrl: existing.mediaThumbUrl } : {}),
+          mediaMissingSince: mediaId && existing.mediaId === mediaId ? undefined : null,
           // Switched back on: start from now, not from before it was off.
-          ...(!existing.enabled && data.enabled ? { activeSince: new Date() } : {}),
+          ...(!existing.enabled && data.enabled
+            ? { activeSince: new Date(), mediaMissingSince: null }
+            : {}),
+          // Its next post is one from now on, not one from since it was switched on.
+          ...(fields.nextPost && !existing.nextPost ? { activeSince: new Date() } : {}),
         },
       });
       savedId = existing.id;
@@ -299,7 +307,7 @@ export async function setAutomationEnabled(id: string, enabled: boolean) {
       where: { id: rule.id },
       data: {
         enabled: on,
-        ...(!rule.enabled && on ? { activeSince: new Date() } : {}),
+        ...(!rule.enabled && on ? { activeSince: new Date(), mediaMissingSince: null } : {}),
       },
     });
     revalidatePath("/automations");
@@ -368,8 +376,10 @@ export async function checkCommentsNow(accountId: string) {
     const user = await automationUser();
     const account = await ownedAccount(user.workspaceId, accountId);
     const result = await pollAccount(account.id);
-    if (result.error && result.comments === 0) throw new ApiError(502, result.error);
     revalidatePath("/automations");
+    if (result.error && !result.comments && !result.missing.length) {
+      throw new ApiError(502, result.error);
+    }
     return result;
   });
 }

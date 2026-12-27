@@ -1,7 +1,8 @@
 /*
- * A workspace with more published posts than the Queue loads at first, for
- * browser.py. Apart from the demo workspace, which stays as the other checks
- * know it. run-browser-tests.mjs runs it. Every name is invented.
+ * A workspace with more published posts than the Queue loads at first, and
+ * with automations on posts that left Instagram, for browser.py. Apart from
+ * the demo workspace, which stays as the other checks know it.
+ * run-browser-tests.mjs runs it. Every name is invented.
  *
  * LOCAL ONLY. It refuses any database that isn't on localhost with "test" in
  * its name.
@@ -47,6 +48,27 @@ async function main() {
       clientId, authorId, body: "Burnt bread", status: "FAILED", scheduledAt: hoursAgo(1),
       targets: { create: { accountId, platform: "LINKEDIN", status: "FAILED", error: "LinkedIn was away" } },
     },
+  });
+
+  const instagram = await prisma.socialAccount.create({
+    data: {
+      clientId, platform: "INSTAGRAM", displayName: "@lakesidebakery", externalId: "17841400000002001", accessToken: encrypt("demo-not-a-real-token"), tokenExpires: hoursAgo(-1000),
+      scopes: "instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages", commentsCheckedAt: new Date(),
+    },
+  });
+  // Instagram's stand-in (fake-platforms.mjs) has the posts called "here-" and none called "gone-".
+  const watching = (name: string, mediaId: string, hoursMissing: number) => ({
+    name, mediaId, clientId, accountId: instagram.id, scope: "ONE_POST" as const, keywords: ["bread"], dmText: "Here you go",
+    mediaCaption: `${name}, comment BREAD`, mediaPermalink: `https://www.instagram.com/p/${mediaId}/`, mediaMissingSince: hoursAgo(hoursMissing),
+  });
+  await prisma.automationRule.createMany({
+    data: [
+      { ...watching("Sourdough class", "gone-class", 48), postId: published[0].id }, // as if it was scheduled in Cue
+      { ...watching("Newest loaf", "gone-loaf", 48), nextPost: true },
+      watching("Rye course", "gone-just-now", 0.1),
+      watching("Opening hours", "here-again", 48),
+      { name: "Price list", clientId, accountId: instagram.id, trigger: "DM_KEYWORD", keywords: ["price"], dmText: "Here you go" },
+    ],
   });
 }
 

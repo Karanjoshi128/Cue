@@ -10,7 +10,15 @@
  *      TOKEN_ENC_KEY=<64 hex chars> META_APP_SECRET=test-secret \
  *      NEXT_PUBLIC_IG_AUTOMATIONS=1 npx tsx scripts/e2e-automations.ts
  */
+import "next/dist/server/node-environment-baseline"; // before any other part of Next
 import crypto from "crypto";
+import { workAsyncStorage } from "next/dist/server/app-render/work-async-storage.external";
+import { workUnitAsyncStorage } from "next/dist/server/app-render/work-unit-async-storage.external";
+import { NextRequest } from "next/server";
+import type { Prisma } from "@prisma/client";
+import { unwrap } from "@/lib/action-result";
+import { checkCommentsNow, saveAutomation, setAutomationEnabled, type AutomationInput } from "@/lib/automation-actions";
+import { getAutomationsPage } from "@/lib/automations/data";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/crypto";
 import { matchesKeywords, cleanKeywords, findEmail, findPhone } from "@/lib/automations/match";
@@ -43,8 +51,18 @@ function check(name: string, cond: unknown, extra?: unknown) {
 const IG = "17841400000000001";
 type Call = { method: string; url: string; path: string; body: Record<string, unknown> | undefined };
 const calls: Call[] = [];
-let media: { id: string; timestamp: string }[] = [];
+let media: { id: string; timestamp: string; caption?: string }[] = [];
 const comments: Record<string, unknown[]> = {};
+type FakeError = { code: number; message: string; error_subcode?: number; is_transient?: boolean };
+const missingMedia = new Set<string>();
+const commentErrors = new Map<string, FakeError>();
+const postErrors = new Map<string, FakeError>();
+let mediaListError: FakeError | null = null;
+const unknownObject = (id: string): FakeError => ({
+  message: `Unsupported get request. Object with ID '${id}' does not exist, cannot be loaded due to missing permissions, or does not support this operation`,
+  code: 100,
+  error_subcode: 33,
+});
 const commentAuthor = new Map<string, string>(); // comment id -> commenter igsid
 const followers = new Set<string>();
 const rateLimitOnce = new Set<string>();
@@ -64,9 +82,21 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = u.pathname.replace(/^\/v[\d.]+/, "");
   calls.push({ method, url, path, body });
 
-  if (method === "GET" && path === "/me/media") return json(200, { data: media });
+  if (method === "GET" && path === "/me/media") {
+    return mediaListError ? json(400, { error: mediaListError }) : json(200, { data: media });
+  }
   const cm = /^\/([^/]+)\/comments$/.exec(path);
-  if (method === "GET" && cm) return json(200, { data: comments[cm[1]] ?? [] });
+  if (method === "GET" && cm) {
+    const id = cm[1];
+    const error = commentErrors.get(id) ?? (missingMedia.has(id) ? unknownObject(id) : null);
+    if (error) return json(400, { error });
+    return json(200, { data: comments[id] ?? [] });
+  }
+  if (method === "GET" && /^\/m_[^/]+$/.test(path)) {
+    const id = path.slice(1);
+    const error = postErrors.get(id) ?? (missingMedia.has(id) ? unknownObject(id) : null);
+    return error ? json(400, { error }) : json(200, { id });
+  }
   const rp = /^\/([^/]+)\/replies$/.exec(path);
   if (method === "POST" && rp) return json(200, { id: `reply_${rp[1]}` });
   if (method === "POST" && path === `/${IG}/messages`) {
@@ -129,6 +159,14 @@ async function accountRow(id: string) {
   return prisma.socialAccount.findUniqueOrThrow({ where: { id }, select: accountSelect });
 }
 const runOf = (commentId: string) => prisma.automationRun.findUniqueOrThrow({ where: { commentId } });
+
+/** Runs `work` as Next runs an action of the person with this address. */
+function as<T>(email: string, work: () => Promise<T>): Promise<T> {
+  const { headers, cookies } = new NextRequest("http://localhost/", { headers: { cookie: `cue_dev_user=${encodeURIComponent(email)}` } });
+  return workAsyncStorage.run({ route: "/", incrementalCache: {} } as never, () =>
+    workUnitAsyncStorage.run({ type: "request", phase: "action", headers, cookies, userspaceMutableCookies: cookies } as never, work),
+  );
+}
 
 async function main() {
   const url = process.env.DATABASE_URL ?? "";
@@ -204,7 +242,9 @@ async function main() {
 
   // A workspace with one Instagram account that has comment + message access.
   const ws = await prisma.workspace.create({ data: { name: "Test WS" } });
-  const user = await prisma.user.create({ data: { email: "t@example.com", workspaceId: ws.id, role: "ADMIN" } });
+  const user = await prisma.user.create({
+    data: { email: "t@example.com", workspaceId: ws.id, role: "ADMIN", memberships: { create: { workspaceId: ws.id, role: "ADMIN" } } },
+  });
   const client = await prisma.client.create({ data: { name: "Local Test Client", workspaceId: ws.id } });
   const account = await prisma.socialAccount.create({
     data: {
@@ -432,8 +472,239 @@ async function main() {
   check("cron polled and sent", "polled" in summary && summary.polled === 1 && (await runOf("c_cron")).status === "SENT", summary);
   check("cron purged a 31-day-old run", !(await prisma.automationRun.findUnique({ where: { id: old.id } })));
   check("leads survive the purge", (await prisma.lead.count()) > 0);
+
+  console.log("\nmissing Instagram posts");
+  const watched = await prisma.automationRule.create({
+    data: { ...base, name: "Missing post", scope: "ONE_POST", mediaId: "m_missing", keywords: ["restore"], dmText: "Welcome back" },
+  });
+  const live = await prisma.automationRule.create({
+    data: { ...base, name: "Live post", scope: "ONE_POST", mediaId: "m_live", keywords: ["hello"], dmText: "Hi" },
+  });
+  const watchedRule = () => prisma.automationRule.findUniqueOrThrow({ where: { id: watched.id } });
+  missingMedia.add("m_missing");
+  comments.m_live = [comment("c_live", "hello", "live.fan")];
+  const gone = await runAutomations();
+  check("a missing watched post isn't a cron error", gone.errors === 0 && gone.missingPosts === 1 && gone.problems.length === 0, gone);
+  const firstMissing = await watchedRule();
+  check("rule stays on and records when the post went missing", firstMissing.enabled &&
+    Math.abs(Date.now() - Number(firstMissing.mediaMissingSince)) < 60_000, firstMissing.mediaMissingSince);
+  check("the other rule still answers", (await runOf("c_live")).status === "SENT");
+
+  const again = await runAutomations();
+  const stillMissing = await watchedRule();
+  check("still counted without rewriting the rule", again.missingPosts === 1 &&
+    stillMissing.mediaMissingSince?.getTime() === firstMissing.mediaMissingSince?.getTime() &&
+    stillMissing.updatedAt.getTime() === firstMissing.updatedAt.getTime());
+
+  const polled = await pollAccount(account.id);
+  check("a check names the missing post, with comments on another one",
+    polled.missing.length === 1 && polled.missing[0].mediaId === "m_missing" &&
+    polled.missing[0].rules.map((r) => r.id).join() === watched.id && polled.comments > 0 && !polled.error, polled);
+
+  missingMedia.delete("m_missing");
+  comments.m_missing = [comment("c_restored", "restore", "returning.fan")];
+  await runAutomations();
+  check("restored post clears the date and answers", (await watchedRule()).mediaMissingSince === null &&
+    (await runOf("c_restored")).status === "SENT");
+
+  const expiredToken = { code: 190, message: "Invalid access token" };
+  missingMedia.add("m_missing");
+  // Somebody picks another post while the check is asking for this one.
+  const instagram = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/m_missing?fields=id")) await prisma.automationRule.update({ where: { id: watched.id }, data: { mediaId: "m_live" } });
+    return instagram(input, init);
+  }) as typeof fetch;
+  const overtaken = await pollAccount(account.id);
+  globalThis.fetch = instagram;
+  check("a post picked during the check isn't called missing", overtaken.missing.length === 1 &&
+    (await watchedRule()).mediaId === "m_live" && (await watchedRule()).mediaMissingSince === null, overtaken);
+  await prisma.automationRule.update({ where: { id: watched.id }, data: { mediaId: "m_missing" } });
+  await runAutomations();
+  const flagged = (await watchedRule()).mediaMissingSince;
+  commentErrors.set("m_missing", expiredToken);
+  const expired = await runAutomations();
+  check("connection error names the account and reason", expired.errors === 1 && expired.missingPosts === 0 &&
+    expired.problems.length === 1 && expired.problems[0].startsWith(`${account.displayName}: `) &&
+    /reconnect/i.test(expired.problems[0]), expired);
+  check("a connection error clears the date: the post may be there", flagged && (await watchedRule()).mediaMissingSince === null);
+  commentErrors.delete("m_missing");
+  await runAutomations();
+  const flaggedAgain = (await watchedRule()).mediaMissingSince;
+  mediaListError = expiredToken;
+  const next = await prisma.automationRule.create({ data: { ...base, name: "Next post", scope: "ONE_POST", nextPost: true, keywords: ["next"], dmText: "Hi" } });
+  const noAccess = await runAutomations();
+  check("so does an account that can't be read at all", flaggedAgain && noAccess.errors === 1 &&
+    noAccess.missingPosts === 0 && (await watchedRule()).mediaMissingSince === null, noAccess);
+  mediaListError = null;
+  await prisma.automationRule.delete({ where: { id: next.id } });
+
+  await prisma.automationRule.update({ where: { id: watched.id }, data: { endsAt: new Date(Date.now() - 60_000), mediaMissingSince: hourAgo } });
+  const over = await runAutomations();
+  check("a campaign that's over isn't reported", over.errors === 0 && over.missingPosts === 0 &&
+    (await watchedRule()).mediaMissingSince === null, over);
+  await prisma.automationRule.update({ where: { id: watched.id }, data: { endsAt: null } });
+  missingMedia.delete("m_missing");
+
+  commentErrors.set("m_missing", unknownObject("m_missing"));
+  postErrors.set("m_missing", expiredToken);
+  const second = await runAutomations();
+  check("if the post can't be looked up either, that reason is the one given", second.errors === 1 &&
+    second.missingPosts === 0 && /reconnect/i.test(second.problems[0]), second);
+  postErrors.delete("m_missing");
+  const offLimits = await runAutomations();
+  check("a post that's there but whose comments can't be read is an error", offLimits.errors === 1 &&
+    offLimits.missingPosts === 0 && /missing permissions/.test(offLimits.problems[0]) &&
+    (await watchedRule()).mediaMissingSince === null, offLimits);
+  missingMedia.add("m_missing");
+  commentErrors.set("m_missing", { ...unknownObject("m_missing"), is_transient: true });
+  const passing = await runAutomations();
+  check("a temporary fault is an error, not a missing post", passing.errors === 1 && passing.missingPosts === 0 &&
+    (await watchedRule()).mediaMissingSince === null, passing);
+  missingMedia.delete("m_missing");
+  const invalid = { code: 100, message: "(#100) Invalid parameter" };
+  commentErrors.set("m_missing", invalid);
+  postErrors.set("m_missing", invalid);
+  const refusal = await runAutomations();
+  check("so is any other refusal", refusal.errors === 1 && refusal.missingPosts === 0 &&
+    (await watchedRule()).mediaMissingSince === null, refusal);
+  postErrors.delete("m_missing");
+  commentErrors.delete("m_missing");
+
+  media.unshift({ id: "m_vanished", timestamp: new Date().toISOString() });
+  missingMedia.add("m_vanished");
+  comments.m_any.push(comment("c_after_vanish", "link", "another.fan"));
+  const vanished = await runAutomations();
+  check("vanished any-post result is ignored", vanished.errors === 0 && vanished.missingPosts === 0 &&
+    (await runOf("c_after_vanish")).status === "SENT", vanished);
+  missingMedia.delete("m_vanished");
+  commentErrors.set("m_vanished", unknownObject("m_vanished"));
+  const blocked = await runAutomations();
+  check("an any-post rule reports comments it can't read", blocked.errors === 1 && blocked.missingPosts === 0, blocked);
+  commentErrors.delete("m_vanished");
+
+  // A rule waiting for a scheduled Cue post learns its Instagram id once it's live.
+  const cuePost = await prisma.post.create({
+    data: {
+      clientId: client.id, authorId: user.id, body: "Scheduled", status: "PUBLISHED",
+      targets: { create: { accountId: account.id, platform: "INSTAGRAM", status: "PUBLISHED", externalPostId: "m_scheduled" } },
+    },
+  });
+  const waiting = { ...base, scope: "ONE_POST" as const, mediaId: null, postId: cuePost.id, keywords: ["soon"], dmText: "Now" };
+  const waits = await prisma.automationRule.create({ data: { ...waiting, name: "Waits" } });
+  const moved = await prisma.automationRule.create({ data: { ...waiting, name: "Moved" } });
+  // Someone picks another post for "Moved" while the check is looking up the scheduled one.
+  const findTarget = prisma.postTarget.findFirst;
+  let lookups = 0;
+  prisma.postTarget.findFirst = (async (...args: Parameters<typeof findTarget>) => {
+    if (!lookups++) await prisma.automationRule.update({ where: { id: moved.id }, data: { mediaId: "m_live", postId: null } });
+    return findTarget(...args);
+  }) as unknown as typeof findTarget;
+  await pollAccount(account.id);
+  prisma.postTarget.findFirst = findTarget;
+  const [waited, kept] = await Promise.all([waits.id, moved.id].map((id) => prisma.automationRule.findUniqueOrThrow({ where: { id } })));
+  check("a scheduled post's rule gets its Instagram id", waited.mediaId === "m_scheduled", waited);
+  check("a post picked during the check isn't overwritten", lookups === 2 && kept.mediaId === "m_live" && kept.postId === null, { lookups, kept });
+
+  media.shift();
+  await prisma.automationRule.deleteMany({ where: { id: { in: [waits.id, moved.id] } } });
+  await prisma.post.delete({ where: { id: cuePost.id } });
+
+  console.log("\nmissing posts: the page and its buttons");
+  const twoDaysAgo = new Date(Date.now() - 2 * 86400_000);
+  const setWatched = (data: Prisma.AutomationRuleUncheckedUpdateInput) => prisma.automationRule.update({ where: { id: watched.id }, data });
+  const saysGone = async () => (await as(user.email, () => getAutomationsPage())).rules.find((r) => r.id === watched.id)?.postMissing;
+  const lastCheck = (at: Date) => prisma.socialAccount.update({ where: { id: account.id }, data: { commentsCheckedAt: at } });
+  await lastCheck(new Date());
+  await setWatched({ mediaMissingSince: new Date(Date.now() - 31 * 60_000) });
+  check("the card says that the post is gone", (await saysGone()) === true);
+  await setWatched({ mediaMissingSince: new Date(Date.now() - 29 * 60_000) });
+  check("...not in the first half hour", (await saysGone()) === false);
+  await setWatched({ mediaMissingSince: twoDaysAgo });
+  await lastCheck(twoDaysAgo);
+  check("...not after a single answer, however old it is", (await saysGone()) === false);
+  await lastCheck(new Date());
+  await setWatched({ mediaMissingSince: twoDaysAgo, endsAt: hourAgo });
+  check("...not once the campaign is over", (await saysGone()) === false);
+  await setWatched({ endsAt: null, enabled: false });
+  check("...not while the rule is paused: nobody looks", (await saysGone()) === false);
+  unwrap(await as(user.email, () => setAutomationEnabled(watched.id, true)));
+  const resumed = await watchedRule();
+  check("switching it on forgets the old date", resumed.enabled && resumed.mediaMissingSince === null, resumed);
+
+  const form: AutomationInput = {
+    accountId: account.id, name: "Missing post", enabled: true, trigger: "COMMENT", scope: "ONE_POST", media: { id: "m_missing" },
+    matchMode: "WORD", fuzzy: false, keywords: ["restore"], replies: [], dmText: "Welcome back", dmVariants: [], rotateEvery: 50,
+    oncePerPerson: true, followGate: false, followUpMinutes: 60, holdWords: [], aiModeration: false,
+  };
+  /** Since when the post counts as gone after the form is saved with these changes. */
+  const afterSaving = async (changes: Partial<AutomationInput>, before: Prisma.AutomationRuleUncheckedUpdateInput = {}) => {
+    await setWatched({ mediaMissingSince: twoDaysAgo, mediaId: "m_missing", scope: "ONE_POST", nextPost: false, enabled: true, ...before });
+    unwrap(await as(user.email, () => saveAutomation(watched.id, { ...form, ...changes })));
+    return (await watchedRule()).mediaMissingSince;
+  };
+  check("saved with the same post, it keeps the date", (await afterSaving({ dmText: "Hello again" }))?.getTime() === twoDaysAgo.getTime());
+  check("...also when that was its next post", (await afterSaving({ nextPost: true, media: null }, { nextPost: true }))?.getTime() === twoDaysAgo.getTime());
+  check("saved with another post, it forgets it", (await afterSaving({ media: { id: "m_live" } })) === null);
+  check("...with any post", (await afterSaving({ scope: "ANY_POST", media: null })) === null);
+  check("...with the next post", (await afterSaving({ nextPost: true, media: null })) === null);
+  check("...and when that switches it on", (await afterSaving({}, { enabled: false })) === null);
+
+  // On for three weeks, and now told to wait for the next post.
+  await afterSaving({ nextPost: true, media: null }, { activeSince: new Date(Date.now() - 21 * 86400_000) });
+  media.push({ id: "m_older", timestamp: twoDaysAgo.toISOString() });
+  comments.m_older = [comment("c_older", "restore", "older.fan", 0)];
+  await pollAccount(account.id);
+  check("a post from before that isn't the next one", (await watchedRule()).mediaId === null &&
+    (await prisma.automationRun.count({ where: { commentId: "c_older" } })) === 0, await watchedRule());
+  const upTo = (length: number) => "a".repeat(length - 1);
+  media.push({ id: "m_newer", timestamp: new Date(Date.now() + 1000).toISOString(), caption: `${upTo(300)}🍞` });
+  comments.m_newer = [comment("c_newer", `restore ${upTo(2200 - "restore ".length)}🍞`, "newer.fan", 0)];
+  const bound = await pollAccount(account.id);
+  const newer = await watchedRule();
+  check("one from after it is", newer.mediaId === "m_newer" && (await runOf("c_newer")).status === "SENT", { bound, newer });
+  check("a long caption and comment are cut before an emoji, not through it", newer.mediaCaption === upTo(300) &&
+    (await runOf("c_newer")).commentText.endsWith("a"), newer.mediaCaption?.slice(-5));
+  media.splice(-2);
+  delete comments.m_older;
+  delete comments.m_newer;
+  await afterSaving({ media: { id: "m_live", caption: `${upTo(300)}🍞` } });
+  check("...also of a post that is picked", (await watchedRule()).mediaCaption === upTo(300));
+  const emojiPost = await prisma.post.create({
+    data: {
+      clientId: client.id, authorId: user.id, body: `${upTo(300)}🍞`, status: "SCHEDULED",
+      targets: { create: { accountId: account.id, platform: "INSTAGRAM" } },
+    },
+  });
+  await afterSaving({ media: null, postId: emojiPost.id });
+  check("...and of one that is scheduled in Cue", (await watchedRule()).mediaCaption === upTo(300));
+  await prisma.post.delete({ where: { id: emojiPost.id } });
+  await afterSaving({});
+  const start = `${account.displayName}: Instagram error 100: `;
+  commentErrors.set("m_missing", { code: 100, message: `${upTo(200 - start.length)}🍞` });
+  const longReason = (await runAutomations()).problems[0];
+  check("...and of a reason in Admin", longReason === start + upTo(200 - start.length), longReason);
+  commentErrors.delete("m_missing");
+
+  const checkNow = () => as(user.email, () => checkCommentsNow(account.id));
+  await afterSaving({});
+  missingMedia.add("m_missing");
+  for (const id of ["m_live", ...Object.keys(comments)]) if (id !== "m_missing") commentErrors.set(id, expiredToken);
+  const told = await checkNow();
+  check("Check now tells which post is gone, and the error with it", told.ok && told.data.comments === 0 &&
+    told.data.missing.flatMap((m) => m.rules.map((r) => r.name)).join() === "Missing post" && /reconnect/i.test(told.data.error ?? ""), told);
+  missingMedia.delete("m_missing");
+  commentErrors.set("m_missing", expiredToken);
+  const refused = await checkNow();
+  check("with nothing read and nothing gone, it fails with the reason", !refused.ok && /reconnect/i.test(refused.error), refused);
+  commentErrors.clear();
+  comments.m_any.pop();
+  delete comments.m_live;
+  delete comments.m_missing;
+  await prisma.automationRun.deleteMany({ where: { commentId: { in: ["c_live", "c_restored", "c_after_vanish", "c_newer"] } } });
+  await prisma.automationRule.deleteMany({ where: { id: { in: [watched.id, live.id] } } });
+
   void ingestComments;
-  void user;
 
   console.log("\n{username} and plurals");
   check("@{username} doesn't double the @", fill("Sent you a DM, @{username}!", "ana") === "Sent you a DM, @ana!");

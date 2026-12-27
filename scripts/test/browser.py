@@ -27,7 +27,7 @@ OUT = Path(os.environ["CUE_TEST_OUT"])
 
 OWNER = "maya@northwind.example"  # also a platform admin, see run-browser-tests.mjs
 MANAGER = "sam@northwind.example"
-BAKER = "theo@lakeside.example"  # 120 published posts, a draft and a failed one, see queue-seed.ts
+BAKER = "theo@lakeside.example"  # 120 published posts, a draft, a failed one and five automations, see queue-seed.ts
 SESSION_COOKIE = "sb-localhost-auth-token"
 SCREENS = {"computer": {"width": 1440, "height": 900}, "phone": {"width": 390, "height": 844}}
 # More at once is slower: every page is drawn by the processor.
@@ -977,6 +977,73 @@ async def an_admin_looks_in(browser, states):
         v.assert_no_problems()
 
 
+# ----------------------------------------------------------------- automations
+
+async def a_post_that_left_instagram(browser, states):
+    """The automation that watches it says so after half an hour, and goes on by itself once the post is back."""
+    async with Visitor(browser, states[BAKER]) as v, Visitor(browser, states[OWNER]) as admin:
+        page = v.page
+        cards = page.get_by_role("article")
+        gone = "a post Instagram can't find"
+
+        async def shown(name, post, advice="or edit it and pick another post."):
+            """This automation's card names its post, and links to it or says that it is gone and what to do."""
+            card = cards.filter(has=page.get_by_role("heading", name=name))
+            if post is None:
+                await expect(card).to_contain_text(f"{gone}: “{name}, comment BREAD”")
+                await expect(card).to_contain_text(advice)
+            else:
+                await expect(card).not_to_contain_text(gone)
+                await expect(card).to_contain_text(f"{name}, comment BREAD")
+            links = await card.get_by_role("link").evaluate_all("(all) => all.map((a) => a.href)")
+            assert links == ([] if post is None else [f"https://www.instagram.com/p/{post}/"]), f"{name} links to {links}"
+
+        await v.open("/automations")
+        await shown("Sourdough class", None)
+        await shown("Newest loaf", None, "or edit it, choose “One post” and pick another post.")
+        await shown("Opening hours", None)
+        await shown("Rye course", "gone-just-now")  # for six minutes: too soon to tell
+        # What the card says to do. This post was scheduled in Cue: now that it's out, it is one of Instagram's.
+        await page.get_by_role("button", name="Sourdough class", exact=True).click()
+        editor = page.get_by_role("dialog")
+        await expect(editor.get_by_role("button", name="Already on Instagram", pressed=True)).to_be_visible()
+        await expect(editor.get_by_role("button", name="Choose a different post")).to_be_visible()
+        await editor.get_by_role("button", name="Cancel").click()
+        await expect(editor).to_have_count(0)
+
+        filters = page.get_by_role("navigation", name="Show automations")
+        await filters.get_by_role("button", name="Needs attention").click()
+        await expect(cards).to_have_count(3)
+
+        # Opening hours is back: its card says so as soon as it is asked for.
+        await page.get_by_role("button", name="Check @lakesidebakery's comments now").click()
+        told = messages(v, "Instagram can't find the posts of")
+        await expect(told).to_contain_text("They may be deleted or archived.")
+        for name in ("Sourdough class", "Newest loaf", "Rye course"):
+            await expect(told).to_contain_text(f"“{name}”")
+        await expect(told).not_to_contain_text("Opening hours")
+        await expect(cards).to_have_count(2)
+        await filters.get_by_role("button", name="All").click()
+        await shown("Opening hours", "here-again")
+        await shown("Sourdough class", None)
+        # Started from one card, only that card's post counts.
+        for name, words in (("Sourdough class", "Instagram can't find this automation's post."), ("Opening hours", "Checked 1 comment. No new matches.")):
+            await page.get_by_role("button", name=f"Actions for {name}").click()
+            await page.get_by_role("menuitem", name="Check comments now").click()
+            await expect(messages(v, words)).to_be_visible()
+        v.assert_no_problems()
+
+        # The job counts them apart from what went wrong. Instagram has no stand-in for the demo workspace, so its accounts fail.
+        answer = await v.context.request.post(BASE + "/api/cron/automations", headers={"Authorization": "Bearer test-cron"})
+        job = await answer.json()
+        assert job["missingPosts"] == 3 and job["errors"] == len(job["problems"]) > 0, f"the job answered {job}"
+        assert not [p for p in job["problems"] if "lakeside" in p], f"a post that is gone is an error: {job['problems']}"
+        for path in ("/admin/system", "/admin/platform"):
+            words = f"3 missing posts · problems: {' · '.join(job['problems'])}"
+            assert words in await admin.open(path), f"{path} doesn't show “{words}”"
+        admin.assert_no_problems()
+
+
 def all_checks():
     for path in PUBLIC_PAGES:
         yield f"public {path}", public_page(path)
@@ -1006,6 +1073,7 @@ def all_checks():
     yield "queue: the list stays where it is", the_list_stays_where_it_is
     yield "queue: a search waits for the connection", a_search_waits_for_the_connection
     yield "queue: an admin looking in can see more too", an_admin_looks_in
+    yield "automations: a post that left Instagram", a_post_that_left_instagram
 
 
 async def main():

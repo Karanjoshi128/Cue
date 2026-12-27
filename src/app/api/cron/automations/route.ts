@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
   try {
     const result = await runAutomations();
     if (!("skipped" in result)) {
-      await recordHeartbeat("automations", true, { ...result });
+      await recordHeartbeat("automations", true, { ...result, problems: result.problems.slice(0, 20) });
     }
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {

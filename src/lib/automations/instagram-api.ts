@@ -25,6 +25,13 @@ export class InstagramApiError extends Error {
   }
 }
 
+/** "Object with ID '...' does not exist, cannot be loaded due to missing permissions, ..." */
+function isUnknownObject(err: unknown): boolean {
+  return (
+    err instanceof InstagramApiError && !err.retryable && err.code === 100 && err.subcode === 33
+  );
+}
+
 interface MetaError {
   message?: string;
   error_user_msg?: string;
@@ -171,6 +178,30 @@ export async function listComments(
     url = res.paging?.next;
   }
   return out;
+}
+
+/**
+ * A post's comments, or null when the post isn't on Instagram any more
+ * (deleted or archived). Instagram answers the same when only the comments
+ * are off limits, so this asks for the post itself, which needs no more than
+ * basic access.
+ */
+export async function listCommentsUnlessGone(
+  token: string,
+  mediaId: string,
+): Promise<InstagramComment[] | null> {
+  try {
+    return await listComments(token, mediaId);
+  } catch (err) {
+    if (!isUnknownObject(err)) throw err;
+    try {
+      await call<{ id: string }>(`${GRAPH}/${mediaId}?fields=id`, token);
+    } catch (postErr) {
+      if (isUnknownObject(postErr)) return null;
+      throw postErr;
+    }
+    throw err;
+  }
 }
 
 /** Posts a public reply under a comment, as the account. */

@@ -24,6 +24,7 @@ function check(name: string, cond: unknown, extra?: unknown) {
 }
 
 let mediaCalls = 0;
+let caption = "Cold brew is back";
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 globalThis.fetch = (async (input: RequestInfo | URL) => {
   const u = new URL(String(input));
@@ -35,7 +36,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
       await new Promise((r) => setTimeout(r, 50));
       return json({
         data: [
-          { id: "111", caption: "Cold brew is back", media_type: "IMAGE", media_url: "https://cdn.example/111.jpg", permalink: "https://www.instagram.com/p/111/" },
+          { id: "111", caption, media_type: "IMAGE", media_url: "https://cdn.example/111.jpg", permalink: "https://www.instagram.com/p/111/" },
           { id: "222", caption: "Roasting day", media_type: "VIDEO", thumbnail_url: "https://cdn.example/222.jpg", media_url: "https://cdn.example/222.mp4", permalink: "https://www.instagram.com/reel/222/" },
           { id: "333", media_type: "IMAGE", permalink: "https://www.instagram.com/p/333/" }, // no image: skipped
         ],
@@ -101,6 +102,10 @@ async function main() {
   check("profile picture kept", read.avatarUrl === "https://cdn.example/me.jpg");
   check("within 15 minutes it isn't read again", (await refreshGrid(page.id)) === false && mediaCalls === 1);
   check("Refresh in the editor reads it anyway", (await refreshGrid(page.id, true)) === true && mediaCalls === 2);
+  caption = `${"a".repeat(139)}🍞`;
+  await refreshGrid(page.id, true).catch((e) => console.log(String(e).slice(-200)));
+  const [first] = (await prisma.bioPage.findUniqueOrThrow({ where: { id: page.id } })).grid as { caption: string }[];
+  check("a long caption is cut before an emoji, not through it", first.caption === "a".repeat(139), first.caption.slice(-5));
 
   console.log("\npublic page");
   check("a draft isn't public", (await getPublicBioPage("acme")) === null);

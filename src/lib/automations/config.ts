@@ -80,6 +80,13 @@ export const COPY = {
   },
 } as const;
 
+/**
+ * Instagram says a post doesn't exist when it's deleted or archived, but it has
+ * also said so during outages. The card calls it gone only once every check has
+ * said so for this long.
+ */
+export const POST_GONE_AFTER_MS = 30 * 60_000;
+
 /** Instagram only allows the private reply within this long of the comment. */
 export const PRIVATE_REPLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 

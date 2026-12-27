@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ensureFreshAccessToken } from "@/lib/tokens";
+import { cut } from "@/lib/cut";
 import {
   getOwnProfile,
   listRecentMedia,
@@ -24,7 +25,7 @@ function toTile(m: InstagramMedia): BioTile | null {
     id: m.id,
     image,
     permalink: m.permalink,
-    caption: (m.caption ?? "").slice(0, 140),
+    caption: cut(m.caption ?? "", 140),
     video: m.media_type === "VIDEO",
   };
 }

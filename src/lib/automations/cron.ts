@@ -4,6 +4,7 @@ import { RUN_RETENTION_DAYS } from "./config";
 import { pollAccount, processRun } from "./engine";
 import { sendFollowUps } from "./conversation";
 import { runSpikeAlerts } from "@/lib/alerts";
+import { cut } from "@/lib/cut";
 import { log } from "@/lib/log";
 
 /**
@@ -24,7 +25,9 @@ export async function runAutomations(budgetMs = 45_000) {
     followUps: 0,
     spikeAlerts: 0,
     purged: 0,
+    missingPosts: 0,
     errors: 0,
+    problems: [] as string[],
   };
   // Off everywhere until launch, except in workspaces unlocked early; each
   // account is then checked on its own (automationBlocker).
@@ -35,21 +38,27 @@ export async function runAutomations(budgetMs = 45_000) {
       platform: "INSTAGRAM",
       automationRules: { some: { enabled: true, trigger: "COMMENT" } },
     },
-    select: { id: true },
+    select: { id: true, displayName: true },
     orderBy: { commentsCheckedAt: { sort: "asc", nulls: "first" } },
   });
   summary.accounts = accounts.length;
-  for (const { id } of accounts) {
+  for (const { id, displayName } of accounts) {
     if (elapsed() > budgetMs * 0.5) break;
+    let reason: string | undefined;
     try {
       const r = await pollAccount(id);
       summary.polled++;
       summary.matched += r.matched;
       summary.sent += r.sent;
-      if (r.error) summary.errors++;
+      summary.missingPosts += r.missing.length;
+      reason = r.error;
     } catch (err) {
-      summary.errors++;
+      reason = err instanceof Error ? err.message : String(err);
       log.error("automations", "account poll failed", { accountId: id, err });
+    }
+    if (reason !== undefined) {
+      summary.errors++;
+      summary.problems.push(cut(`${displayName}: ${reason}`, 200));
     }
   }
 

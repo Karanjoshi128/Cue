@@ -1,7 +1,7 @@
 "use client";
 
 import { retryYoutubeThumbnail } from "@/lib/actions";
-import { useEffect, useMemo, useOptimistic, useState, useTransition } from "react";
+import { useEffect, useMemo, useOptimistic, useReducer, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { format, isToday, isTomorrow } from "date-fns";
@@ -21,6 +21,8 @@ import {
   setApproval,
 } from "@/lib/actions";
 import { unwrap } from "@/lib/action-result";
+import { needsApproval } from "@/lib/calendar-shared";
+import { nameOf, tellHowItWent, useLivePosts } from "@/lib/post-watch";
 import { useOnline } from "@/lib/use-online";
 import {
   ApprovalDecisionNote,
@@ -70,6 +72,7 @@ interface TargetLite {
   status: TargetStatus;
   error: string | null;
   enhancementError?: string | null;
+  /** Its own thumbnail isn't on YouTube yet. */
   thumbnailPending?: boolean;
   permalink: string | null;
 }
@@ -84,6 +87,8 @@ interface PostLite {
   id: string;
   body: string;
   status: PostStatus;
+  /** Its status when the list was loaded, if it has gone out or failed since. The list keeps it in that place. */
+  loadedAs?: PostStatus;
   approval: ApprovalStatus;
   createdVia: string;
   /** What the approver has to see; null when there's nothing to approve. */
@@ -124,6 +129,7 @@ function applyChange(posts: PostLite[], change: QueueChange): PostLite[] {
           ? {
               ...p,
               status: "PUBLISHING",
+              loadedAs: undefined,
               scheduledAt: new Date().toISOString(),
               targets: p.targets.map((t) =>
                 t.status === "FAILED" ? { ...t, status: "SCHEDULED", error: null } : t,
@@ -163,12 +169,12 @@ type QueueRow =
   | { kind: "header"; key: string; title: string; hint: string; tone: string; count: number }
   | { kind: "post"; post: PostLite; timeOnly: boolean };
 
-function needsAttention(p: PostLite) {
-  if (p.status === "FAILED" || p.status === "PARTIAL") return true;
-  return (
-    (p.status === "DRAFT" || p.status === "SCHEDULED") &&
-    (p.approval === "PENDING" || p.approval === "CHANGES_REQUESTED")
-  );
+/** The status that says where a tab shows a post. Under the one it was loaded with it stays, so that nothing moves by itself. */
+const placeIn = (tab: Filter, p: PostLite) =>
+  p.loadedAs && (tab === "ALL" || tab === p.loadedAs) ? p.loadedAs : p.status;
+
+function needsAttention(status: PostStatus, approval: ApprovalStatus) {
+  return status === "FAILED" || status === "PARTIAL" || needsApproval({ status, approval });
 }
 
 const byTime = (dir: 1 | -1) => (a: PostLite, b: PostLite) =>
@@ -182,8 +188,9 @@ const byTime = (dir: 1 | -1) => (a: PostLite, b: PostLite) =>
  * which is newest first. Only the published posts may not all be here, so
  * their number comes separately.
  */
-function arrangeQueue(posts: PostLite[], ctx: DateCtx, publishedTotal: number): QueueRow[] {
+function arrangeQueue(posts: PostLite[], tab: Filter, ctx: DateCtx, publishedTotal: number): QueueRow[] {
   const rows: QueueRow[] = [];
+  const at = (p: PostLite) => placeIn(tab, p);
   const add = (
     key: string,
     title: string,
@@ -198,11 +205,11 @@ function arrangeQueue(posts: PostLite[], ctx: DateCtx, publishedTotal: number): 
     for (const post of list) rows.push({ kind: "post", post, timeOnly });
   };
 
-  const attention = posts.filter(needsAttention);
-  const rest = posts.filter((p) => !needsAttention(p));
+  const attention = posts.filter((p) => needsAttention(at(p), p.approval));
+  const rest = posts.filter((p) => !needsAttention(at(p), p.approval));
   // "Post now" can be PUBLISHING without a time; it belongs under today.
   const upcoming = rest
-    .filter((p) => (p.status === "SCHEDULED" && p.scheduledAt) || p.status === "PUBLISHING")
+    .filter((p) => (at(p) === "SCHEDULED" && p.scheduledAt) || at(p) === "PUBLISHING")
     .sort(byTime(1));
 
   add(
@@ -212,8 +219,8 @@ function arrangeQueue(posts: PostLite[], ctx: DateCtx, publishedTotal: number): 
     "text-fault",
     [...attention].sort(
       (a, b) =>
-        Number(b.status === "FAILED" || b.status === "PARTIAL") -
-          Number(a.status === "FAILED" || a.status === "PARTIAL") || byTime(1)(a, b),
+        Number(at(b) === "FAILED" || at(b) === "PARTIAL") -
+          Number(at(a) === "FAILED" || at(a) === "PARTIAL") || byTime(1)(a, b),
     ),
   );
 
@@ -222,7 +229,8 @@ function arrangeQueue(posts: PostLite[], ctx: DateCtx, publishedTotal: number): 
   for (const p of upcoming) {
     const key = p.scheduledAt ? format(new Date(p.scheduledAt), "yyyy-MM-dd", ctx) : today;
     // Still on standby after its day has passed, e.g. while publishing was paused.
-    const bucket = key < today ? "overdue" : key;
+    const late = key < today && (p.status === "SCHEDULED" || p.status === "PUBLISHING");
+    const bucket = late ? "overdue" : key;
     days.set(bucket, [...(days.get(bucket) ?? []), p]);
   }
   for (const [key, list] of days) {
@@ -244,14 +252,14 @@ function arrangeQueue(posts: PostLite[], ctx: DateCtx, publishedTotal: number): 
     "Drafts",
     "Not scheduled to go out",
     "text-muted-foreground/50",
-    rest.filter((p) => p.status === "DRAFT" || (p.status === "SCHEDULED" && !p.scheduledAt)),
+    rest.filter((p) => at(p) === "DRAFT" || (at(p) === "SCHEDULED" && !p.scheduledAt)),
   );
   add(
     "published",
     "Published",
     "Latest first",
     "text-live",
-    rest.filter((p) => p.status === "PUBLISHED").sort(byTime(-1)),
+    rest.filter((p) => at(p) === "PUBLISHED").sort(byTime(-1)),
     false,
     publishedTotal,
   );
@@ -309,8 +317,17 @@ export function QueueList({
   waiting?: WaitingList | null;
 }) {
   const router = useRouter();
+  const asItStands = useLivePosts(serverPosts);
+  const livePosts = useMemo(
+    () =>
+      serverPosts.map((p) => {
+        const now = asItStands(p);
+        return now.status === p.status ? now : { ...now, loadedAs: p.status };
+      }),
+    [serverPosts, asItStands],
+  );
   // Every action below shows its result at once (see QueueChange).
-  const [posts, applyOptimistic] = useOptimistic(serverPosts, applyChange);
+  const [posts, applyOptimistic] = useOptimistic(livePosts, applyChange);
   const ctx = useMemo(() => ({ in: zoned(timeZone) }), [timeZone]);
   const [filter, setFilter] = useState<Filter>(initialFilter);
   const [query, setQuery] = useState(search);
@@ -318,11 +335,15 @@ export function QueueList({
   const [pending, startTransition] = useTransition();
   // Apart from the actions, so their buttons stay usable while more posts load.
   const [loading, startLoading] = useTransition();
-  const [confirmId, setConfirmId] = useState<string | null>(null);
+  // The post that is asked about stays while the dialog closes.
+  const [toDelete, setToDelete] = useState<{ post: PostLite; asking: boolean } | null>(null);
+  const closeDialog = () => setToDelete((d) => d && { ...d, asking: false });
   const [openComments, setOpenComments] = useState<Set<string>>(new Set());
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // A card that has faded out can bring back the list from just before the newest one. So the newest is drawn again then.
+  const [, drawAgain] = useReducer((n: number) => n + 1, 0);
 
-  // The database's numbers, moved by what an action shows early.
+  // The database's numbers, moved by what an action shows early and by the posts that went out since.
   const counts = useMemo(() => {
     const c = { ...serverCounts };
     for (const p of serverPosts) {
@@ -340,7 +361,7 @@ export function QueueList({
   const q = typed.toLowerCase();
   const shown = posts.filter(
     (p) =>
-      (filter === "ALL" || p.status === filter) &&
+      (filter === "ALL" || placeIn(filter, p) === filter) &&
       (!q ||
         p.body.toLowerCase().includes(q) ||
         p.clientName.toLowerCase().includes(q)),
@@ -350,7 +371,7 @@ export function QueueList({
   const searching = withPublished && !allLoaded && q !== "" && typed !== search;
   const shownPublished = shown.filter((p) => p.status === "PUBLISHED").length;
   const publishedTotal = q ? shownPublished + (typed === search ? moreMatches : 0) : counts.PUBLISHED;
-  const rows = arrangeQueue(shown, ctx, publishedTotal);
+  const rows = arrangeQueue(shown, filter, ctx, publishedTotal);
 
   // What the end of the list says about the published ones.
   const more = withPublished && !searching && publishedTotal > shownPublished;
@@ -455,25 +476,23 @@ export function QueueList({
     });
   }
 
-  // A retry publishes inside the request, which can take a while: the row
-  // shows "Publishing" until it's done, then where it landed.
-  function onRetry(id: string) {
-    const t = toast.loading("Retrying the failed accounts…");
+  // The post is sent after the answer: the row shows "Publishing" until useLivePosts hears more.
+  function onRetry(post: PostLite) {
     startTransition(async () => {
-      applyOptimistic({ kind: "retry", id });
+      applyOptimistic({ kind: "retry", id: post.id });
       try {
-        unwrap(await retryPost(id));
-        toast.dismiss(t);
+        unwrap(await retryPost(post.id));
+        toast.success("Trying the failed accounts again…");
+        tellHowItWent(post.id, post.body);
       } catch (e) {
-        toast.dismiss(t);
         toast.error(e instanceof Error ? e.message : "Retry failed");
       }
     });
   }
   function onDelete() {
-    if (!confirmId) return;
-    const id = confirmId;
-    setConfirmId(null);
+    if (!toDelete?.asking) return;
+    const { id } = toDelete.post;
+    closeDialog();
     startTransition(async () => {
       applyOptimistic({ kind: "delete", id });
       try {
@@ -560,7 +579,7 @@ export function QueueList({
             {q
               ? "Try a client name or a word from the caption."
               : filter === "FAILED"
-                ? "No failed posts. Everything went out as planned."
+                ? `No failed posts. ${counts.PUBLISHING ? `Going out right now: ${counts.PUBLISHING}.` : "Everything went out as planned."}`
                 : "Posts you write show up here."}
           </p>
           {!q && (
@@ -571,7 +590,7 @@ export function QueueList({
         </div>
       ) : (
         <ul className="space-y-3">
-          <AnimatePresence initial={false}>
+          <AnimatePresence initial={false} onExitComplete={drawAgain}>
             {rows.map((row) => {
               if (row.kind === "header") {
                 return (
@@ -651,7 +670,7 @@ export function QueueList({
                         <span className="truncate text-sm font-semibold">
                           {post.clientName}
                         </span>
-                        {approvalMeta[post.approval] && (
+                        {needsApproval(post) && (
                           <span
                             className={cn(
                               "rounded-md px-1.5 py-0.5 text-[0.6875rem] font-medium",
@@ -712,7 +731,7 @@ export function QueueList({
                     </div>
                   </div>
 
-                  {post.targets.filter((t) => t.thumbnailPending).map((t) => <div key={t.id} className="border-t px-4 py-3 text-xs"><p className="text-muted-foreground">YouTube thumbnail: {t.enhancementError || "waiting for processing and the next publishing check"}</p>{t.enhancementError && <Button size="xs" variant="outline" disabled={pending} className="mt-2" onClick={() => startTransition(async () => { try { unwrap(await retryYoutubeThumbnail(t.id)); toast.success("Thumbnail queued for the next check"); router.refresh(); } catch (e) { toast.error(e instanceof Error ? e.message : "Could not retry."); } })}>Retry thumbnail only</Button>}</div>)}
+                  {post.targets.filter((t) => t.thumbnailPending && t.status === "PUBLISHED").map((t) => <div key={t.id} className="border-t px-4 py-3 text-xs"><p className="text-muted-foreground">YouTube thumbnail: {t.enhancementError || "waiting for processing and the next publishing check"}</p>{t.enhancementError && <Button size="xs" variant="outline" disabled={pending} className="mt-2" onClick={() => startTransition(async () => { try { unwrap(await retryYoutubeThumbnail(t.id)); toast.success("Thumbnail queued for the next check"); router.refresh(); } catch (e) { toast.error(e instanceof Error ? e.message : "Could not retry."); } })}>Retry thumbnail only</Button>}</div>)}
                   {/* Action strip */}
                   <div className="bg-muted/35 flex flex-wrap items-center gap-1 border-t px-3 py-2">
                     {editable &&
@@ -788,7 +807,7 @@ export function QueueList({
                           size="sm"
                           variant="outline"
                           disabled={pending}
-                          onClick={() => onRetry(post.id)}
+                          onClick={() => onRetry(post)}
                         >
                           <RotateCw /> Retry
                         </Button>
@@ -797,7 +816,7 @@ export function QueueList({
                         size="icon-sm"
                         variant="ghost"
                         disabled={pending}
-                        onClick={() => setConfirmId(post.id)}
+                        onClick={() => setToDelete({ post, asking: true })}
                         aria-label="Delete post"
                         className="hover:text-destructive"
                       >
@@ -916,19 +935,21 @@ export function QueueList({
       </div>
 
       <Dialog
-        open={Boolean(confirmId)}
-        onOpenChange={(o) => !o && setConfirmId(null)}
+        open={Boolean(toDelete?.asking)}
+        onOpenChange={(o) => !o && closeDialog()}
       >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Delete this post?</DialogTitle>
+            {/* Its name, because the list may have moved on: a post that just went out comes in on top. */}
+            {toDelete?.post.body.trim() && <p className="text-sm font-medium wrap-break-word">{nameOf(toDelete.post.body)}</p>}
             <DialogDescription>
               This can&apos;t be undone. Anything already published stays live
               on the platform.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmId(null)}>
+            <Button variant="outline" onClick={closeDialog}>
               Cancel
             </Button>
             <Button variant="destructive" onClick={onDelete} disabled={pending}>

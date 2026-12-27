@@ -2,7 +2,7 @@
 // answers the calls Cue makes to the social platforms, so a post can be
 // published from the browser without leaving this machine.
 //
-// A caption with [slow] in it takes a few seconds to post, and one with
+// A caption with [slow] in it takes 12 seconds to post, and one with
 // [refused] is turned down. Connecting an account with the code "silent" gets
 // no answer: Cue's own time limit has to end the call, 100 times sooner here.
 // Any other code is LinkedIn's answer for one Company Page; after the code
@@ -39,7 +39,7 @@ globalThis.fetch = async function fetch(input, init) {
   }
   if (url.pathname !== "/rest/posts") return Response.json({ message: `No stand-in for ${url.pathname}` }, { status: 404 });
   const body = String(init?.body ?? "");
-  if (body.includes("slow")) await new Promise((r) => setTimeout(r, 4000));
+  if (body.includes("slow")) await new Promise((r) => setTimeout(r, 12_000));
   if (body.includes("refused")) return Response.json({ status: 422, message: "Turned down by the stand-in" }, { status: 422 });
   return new Response(null, { status: 201, headers: { "x-restli-id": `urn:li:share:${Date.now()}${++posted}` } });
 };

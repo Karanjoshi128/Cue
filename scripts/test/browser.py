@@ -544,8 +544,23 @@ async def write(visitor, text, client="Sunmeadow Organics", account="LinkedIn"):
     await page.get_by_label("Caption", exact=True).fill(text)
 
 
+def rows_with(page, text):
+    """On the page itself: a message above it is a list item too."""
+    return page.get_by_role("main").get_by_role("listitem").filter(has_text=text)
+
+
 def row_with(page, text):
-    return page.get_by_role("listitem").filter(has_text=text).first
+    return rows_with(page, text).first
+
+
+def messages(visitor, text):
+    """The messages on this visitor's page that name the post."""
+    return visitor.page.locator("[data-sonner-toast]", has_text=text)
+
+
+async def section(row):
+    """The title above this row in the Queue: Today, Published and so on."""
+    return await row.evaluate("(e) => { while (!e.querySelector('h2')) e = e.previousElementSibling; return e.querySelector('h2').textContent; }")
 
 
 async def choices_are_remembered(browser, states):
@@ -600,28 +615,165 @@ async def drafts_and_schedules(browser, states):
 
 
 async def post_now(browser, states):
-    text = "Browser check: post it now"
-    async with Visitor(browser, states[OWNER]) as v:
+    text = "Browser check: [slow] post it now"
+    async with Visitor(browser, states[OWNER]) as v, Visitor(browser, states[MANAGER]) as other:
+        await other.go("/dashboard")
         await write(v, text)
         await v.page.get_by_role("button", name="Post now").click()
         await v.page.wait_for_url("**/calendar")
-        await v.go("/queue")
-        row = row_with(v.page, text)
-        await expect(row.get_by_text("Published", exact=True)).to_be_visible()
+        # LinkedIn takes its time, and Cue didn't wait for it.
+        await v.page.get_by_role("button", name=text).first.click()
+        panel = v.page.get_by_role("dialog")
+        await expect(panel.get_by_text("Publishing", exact=True)).to_be_visible()
+        # A colleague sees it in the Queue, and starts to write a note.
+        await other.page.get_by_role("link", name="Queue", exact=True).click()
+        row = row_with(other.page, text)
+        await expect(row.get_by_text("Publishing", exact=True)).to_be_visible()
+        above = await section(row)
+        assert above != "Published", above
+        await row.get_by_role("button", name="Toggle comments").click()
+        await row.get_by_label("Add a note").fill("Half a no")
+
+        # Now it's out, and both screens say so by themselves: in place, and with a message for whoever pressed the button.
+        await asyncio.gather(
+            expect(messages(v, text)).to_contain_text("Published", timeout=40_000),
+            expect(panel.get_by_role("link", name="View post")).to_be_visible(timeout=40_000),
+            expect(row.get_by_text("Published", exact=True)).to_be_visible(timeout=40_000),
+        )
+        await asyncio.sleep(1)
+        assert await other.page.locator("[data-sonner-toast]").count() == 0, "the colleague got a message"
+        await expect(panel.get_by_text("Publishing", exact=True)).to_have_count(0)
+        await expect(row.get_by_label("Add a note")).to_have_value("Half a no")
         link = await row.get_by_role("link", name="View").get_attribute("href")
         assert link.startswith("https://www.linkedin.com/feed/update/urn:li:share:"), link
+        # The list isn't put in order again under the colleague's hands. It's under Published as well now.
+        assert (still := await section(row)) == above, f"it moved from {above} to {still}"
+        for name in ("Publishing", "Published"):
+            await tab(other.page, name).click()
+            await expect(row.get_by_text("Published", exact=True)).to_be_visible()
         v.assert_no_problems()
+        other.assert_no_problems()
 
 
 async def a_refused_post_says_why(browser, states):
-    text = "Browser check: [refused] by the platform"
+    text, why = "Browser check: [refused] by the platform", "Turned down by the stand-in"
+    async with Visitor(browser, states[OWNER]) as v, Visitor(browser, states[MANAGER]) as other:
+        page = v.page
+
+        async def the_publisher_comes_by_twice():
+            for _ in range(2):
+                run = await v.context.request.post(BASE + "/api/cron/publish", headers={"Authorization": f"Bearer {os.environ['CRON_SECRET']}"})
+                assert run.ok, f"the publisher answered {run.status}"
+
+        await write(v, text)
+        await page.get_by_role("button", name="Post now").click()
+        await expect(messages(v, text)).to_contain_text("Cue tries again in a few minutes", timeout=40_000)
+        await expect(messages(v, text)).to_contain_text(why)
+        await the_publisher_comes_by_twice()
+        await expect(messages(v, text).filter(has_text="Couldn't publish")).to_contain_text(why, timeout=40_000)
+
+        # Trying again, from the Queue. A page that is still open from before can't do it a second time.
+        await other.go("/queue?status=FAILED")
+        await v.go("/queue?status=FAILED")
+        row = row_with(page, text)
+        await row.get_by_role("button", name="Retry").click()
+        await expect(page.get_by_text("Trying the failed accounts again")).to_be_visible()
+        await expect(rows_with(page, text)).to_have_count(0)
+        await tab(page, "Publishing").click()
+        await expect(row.get_by_text(why)).to_be_visible(timeout=40_000)
+        await expect(row.get_by_text("Publishing", exact=True)).to_be_visible()
+        await expect(messages(v, text)).to_contain_text("Cue tries again in a few minutes", timeout=40_000)
+        await row_with(other.page, text).get_by_role("button", name="Retry").click()
+        await expect(other.page.get_by_text("Only posts that failed can be tried again")).to_be_visible()
+        await the_publisher_comes_by_twice()
+        await expect(row.get_by_text("Failed", exact=True)).to_be_visible(timeout=40_000)
+
+        # And from the calendar. The post's panel says it all there, and a message would lie on its buttons:
+        # the one from before goes when the panel opens, and none comes while it's open.
+        await page.get_by_role("link", name="Calendar", exact=True).click()
+        await page.get_by_role("button", name=text).first.click()
+        panel = page.get_by_role("dialog")
+        await expect(panel.get_by_text(why)).to_be_visible()
+        await expect(messages(v, text)).to_have_count(0, timeout=3_000)
+        await panel.get_by_role("button", name="Retry").click()
+        await expect(panel.get_by_text(why)).to_have_count(0)
+        await expect(panel.get_by_role("button", name="Retry")).to_have_count(0)
+        await expect(panel.get_by_text(why)).to_be_visible(timeout=40_000)
+        await asyncio.sleep(1)
+        await expect(messages(v, text)).to_have_count(0, timeout=1)
+
+        # Failed for good, it comes into the drawer by itself.
+        await page.keyboard.press("Escape")
+        await page.get_by_role("button", name="Unscheduled").click()
+        drawer = page.get_by_role("complementary", name="Unscheduled")
+        await expect(drawer.get_by_text("Waiting for approval")).to_be_visible()
+        await expect(drawer.get_by_text(text)).to_have_count(0)
+        await the_publisher_comes_by_twice()
+        await expect(drawer.get_by_text(text)).to_be_visible(timeout=40_000)
+
+        # Tried again on the screen where it failed. That screen knows it before it has asked how the post stands.
+        await drawer.get_by_text(text).click()
+        answers = await hold(page, re.compile(r"/api/posts/status\?"), "GET")
+        await panel.get_by_role("button", name="Retry").click()
+        await expect(page.get_by_text("Trying the failed accounts again")).to_be_visible()
+        await asyncio.sleep(1)
+        await expect(panel.get_by_role("button", name="Retry")).to_have_count(0)
+        answers.set()
+
+        # A colleague deletes it meanwhile: it's gone here too, and the calendar's keys work again.
+        await row_with(other.page, text).get_by_role("button", name="Delete post").click()
+        question = other.page.get_by_role("dialog")
+        await expect(question).to_contain_text(text)
+        await question.get_by_role("button", name="Delete post").click()
+        await expect(panel).to_have_count(0, timeout=40_000)
+        await expect(page.get_by_role("main").get_by_text(text)).to_have_count(0)
+        await page.keyboard.press("m")
+        await page.wait_for_url("**view=month**")
+        v.assert_no_problems()
+
+
+async def what_left_the_calendar_stays_closed(browser, states):
+    async with Visitor(browser, states[MANAGER]) as v:
+        page = v.page
+        await v.go("/calendar")
+        post, panel = page.get_by_role("main").get_by_role("button", name="Harvest week").first, page.get_by_role("dialog")
+        await expect(post).to_be_visible()
+        await page.keyboard.press("ArrowRight")  # the next week
+        await expect(post).to_have_count(0)
+        await page.keyboard.press("ArrowLeft")
+        await post.click()
+        await expect(panel).to_contain_text("Harvest week")
+        await page.go_back()  # to the next week, where this post isn't
+        await expect(panel).to_have_count(0)
+        await page.go_forward()
+        await expect(post).to_be_visible()
+        await asyncio.sleep(0.5)
+        await expect(panel).to_have_count(0, timeout=1)
+        v.assert_no_problems()
+
+
+async def one_that_waits_for_approval(browser, states):
+    text = "Browser check: read this first"
     async with Visitor(browser, states[OWNER]) as v:
         await write(v, text)
+        await v.page.get_by_role("radio", name="Approve first").click()
         await v.page.get_by_role("button", name="Post now").click()
-        await v.page.wait_for_url("**/calendar")
-        await v.go("/queue")
-        await expect(row_with(v.page, text).get_by_text("Turned down by the stand-in")).to_be_visible()
+        await v.page.wait_for_url("**/queue")
+        await expect(v.page.get_by_text("Saved. It goes out once it's approved.")).to_be_visible()
+        await expect(row_with(v.page, text).get_by_text("In review", exact=True)).to_be_visible()
         v.assert_no_problems()
+
+
+async def how_a_post_stands_is_private(browser, states):
+    async with Visitor(browser, states[BAKER]) as v, Visitor(browser, states[MANAGER]) as stranger, Visitor(browser) as nobody:
+        queue = await (await v.context.request.get(BASE + "/queue")).text()
+        post = re.search(r'\\"id\\":\\"([\w-]+)\\",\\"body\\":\\"Bread of the day', queue)[1]
+
+        async def told(who):
+            answer = await who.context.request.get(f"{BASE}/api/posts/status?ids={post}")
+            return answer.status, len((await answer.json()).get("posts", []))
+
+        assert (told_all := [await told(who) for who in (v, stranger, nobody)]) == [(200, 1), (200, 0), (401, 0)], told_all
 
 
 # --------------------------------------------- a Queue with more than it loads
@@ -686,6 +838,7 @@ async def more_published_posts(browser, states):
         await tab(page, "Published").click()
         await page.get_by_role("button", name="Show more").click()
         await expect(showing(page, "100 of 119")).to_be_visible()
+        await expect(page.get_by_role("main").get_by_role("button", name="Delete post")).to_have_count(100)
         await expect(tab(page, "Published")).to_have_attribute("aria-selected", "true")
         await tab(page, "Failed").click()
         await expect(page.get_by_text("Showing ")).to_have_count(0)
@@ -767,7 +920,8 @@ async def the_list_stays_where_it_is(browser, states):
     async with Visitor(browser, states[MANAGER]) as v:
         await v.go("/queue")
         asked = []
-        v.page.on("request", lambda r: "/queue" in r.url and r.method == "GET" and asked.append(r.url))
+        # Only that: the list may load itself again when another check deletes a post that is going out.
+        v.page.on("request", lambda r: "q=kiln" in r.url and asked.append(r.url))
         await v.page.get_by_label("Search posts or clients").fill("kiln")
         await expect(row_with(v.page, "Sunmeadow Organics")).to_have_count(0)
         await v.page.wait_for_timeout(1000)
@@ -844,6 +998,9 @@ def all_checks():
     yield "compose: draft, schedule, delete", drafts_and_schedules
     yield "compose: post now", post_now
     yield "compose: a refused post says why", a_refused_post_says_why
+    yield "compose: one that waits for approval", one_that_waits_for_approval
+    yield "how a post stands is private", how_a_post_stands_is_private
+    yield "calendar: a post that left it stays closed", what_left_the_calendar_stays_closed
     yield "queue: more published posts when asked", more_published_posts
     yield "queue: a search finds an old post", an_old_post_is_found
     yield "queue: the list stays where it is", the_list_stays_where_it_is

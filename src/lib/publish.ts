@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { postsHeldForApproval } from "@/lib/approvals";
 import { publishingOptions, instagramUserTagSchema } from "@/lib/publishing-options";
@@ -17,10 +18,23 @@ import type {
 
 export const MAX_ATTEMPTS = 3;
 
+/**
+ * Set once Cue is told to stop, by a deploy or a reboot. It starts no other
+ * post or comment from then on: what is still due goes out from the next copy
+ * of Cue. Not in a script, which would no longer end at Ctrl+C.
+ */
+let stopping = false;
+if (process.env.NEXT_RUNTIME === "nodejs") {
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => (stopping = true));
+}
+
 // A target still PROCESSING this long after its post was due belongs to a run
 // that died mid-publish (function timeout or crash). Nothing else would ever
 // pick it up again, because only SCHEDULED targets are claimed.
 const STALE_PROCESSING_MS = 20 * 60 * 1000;
+
+/** No send takes this long: a target claimed longer ago isn't on its way any more. */
+export const STUCK_AFTER_MS = 10 * 60 * 1000;
 
 // A run publishes for this long, so the target in hand can still record its
 // result before the function is killed. It claims no new target towards the end:
@@ -105,6 +119,7 @@ export async function publishDueTargets(
   }
   const startedAt = Date.now();
   await releaseStaleTargets(now);
+  await rollUpFinishedPosts();
 
   const due = await prisma.postTarget.findMany({
     where: {
@@ -136,17 +151,24 @@ export async function publishDueTargets(
   const held = await postsHeldForApproval([...new Set(due.map((t) => t.postId))]);
 
   for (const target of due) {
-    if (held.get(target.postId) === "approval") continue;
+    if (held.get(target.postId) === "approval") {
+      touched.add(target.postId); // it may be partly out, and ends here
+      continue;
+    }
     // Out of time: leave the rest SCHEDULED for the next run.
-    if (Date.now() - startedAt > CLAIM_UNTIL_MS) break;
+    if (stopping || Date.now() - startedAt > CLAIM_UNTIL_MS) break;
 
-    // Claim the target (optimistic lock on status, and on the post as this run
-    // read it: it may have been moved or sent back for review meanwhile).
-    const claim = await prisma.postTarget.updateMany({
-      where: { id: target.id, status: "SCHEDULED", post: { updatedAt: target.post.updatedAt } },
-      data: { status: "PROCESSING", attempts: { increment: 1 }, claimedAt: new Date() },
-    });
-    if (claim.count === 0) continue; // changed, or someone else grabbed it
+    // Claim the target (optimistic lock on status, and on both as this run read
+    // them: another run may have tried it meanwhile, or the post was moved or
+    // sent back for review).
+    const claim = await prisma.postTarget
+      .updateMany({
+        where: { id: target.id, status: "SCHEDULED", attempts: target.attempts, post: { updatedAt: target.post.updatedAt } },
+        data: { status: "PROCESSING", attempts: { increment: 1 }, claimedAt: new Date() },
+      })
+      // The run goes on: posts it has sent still need their status, below.
+      .catch((e) => log.error("publish", "couldn't claim a target", { targetId: target.id, err: e }));
+    if (!claim?.count) continue; // changed, or someone else grabbed it
     touched.add(target.postId);
 
     try {
@@ -233,11 +255,7 @@ export async function publishDueTargets(
   }
 
   // Roll up parent post statuses for any posts touched.
-  for (const id of touched) {
-    await rollUpPostStatus(id).catch((e) =>
-      log.error("publish", "post status not rolled up", { postId: id, err: e }),
-    );
-  }
+  await rollUpEach(touched);
 
   // Comments come last and only on time to spare. Nothing they throw may
   // escape: by now this run has published posts and must report them.
@@ -298,7 +316,7 @@ export async function postFirstComments(
   let commentsFailed = 0;
 
   for (const target of due) {
-    if (Date.now() > deadline) break;
+    if (stopping || Date.now() > deadline) break;
     const adapter = getAdapter(target.platform);
     const { externalPostId } = target;
     const text = target.post.firstComment;
@@ -374,11 +392,7 @@ function commentErrorFor(
 async function releaseStaleTargets(now: Date): Promise<void> {
   const stale = staleProcessingWhere(now, STALE_PROCESSING_MS);
   const error = "A previous publish attempt did not finish.";
-  const failed = await prisma.postTarget.findMany({
-    where: { ...stale, attempts: { gte: MAX_ATTEMPTS } },
-    select: { postId: true },
-  });
-  await prisma.postTarget.updateMany({
+  const failed = await prisma.postTarget.updateMany({
     where: { ...stale, attempts: { gte: MAX_ATTEMPTS } },
     data: { status: "FAILED", error },
   });
@@ -386,11 +400,8 @@ async function releaseStaleTargets(now: Date): Promise<void> {
     where: { ...stale, attempts: { lt: MAX_ATTEMPTS } },
     data: { status: "SCHEDULED", error },
   });
-  if (failed.length || retried.count) {
-    log.warn("publish", "released stale targets", { retried: retried.count, failed: failed.length });
-  }
-  for (const postId of new Set(failed.map((t) => t.postId))) {
-    await rollUpPostStatus(postId);
+  if (failed.count || retried.count) {
+    log.warn("publish", "released stale targets", { retried: retried.count, failed: failed.count });
   }
 }
 
@@ -418,25 +429,42 @@ export async function rollUpPostStatus(postId: string): Promise<void> {
   for (let tries = 0; tries < 5; tries++) {
     const post = await prisma.post.findUnique({
       where: { id: postId },
-      select: { updatedAt: true, approval: true, targets: { select: { status: true } } },
+      select: { updatedAt: true, status: true, scheduledAt: true, approval: true, targets: { select: { status: true } } },
     });
-    if (!post || post.targets.length === 0) return;
+    if (!post) return;
+    // Every account it was for is disconnected. Only a post that was on its
+    // way out has to stop: nothing else would ever end that.
+    if (post.targets.length === 0 && post.status !== "PUBLISHING") return;
 
     const statuses = post.targets.map((t) => t.status);
-    const allPublished = statuses.every((s) => s === "PUBLISHED");
+    // Saved again before any of it was sent, as a draft or for later: so it stays that.
+    const later = post.status === "DRAFT" || (post.status === "SCHEDULED" && post.scheduledAt !== null && post.scheduledAt > new Date());
+    if (later && statuses.every((s) => s === "SCHEDULED")) return;
+
+    const allPublished = statuses.length > 0 && statuses.every((s) => s === "PUBLISHED");
     const anyPublished = statuses.some((s) => s === "PUBLISHED");
     const anyPending = statuses.some(
       (s) => s === "SCHEDULED" || s === "PROCESSING",
     );
+    const unapproved = post.approval !== "APPROVED" && !statuses.includes("PROCESSING");
+    // Nobody can approve a post that is partly out. The accounts that still wait don't get it, and say why.
+    if (unapproved && anyPublished && statuses.includes("SCHEDULED")) {
+      await prisma.postTarget.updateMany({
+        where: { postId, status: "SCHEDULED", post: { approval: { not: "APPROVED" } } },
+        data: { status: "FAILED", attempts: MAX_ATTEMPTS, error: "Not sent, because the post isn't approved any more. Duplicate it in the calendar to send it here." },
+      });
+      continue;
+    }
     // Waits for approval, and none of it went out: as PUBLISHING nobody could approve it.
-    const waiting =
-      post.approval !== "APPROVED" && !anyPublished && !statuses.includes("PROCESSING");
+    const waiting = unapproved && !anyPublished;
 
     let status: Post["status"];
     if (allPublished) status = "PUBLISHED";
     else if (anyPending) status = waiting ? "SCHEDULED" : "PUBLISHING";
     else if (anyPublished) status = "PARTIAL";
     else status = "FAILED";
+    // No write: it would make a run that is sending the post skip its other accounts.
+    if (status === post.status) return;
 
     // updateMany: the post may have been deleted since it was read.
     const { count } = await prisma.post.updateMany({
@@ -447,36 +475,165 @@ export async function rollUpPostStatus(postId: string): Promise<void> {
   }
 }
 
-/** Publish a single post immediately ("Post now"). */
-export async function publishPostNow(postId: string): Promise<void> {
+/** One post's trouble doesn't end this for the others. */
+async function rollUpEach(postIds: Iterable<string>): Promise<void> {
+  for (const postId of postIds) {
+    await rollUpPostStatus(postId).catch((e) => log.error("publish", "post status not rolled up", { postId, err: e }));
+  }
+}
+
+/**
+ * Posts with nothing left to send, or nothing that may still go out, that don't
+ * say how it went: the run that sent them was killed before it wrote that, or
+ * the account they waited for is gone. No run would ever look at them again.
+ */
+export async function rollUpFinishedPosts(which: Prisma.PostWhereInput = {}): Promise<void> {
+  const posts = await prisma.post.findMany({
+    where: {
+      ...which,
+      OR: [
+        {
+          targets: { none: { status: { in: ["SCHEDULED", "PROCESSING"] } } },
+          // A planned post that has lost all its accounts stays planned.
+          OR: [{ status: "PUBLISHING" }, { status: "SCHEDULED", targets: { some: {} } }],
+        },
+        {
+          approval: { not: "APPROVED" },
+          targets: { none: { status: "PROCESSING" } },
+          // A planned post that waits for approval, and hasn't begun, is as it should be.
+          OR: [{ status: "PUBLISHING" }, { status: "SCHEDULED", targets: { some: { status: "PUBLISHED" } } }],
+        },
+      ],
+    },
+    select: { id: true },
+    take: 50,
+  });
+  await rollUpEach(posts.map((post) => post.id));
+}
+
+/** Whether the publisher would hold this post now. If so, it's back among those that wait for approval. */
+export async function waitsForApproval(postId: string): Promise<boolean> {
+  const approved = await prisma.post.count({ where: { id: postId, approval: "APPROVED" } });
+  if (approved && (await postsHeldForApproval([postId])).get(postId) !== "approval") return false;
+  await rollUpPostStatus(postId);
+  return true;
+}
+
+/**
+ * Makes a post due now, with new tries for the accounts that failed. Refused,
+ * with the reason, when it can't go out; the post then says where it stands.
+ */
+async function makeDueNow(postId: string): Promise<void> {
   if (await isPublishingPaused()) throw new ApiError(503, PAUSED_MESSAGE);
   // Never bypass the approval gate - otherwise the post flips to PUBLISHING but
   // publishDueTargets skips it, leaving it stuck with no recovery in the UI.
-  // Checked in the write itself: the approval may be taken back meanwhile.
+  // The same when no account is left to send it to. Both are checked in the
+  // write itself: either may change meanwhile.
   const held = (await postsHeldForApproval([postId])).get(postId) === "approval";
-  const { count } = held
-    ? { count: 0 }
-    : await prisma.post.updateMany({
-        where: { id: postId, approval: "APPROVED" },
-        data: { status: "PUBLISHING", scheduledAt: new Date() },
-      });
-  if (count === 0) {
+  const unsent = { in: ["SCHEDULED", "FAILED"] } satisfies Prisma.PostTargetWhereInput["status"];
+  // Both writes or neither: nothing would ever send a post that is PUBLISHING with failed accounts only.
+  const due = !held && (await prisma.$transaction(async (tx) => {
+    const { count } = await tx.post.updateMany({
+      where: { id: postId, approval: "APPROVED", targets: { some: { status: unsent } } },
+      data: { status: "PUBLISHING", scheduledAt: new Date() },
+    });
+    if (count === 0) return false;
+    // Reset attempts so previously-FAILED targets actually re-enter the due set.
+    await tx.postTarget.updateMany({
+      where: { postId, status: unsent },
+      data: { status: "SCHEDULED", attempts: 0, error: null },
+    });
+    return true;
+  }));
+  if (!due) {
+    await rollUpPostStatus(postId);
+    const post = await prisma.post.findUnique({
+      where: { id: postId },
+      select: { status: true, approval: true, _count: { select: { targets: true } } },
+    });
     throw new ApiError(
       409,
-      "This post is awaiting approval - approve it before publishing.",
+      held || post?.approval !== "APPROVED"
+        ? post?.status === "PARTIAL"
+          ? "This post isn't approved any more, and part of it is out. Duplicate it in the calendar to send it to the other accounts."
+          : "This post is awaiting approval - approve it before publishing."
+        : post._count.targets
+          ? "This post has already gone out, or is going out right now."
+          : "None of this post's accounts is connected any more.",
     );
   }
+}
 
-  // Reset attempts so previously-FAILED targets actually re-enter the due set.
-  await prisma.postTarget.updateMany({
-    where: { postId, status: { in: ["SCHEDULED", "FAILED"] } },
-    data: { status: "SCHEDULED", attempts: 0, error: null },
+/**
+ * Sends one post that is due now, and waits until that's done. No first
+ * comments: a post just published isn't due for one yet, the next cron sweep
+ * posts it. Only this post: other workspaces' due posts belong to the sweep,
+ * not to someone's "Post now".
+ */
+export async function sendDuePost(postId: string): Promise<void> {
+  try {
+    await publishDueTargets(new Date(Date.now() + 1000), { firstComments: false, postId });
+  } finally {
+    // Also when nothing was sent, because another run was quicker or the
+    // approval was taken back: the post must not stay PUBLISHING for that.
+    await rollUpPostStatus(postId);
+  }
+}
+
+// For LinkedIn and YouTube, Cue downloads the video or document first and holds
+// it in memory. Only this many posts with one are sent after a response at once:
+// the next ones wait here, or go out with the next sweep.
+const LARGE_AT_ONCE = 2;
+let large = 0;
+const line: (() => void)[] = [];
+
+/** Whether Cue has to hold a video or document to send this post. Instagram fetches its files itself. */
+async function isLarge(postId: string): Promise<boolean> {
+  const targets = await prisma.postTarget.count({
+    where: { postId, status: "SCHEDULED", platform: { not: "INSTAGRAM" }, post: { media: { some: { type: { not: "IMAGE" } } } } },
   });
-  // No first comments here: this runs inside the user's request, and a post
-  // just published isn't due for one yet. The next cron sweep posts it. Only
-  // this post: other workspaces' due posts belong to the sweep, not to
-  // someone's "Post now".
-  await publishDueTargets(new Date(Date.now() + 1000), { firstComments: false, postId });
+  return targets > 0;
+}
+
+/** Runs `send` as soon as fewer than LARGE_AT_ONCE others are running. */
+async function inLine(send: () => Promise<void>): Promise<void> {
+  if (large >= LARGE_AT_ONCE) await new Promise<void>((mine) => line.push(mine));
+  else large++;
+  try {
+    await send();
+  } finally {
+    const next = line.shift();
+    if (next) next();
+    else large--;
+  }
+}
+
+/**
+ * sendDuePost once the response has gone out: a video can take minutes, and
+ * whoever pressed "Post now" can leave the page meanwhile. If Cue stops in
+ * between, the post is still due and the next sweep sends it. Outside a
+ * request (scripts, tests) there is no "after", so it's sent now.
+ */
+export async function sendDuePostAfterResponse(postId: string): Promise<void> {
+  const send = async () => {
+    try {
+      if (await isLarge(postId)) await inLine(() => sendDuePost(postId));
+      else await sendDuePost(postId);
+    } catch (e) {
+      log.error("publish", "post not sent after the response", { postId, err: e });
+    }
+  };
+  try {
+    after(send);
+  } catch {
+    await send();
+  }
+}
+
+/** Sends a post again that didn't go out everywhere (Retry). A refusal comes at once, the sending after the response. */
+export async function publishPostNow(postId: string): Promise<void> {
+  await makeDueNow(postId);
+  await sendDuePostAfterResponse(postId);
 }
 
 export type DueTarget = PostTarget & { post: Post };

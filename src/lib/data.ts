@@ -13,6 +13,12 @@ import { requireAdmin, requireUser, requireWorkspaceId } from "@/lib/auth";
 // requireWorkspaceId(), so a page can never accidentally read another tenant's
 // data. Posts / accounts are reached through their Client's workspaceId.
 
+/** needsApproval (calendar-shared.ts) as a condition for the database. */
+const NEEDS_APPROVAL = {
+  status: { in: ["DRAFT", "SCHEDULED"] },
+  approval: { not: "APPROVED" },
+} satisfies Prisma.PostWhereInput;
+
 export const getWorkspace = cache(async () => {
   const workspaceId = await requireWorkspaceId();
   return prisma.workspace.findUnique({ where: { id: workspaceId } });
@@ -208,12 +214,7 @@ export async function getDashboardStats(clientId?: string) {
       },
     }),
     prisma.post.count({ where: { status: "DRAFT", ...postScope } }),
-    prisma.post.count({
-      where: {
-        approval: { in: ["PENDING", "CHANGES_REQUESTED"] },
-        ...postScope,
-      },
-    }),
+    prisma.post.count({ where: { ...NEEDS_APPROVAL, ...postScope } }),
     prisma.post.findMany({
       where: { status: "SCHEDULED", scheduledAt: { gte: now }, ...postScope },
       orderBy: { scheduledAt: "asc" },
@@ -233,7 +234,7 @@ export async function getDashboardStats(clientId?: string) {
     }),
     prisma.post.findMany({
       where: {
-        status: { in: ["SCHEDULED", "PUBLISHED", "PARTIAL", "FAILED"] },
+        status: { in: ["SCHEDULED", "PUBLISHING", "PUBLISHED", "PARTIAL", "FAILED"] },
         scheduledAt: { gte: horizonFrom, lt: horizonTo },
         ...postScope,
       },
@@ -370,7 +371,7 @@ function statusWhere(statuses: StatusFilter[]): Prisma.PostWhereInput {
   if (s.has("DRAFT")) or.push({ status: "DRAFT" });
   if (s.has("PUBLISHED")) or.push({ status: "PUBLISHED" });
   if (s.has("FAILED")) or.push({ status: { in: ["FAILED", "PARTIAL"] } });
-  if (s.has("APPROVAL")) or.push({ approval: { in: ["PENDING", "CHANGES_REQUESTED"] } });
+  if (s.has("APPROVAL")) or.push(NEEDS_APPROVAL);
   return { OR: or };
 }
 
@@ -412,10 +413,7 @@ export async function getUnscheduledPosts(clientIds: string[]): Promise<Calendar
       ...(clientIds.length ? { clientId: { in: clientIds } } : {}),
       OR: [
         { status: "DRAFT", scheduledAt: null },
-        {
-          status: { in: ["DRAFT", "SCHEDULED"] },
-          approval: { in: ["PENDING", "CHANGES_REQUESTED"] },
-        },
+        NEEDS_APPROVAL,
         { status: { in: ["FAILED", "PARTIAL"] }, updatedAt: { gte: since } },
       ],
     },

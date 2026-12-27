@@ -17,11 +17,12 @@ import {
 } from "lucide-react";
 import { duplicatePost } from "@/lib/actions";
 import {
+  copyNote,
   isEditable,
   needsApproval,
   type CalendarPost,
-  VIDEO_GONE_FROM_COPY,
 } from "@/lib/calendar-shared";
+import { useOpenPost } from "@/lib/post-watch";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -73,6 +74,7 @@ export function PostPeek({
 }
 
 function PeekBody({ post }: { post: CalendarPost }) {
+  useOpenPost(post.id);
   const cal = useCalendar();
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -85,7 +87,7 @@ function PeekBody({ post }: { post: CalendarPost }) {
       const res = await duplicatePost(post.id);
       if (!res.ok) return void toast.error(res.error);
       toast.success("Duplicated as a draft", {
-        description: res.data.videoRemoved ? VIDEO_GONE_FROM_COPY : undefined,
+        description: copyNote(res.data),
         action: { label: "Open", onClick: () => router.push(`/composer?edit=${res.data.id}`) },
       });
       router.refresh();
@@ -137,7 +139,10 @@ function PeekBody({ post }: { post: CalendarPost }) {
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <StatusBadge status={post.status} />
+          {/* Changes by itself while the post goes out: a screen reader says so. */}
+          <span role="status">
+            <StatusBadge status={post.status} />
+          </span>
           {needsApproval(post) && (
             <span className="bg-standby/15 text-standby-ink rounded-full px-2.5 py-0.5 text-[0.6875rem] font-medium">
               {post.approval === "CHANGES_REQUESTED" ? "Changes requested" : "Needs approval"}

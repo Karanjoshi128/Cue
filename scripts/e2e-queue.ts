@@ -65,7 +65,7 @@ async function main() {
     { body: "A draft", status: "DRAFT", createdAt: hours(-500) },
     { body: "Waiting", status: "SCHEDULED", approval: "PENDING", scheduledAt: hours(2000), createdAt: hours(-501) },
     { body: "Going out", status: "PUBLISHING", createdAt: hours(-502) },
-    { body: "Half out", status: "PARTIAL", scheduledAt: hours(1), createdAt: hours(-503) },
+    { body: "Half out", status: "PARTIAL", approval: "PENDING", scheduledAt: hours(1), createdAt: hours(-503) },
   ]);
   const old = ["100% wool socks", "100 percent wool", "under_score", "underscore", "back\\slash", "backslash"];
   await ws.addPosts(mill.id, [
@@ -95,7 +95,7 @@ async function main() {
   check("without a search nothing more is looked for", queue.search === "" && queue.moreMatches === 0, queue.moreMatches);
   check("the counts are of every post, loaded or not", JSON.stringify(queue.counts) ===
     JSON.stringify({ ALL: 72, DRAFT: 1, SCHEDULED: 1, PUBLISHING: 1, PUBLISHED: 67, PARTIAL: 1, FAILED: 1 }), queue.counts);
-  check("so is the number in review, whatever their status", queue.awaiting === 2, queue.awaiting);
+  check("one is in review: nobody can approve what failed, or is partly out", queue.awaiting === 1, queue.awaiting);
   check("the accounts' names come along, their tokens don't", queue.posts.every((p) => p.targets[0].account.displayName === "Bakery") &&
     !/the-(access|refresh)-token/.test(JSON.stringify(queue)));
   const more = await loadQueue(ws.id, { published: 100 });
@@ -105,7 +105,7 @@ async function main() {
   check("never fewer than 50 or more than 500, whatever is asked for", same(got, [50, 50, 50, 50, 50, 77, 100, 500, 500, 500]), got);
   const millOnly = await loadQueue(ws.id, { clientId: mill.id });
   check("with one client chosen: its posts, its counts", same(ids(millOnly.posts), ids([...open, ...published].filter((p) => p.clientId === mill.id))) &&
-    millOnly.counts.ALL === 7 && millOnly.counts.PUBLISHED === 6 && millOnly.awaiting === 1, millOnly.counts);
+    millOnly.counts.ALL === 7 && millOnly.counts.PUBLISHED === 6 && millOnly.awaiting === 0, millOnly);
   const theirs = await loadQueue(ws.id, { clientId: stranger.id, search: "loaf" });
   check("another workspace's client has nothing here", theirs.posts.length === 0 && theirs.counts.ALL === 0);
 

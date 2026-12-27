@@ -7,7 +7,7 @@ import { pruneAlertLog, runPublishAlerts } from "@/lib/alerts";
 import { pruneOAuth } from "@/lib/connector/oauth";
 
 export const dynamic = "force-dynamic";
-// Same ceiling as the "post now" route: a video upload needs more than the
+// Same ceiling as POST /api/v1/posts: a video upload needs more than the
 // default, and a run killed mid-upload strands its target in PROCESSING.
 export const maxDuration = 300;
 

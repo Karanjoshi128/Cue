@@ -7,6 +7,8 @@ import {
   BULK_APPROVE_MAX,
   createApprovalLink,
   decideInApp,
+  NOT_STARTED,
+  removeAccount,
   resetApprovalIfChanged,
   revokeApprovalLink,
   type PostOrigin,
@@ -18,7 +20,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { BANNED_MESSAGE, knownAuth, requireUser, requireAdmin } from "@/lib/auth";
-import { publishPostNow } from "@/lib/publish";
+import { publishPostNow, rollUpFinishedPosts, sendDuePostAfterResponse, staleProcessingWhere, STUCK_AFTER_MS, waitsForApproval } from "@/lib/publish";
 import { ApiError, generateApiKey } from "@/lib/api";
 import type { ActionResult } from "@/lib/action-result";
 import { toResult } from "@/lib/to-result";
@@ -688,17 +690,30 @@ export async function deleteClient(id: string) {
   revalidatePath("/clients");
 }
 
-export async function disconnectAccount(accountId: string) {
-  const user = await requireUser();
-  const owned = await prisma.socialAccount.findFirst({
-    where: { id: idSchema.parse(accountId), client: { workspaceId: user.workspaceId } },
-    select: { id: true, platform: true, externalId: true, accessToken: true, refreshToken: true },
+export async function disconnectAccount(accountId: string): Promise<ActionResult> {
+  return toResult(async () => {
+    const user = await requireUser();
+    const owned = await prisma.socialAccount.findFirst({
+      where: { id: idSchema.parse(accountId), client: { workspaceId: user.workspaceId } },
+      select: { id: true, clientId: true, platform: true, externalId: true, accessToken: true, refreshToken: true },
+    });
+    if (!owned) throw new ApiError(404, "Account not found.");
+    // What is live already has to say so while Cue still knows its accounts.
+    await rollUpFinishedPosts({ clientId: owned.clientId });
+    // Not while a post is on its way to it: that would go live, and Cue would call it failed.
+    // An upload that was cut off doesn't count: the account can be removed at any time.
+    const removed = await removeAccount(owned.id, {
+      targets: { none: { status: "PROCESSING", NOT: staleProcessingWhere(new Date(), STUCK_AFTER_MS) } },
+    });
+    if (!removed) {
+      throw new ApiError(409, "A post is being published to this account right now. Try again in a minute.");
+    }
+    // YouTube only, best effort, and up to 10 s: after the page has its answer.
+    after(() => revokeGoogleGrant(owned));
+    // Other posts may have been waiting for this account only.
+    await rollUpFinishedPosts({ clientId: owned.clientId });
+    revalidatePath("/clients");
   });
-  if (!owned) throw new Error("Account not found.");
-  await prisma.socialAccount.delete({ where: { id: owned.id } });
-  // YouTube only, best effort, and up to 10 s: after the page has its answer.
-  after(() => revokeGoogleGrant(owned));
-  revalidatePath("/clients");
 }
 
 // ---------------------------------------------------------------------------
@@ -715,23 +730,28 @@ async function isBeingPublished(postId: string): Promise<boolean> {
   return (await prisma.postTarget.count({ where: { postId, status: "PROCESSING" } })) > 0;
 }
 
-export async function savePost(input: PostInput) {
+const BEING_PUBLISHED = "This post is being published right now and can't be edited.";
+
+/** A saved post, and whether it's on its way out: then it is sent after this answer. */
+type SavedPost = { id: string; goingOut: boolean };
+
+export async function savePost(input: PostInput): Promise<ActionResult<SavedPost>> {
   return toResult(async () => {
     const user = await requireUser();
     const data = postSchema.parse(input);
-    const { post } = await createPostForUser(user, data);
+    const { post } = await createPostForUser(user, data, { wait: false });
 
     revalidatePath("/queue");
     revalidatePath("/calendar");
     revalidatePath("/dashboard");
-    return post;
+    return { id: post.id, goingOut: post.status === "PUBLISHING" };
   });
 }
 
 export async function updatePost(
   id: string,
   input: PostInput,
-): Promise<ActionResult> {
+): Promise<ActionResult<SavedPost>> {
   return toResult(async () => {
   const user = await requireUser();
   const data = postSchema.parse(input);
@@ -749,9 +769,7 @@ export async function updatePost(
   const started = await prisma.postTarget.count({
     where: { postId: existing.id, status: { in: ["PROCESSING", "PUBLISHED"] } },
   });
-  if (started > 0) {
-    throw new ApiError(409, "This post is being published right now and can't be edited.");
-  }
+  if (started > 0) throw new ApiError(409, BEING_PUBLISHED);
 
   // Same account + platform rules as creating a post.
   const accounts = await resolveAccounts(user, data);
@@ -770,10 +788,17 @@ export async function updatePost(
   const held = requiresApproval && (existing.approval !== "APPROVED" || existing.approvedHash === null);
 
   // Replace media + targets wholesale - safe because nothing has published yet.
-  await prisma.$transaction([
-    prisma.mediaAsset.deleteMany({ where: { postId: existing.id } }),
-    prisma.postTarget.deleteMany({ where: { postId: existing.id } }),
-    prisma.post.update({
+  await prisma.$transaction(async (tx) => {
+    // One at a time: someone else who saves or deletes this post at this moment waits, or was first.
+    const [post] = await tx.$queryRaw<unknown[]>`SELECT 1 FROM "Post" WHERE "id" = ${existing.id} FOR UPDATE`;
+    if (!post) throw new ApiError(404, "Post not found.");
+    // A run may have begun to send it since the check above: storage was asked
+    // about the files meanwhile. What that run has claimed stays, and then
+    // nothing is changed. A new target in its place would be sent once more.
+    await tx.postTarget.deleteMany({ where: { postId: existing.id, status: { in: ["SCHEDULED", "FAILED"] } } });
+    if (await tx.postTarget.count({ where: { postId: existing.id } })) throw new ApiError(409, BEING_PUBLISHED);
+    await tx.mediaAsset.deleteMany({ where: { postId: existing.id } });
+    await tx.post.update({
       where: { id: existing.id },
       data: {
         clientId: data.clientId,
@@ -798,23 +823,20 @@ export async function updatePost(
         media: mediaCreate(measured),
         targets: { create: buildTargets(accounts, data) },
       },
-    }),
-  ]);
+    });
+  });
 
   // An approved post whose content changed goes back for approval.
-  const reset = await resetApprovalIfChanged(existing.id);
-  if (reset && data.action === "now") {
-    // Due now, but it waits for the new approval instead of publishing.
-    await prisma.post.update({ where: { id: existing.id }, data: { status: "SCHEDULED" } });
-  }
+  await resetApprovalIfChanged(existing.id);
 
-  if (data.action === "now" && !held && !reset) {
-    await publishPostNow(existing.id);
-  }
+  // The publisher has the last word: it holds more posts than are known here.
+  const goingOut = data.action === "now" && !(await waitsForApproval(existing.id));
+  if (goingOut) await sendDuePostAfterResponse(existing.id);
 
   revalidatePath("/queue");
   revalidatePath("/calendar");
   revalidatePath("/dashboard");
+  return { id: existing.id, goingOut };
   });
 }
 
@@ -844,8 +866,8 @@ export async function deletePost(id: string): Promise<ActionResult> {
  * Only drafts and scheduled posts move. A scheduled post must land in the
  * future, since the publish sweep would otherwise send it at once; a draft
  * never publishes, so it may sit on any date. One conditional update, so a
- * post the sweep has just started uploading (a PROCESSING target) is refused
- * rather than moved under it.
+ * post that the sweep has begun to send is refused rather than moved under it:
+ * the accounts still to come would get it on another day.
  */
 export async function reschedulePost(
   id: string,
@@ -873,7 +895,7 @@ export async function reschedulePost(
         id: post.id,
         client: { workspaceId: user.workspaceId },
         status: post.status,
-        targets: { none: { status: "PROCESSING" } },
+        targets: NOT_STARTED,
       },
       data: { scheduledAt: when },
     });
@@ -896,7 +918,7 @@ export async function reschedulePost(
 export async function duplicatePost(
   id: string,
   iso?: string | null,
-): Promise<ActionResult<{ id: string; videoRemoved: boolean }>> {
+): Promise<ActionResult<{ id: string; videoRemoved: boolean; forTheRest: boolean }>> {
   return toResult(async () => {
     const user = await requireUser();
     const src = await prisma.post.findFirst({
@@ -907,6 +929,11 @@ export async function duplicatePost(
     if (src.targets.length === 0) {
       throw new ApiError(400, "This post has no connected accounts left to copy to.");
     }
+    // Of a post that is partly out, a copy for all accounts would go out twice on
+    // some. It's for the accounts that didn't get it, and the caller says so.
+    const missing = src.targets.filter((t) => t.status !== "PUBLISHED");
+    const forTheRest = src.status === "PARTIAL" && missing.length > 0 && missing.length < src.targets.length;
+    const targets = forTheRest ? missing : src.targets;
     // A video deleted by retention can't be copied: the copy is a draft
     // without it, and the caller says so.
     const media = src.media.filter((m) => !m.removedAt);
@@ -920,7 +947,7 @@ export async function duplicatePost(
       youtubeTags: src.youtubeTags,
       youtubeCategoryId: src.youtubeCategoryId ?? undefined,
       publishOptions: publishingOptions(src.publishOptions),
-      accountIds: src.targets.map((t) => t.accountId),
+      accountIds: targets.map((t) => t.accountId),
       media: media.map((m) => ({
         type: m.type,
         url: m.url,
@@ -933,7 +960,7 @@ export async function duplicatePost(
       })),
       link: (src.link as PostInput["link"]) ?? null,
       poll: (src.poll as PostInput["poll"]) ?? null,
-      overrides: src.targets
+      overrides: targets
         .filter((t) => t.bodyOverride)
         .map((t) => ({ accountId: t.accountId, body: t.bodyOverride as string })),
       action: "draft",
@@ -949,7 +976,7 @@ export async function duplicatePost(
     revalidatePath("/calendar");
     revalidatePath("/queue");
     revalidatePath("/dashboard");
-    return { id: post.id, videoRemoved };
+    return { id: post.id, videoRemoved, forTheRest };
   });
 }
 
@@ -1067,11 +1094,13 @@ export async function retryPost(id: string): Promise<ActionResult> {
     const user = await requireUser();
     const owned = await prisma.post.findFirst({
       where: { id: idSchema.parse(id), client: { workspaceId: user.workspaceId } },
-      select: { id: true },
+      select: { id: true, status: true },
     });
     if (!owned) throw new ApiError(404, "Post not found.");
-    // Before resetting anything, so a paused retry leaves the post as it was.
-    if (await isPublishingPaused()) throw new ApiError(503, PAUSED_MESSAGE);
+    // The page may be old: someone else retried it, or it has gone out.
+    if (owned.status !== "FAILED" && owned.status !== "PARTIAL") {
+      throw new ApiError(409, "Only posts that failed can be tried again. Reload the page to see where this one is.");
+    }
     const gone = await removedVideoProblem(owned.id);
     if (gone) throw new ApiError(409, gone);
     // publishPostNow resets the failed accounts itself, after its own checks
@@ -1079,6 +1108,8 @@ export async function retryPost(id: string): Promise<ActionResult> {
     // them SCHEDULED with their error wiped while the post stayed FAILED.
     await publishPostNow(owned.id);
     revalidatePath("/queue");
+    revalidatePath("/calendar");
+    revalidatePath("/dashboard");
   });
 }
 

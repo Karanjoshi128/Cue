@@ -31,8 +31,11 @@ approved targets, refreshes the token if it needs to, and calls the platform
 adapter. For LinkedIn and YouTube, Cue downloads the file from the bucket and
 uploads it. For Instagram, Cue gives Meta the public URL and Meta fetches the
 file. Each target gets 3 attempts. First comments go out on a later sweep, at
-least a minute after the post. "Post now" calls the same engine directly from a
-server action. Separately, a GitHub Actions workflow calls
+least a minute after the post. "Post now" and Retry use the same engine at once:
+the app answers first and sends the post after that (`after()`), while the screen
+asks `GET /api/posts/status` how it went. Posts with a video or document for LinkedIn
+or YouTube go two at a time, because Cue holds the file in memory. The API and the AI
+connector answer once the post is sent. Separately, a GitHub Actions workflow calls
 `/api/cron/keepalive` every 5 days. That stops Supabase pausing the project and
 renews LinkedIn and Instagram tokens before they expire.
 

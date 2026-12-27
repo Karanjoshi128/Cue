@@ -40,6 +40,8 @@ const SUITES = {
   ai: { file: "e2e-ai.ts", env: { ...FLAGS, ANTHROPIC_API_KEY: "test" } },
   alerts: { file: "e2e-alerts.ts", env: { RESEND_API_KEY: "test" } },
   bio: { file: "e2e-bio.ts" },
+  postnow: { file: "e2e-post-now.ts", env: { NEXT_RUNTIME: "nodejs" } }, // so that it hears the signal to stop
+  postwatch: { file: "e2e-post-watch.ts", db: false },
   plans: { file: "e2e-plan-tiers.ts" },
   limits: { file: "e2e-limits.ts" },
   queue: { file: "e2e-queue.ts" },

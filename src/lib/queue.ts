@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { needsApproval } from "@/lib/calendar-shared";
 import { prisma } from "@/lib/prisma";
 import { reviewSelect } from "@/lib/approvals";
 import { POST_FILTERS, PUBLISHED_MAX, PUBLISHED_PAGE, searchText, type PostFilter } from "@/lib/post-filters";
@@ -91,7 +92,7 @@ export async function loadQueue(
   for (const { status, approval, _count } of groups) {
     counts.ALL += _count;
     counts[status] += _count;
-    if (approval !== "APPROVED") awaiting += _count;
+    if (needsApproval({ status, approval })) awaiting += _count;
   }
   return {
     posts: [...open, ...latest, ...found.filter((p) => !loaded.has(p.id))],

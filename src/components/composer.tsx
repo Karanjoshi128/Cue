@@ -20,6 +20,7 @@ import { PublishingControls, MediaDetails } from "@/components/publishing-contro
 import { publishingProblem, type PublishingOptions, type InstagramUserTag } from "@/lib/publishing-options";
 import { linkedInVideoProblem } from "@/lib/linkedin-media";
 import { savePost, updatePost } from "@/lib/actions";
+import { tellHowItWent } from "@/lib/post-watch";
 import { unwrap } from "@/lib/action-result";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -624,9 +625,9 @@ export function Composer({
     );
     startTransition(async () => {
       try {
-        if (editing && initial) unwrap(await updatePost(initial.id, payload));
-        else unwrap(await savePost(payload));
-        const waits = action !== "draft" && (approvalLockedHere || approvalMode === "approve");
+        const saved = unwrap(await (editing && initial ? updatePost(initial.id, payload) : savePost(payload)));
+        const waits =
+          action === "now" ? !saved.goingOut : action === "schedule" && (approvalLockedHere || approvalMode === "approve");
         toast.success(
           waits
             ? "Saved. It goes out once it's approved."
@@ -641,6 +642,7 @@ export function Composer({
                 : "Saved as draft",
           { id: t },
         );
+        if (saved.goingOut) tellHowItWent(saved.id, payload.title || body);
         router.push(action === "draft" || waits ? "/queue" : "/calendar");
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Something went wrong", {

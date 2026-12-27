@@ -18,6 +18,7 @@ import { deletePost, duplicatePost, reschedulePost, retryPost } from "@/lib/acti
 import {
   CAL_COOKIE,
   calendarHref,
+  copyNote,
   serializePrefs,
   type CalendarFilters,
   type CalendarPost,
@@ -25,11 +26,11 @@ import {
   type CalendarView,
   type ClientOption,
   type Density,
-  VIDEO_GONE_FROM_COPY,
 } from "@/lib/calendar-shared";
 import { remember } from "@/lib/remember";
 import { SCOPE_COOKIE } from "@/lib/scope";
 import { unwrap } from "@/lib/action-result";
+import { tellHowItWent, useLivePosts } from "@/lib/post-watch";
 import { PageHeader, Kbd } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -85,8 +86,8 @@ export function CalendarBoard(props: CalendarBoardProps) {
   const now = useMemo(() => new Date(props.nowIso), [props.nowIso]);
 
   // Local copies so a drag shows at once; the server refresh then confirms.
-  const [posts, setPosts] = useState(props.posts);
-  const [unscheduled, setUnscheduled] = useState(props.unscheduled);
+  const [ownPosts, setPosts] = useState(props.posts);
+  const [ownUnscheduled, setUnscheduled] = useState(props.unscheduled);
   // Fresh server data replaces the local copies (React's "reset on prop
   // change" pattern: compare during render, no effect).
   const [seen, setSeen] = useState({ posts: props.posts, unscheduled: props.unscheduled });
@@ -95,6 +96,14 @@ export function CalendarBoard(props: CalendarBoardProps) {
     setPosts(props.posts);
     setUnscheduled(props.unscheduled);
   }
+  // What is shown: those copies, with the newest status of the posts that are going out.
+  const asItStands = useLivePosts(useMemo(() => [...props.posts, ...props.unscheduled], [props.posts, props.unscheduled]));
+  const posts = useMemo(() => ownPosts.map(asItStands), [ownPosts, asItStands]);
+  const unscheduled = useMemo(() => {
+    // Posts that failed since belong in the drawer too, as they do when the page is loaded again.
+    const failedSince = ownPosts.filter((p) => p.status === "PUBLISHING" && ["FAILED", "PARTIAL"].includes(asItStands(p).status));
+    return [...failedSince.filter((p) => !ownUnscheduled.some((u) => u.id === p.id)), ...ownUnscheduled].map(asItStands);
+  }, [ownPosts, ownUnscheduled, asItStands]);
 
   const [density, setDensity] = useState<Density>(props.density);
   const [drawer, setDrawer] = useState(props.drawer);
@@ -157,7 +166,7 @@ export function CalendarBoard(props: CalendarBoardProps) {
         const res = await duplicatePost(post.id, when.toISOString());
         if (!res.ok) return void toast.error(res.error);
         toast.success(`Copied to ${label} as a draft`, {
-          description: res.data.videoRemoved ? VIDEO_GONE_FROM_COPY : undefined,
+          description: copyNote(res.data),
           action: { label: "Open", onClick: () => router.push(`/composer?edit=${res.data.id}`) },
         });
         router.refresh();
@@ -171,7 +180,7 @@ export function CalendarBoard(props: CalendarBoardProps) {
 
       const iso = when.toISOString();
       const moved = { ...post, scheduledAt: iso };
-      const snapshot = { posts, unscheduled };
+      const snapshot = { posts: ownPosts, unscheduled: ownUnscheduled };
       setPosts((ps) => (ps.some((p) => p.id === post.id) ? ps.map((p) => (p.id === post.id ? moved : p)) : [...ps, moved]));
       setUnscheduled((us) => us.map((p) => (p.id === post.id ? moved : p)));
 
@@ -189,7 +198,7 @@ export function CalendarBoard(props: CalendarBoardProps) {
       });
       router.refresh();
     },
-    [ctx, canLand, posts, unscheduled, router],
+    [ctx, canLand, ownPosts, ownUnscheduled, router],
   );
   useEffect(() => {
     dropRef.current = drop;
@@ -199,7 +208,7 @@ export function CalendarBoard(props: CalendarBoardProps) {
   // React would hold the local change back until the action finished.
   const remove = useCallback(
     async (post: CalendarPost) => {
-      const snapshot = { posts, unscheduled };
+      const snapshot = { posts: ownPosts, unscheduled: ownUnscheduled };
       setPeekId(null);
       setPosts((ps) => ps.filter((p) => p.id !== post.id));
       setUnscheduled((us) => us.filter((p) => p.id !== post.id));
@@ -213,35 +222,31 @@ export function CalendarBoard(props: CalendarBoardProps) {
         toast.error(e instanceof Error ? e.message : "Couldn't delete the post.");
       }
     },
-    [posts, unscheduled],
+    [ownPosts, ownUnscheduled],
   );
   const retry = useCallback(
     async (post: CalendarPost) => {
-      const snapshot = { posts, unscheduled };
+      const snapshot = { posts: ownPosts, unscheduled: ownUnscheduled };
       // What retryPost does first: failed accounts go back on standby.
-      const going = (p: CalendarPost): CalendarPost =>
-        p.id === post.id
-          ? {
-              ...p,
-              status: "PUBLISHING",
-              targets: p.targets.map((t) =>
-                t.status === "FAILED" ? { ...t, status: "SCHEDULED", error: null } : t,
-              ),
-            }
-          : p;
+      const again: CalendarPost = {
+        ...post,
+        status: "PUBLISHING",
+        targets: post.targets.map((t) => (t.status === "FAILED" ? { ...t, status: "SCHEDULED", error: null } : t)),
+      };
+      const going = (p: CalendarPost) => (p.id === post.id ? again : p);
       setPosts((ps) => ps.map(going));
       setUnscheduled((us) => us.map(going));
-      // It publishes inside the request, which can take a while.
-      const t = toast.loading("Retrying the failed accounts…");
+      // The post is sent after the answer: useLivePosts hears where it lands.
       const res = await retryPost(post.id);
-      toast.dismiss(t);
       if (!res.ok) {
         setPosts(snapshot.posts);
         setUnscheduled(snapshot.unscheduled);
         return void toast.error(res.error);
       }
+      toast.success("Trying the failed accounts again…");
+      tellHowItWent(post.id, post.title || post.body);
     },
-    [posts, unscheduled],
+    [ownPosts, ownUnscheduled],
   );
 
   const api: CalendarApi = {
@@ -267,6 +272,11 @@ export function CalendarBoard(props: CalendarBoardProps) {
     retry: (p) => void retry(p),
   };
 
+  const peekPost =
+    posts.find((p) => p.id === peekId) ?? unscheduled.find((p) => p.id === peekId) ?? null;
+  // It has left the board: a colleague deleted it, or the filter hides it now. When it's back, it doesn't open by itself.
+  if (peekId && !peekPost) setPeekId(null);
+
   // ---- keyboard: T today, ←/→ period, W/M/L views, U drawer, C density
   const setDensityPref = useCallback(
     (d: Density) => {
@@ -288,7 +298,7 @@ export function CalendarBoard(props: CalendarBoardProps) {
   useEffect(() => {
     let gAt = 0;
     function onKey(e: KeyboardEvent) {
-      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target) || peekId) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target) || peekPost) return;
       const k = e.key.toLowerCase();
       // "g" then a letter is the app's go-to shortcut; leave those alone.
       if (k === "g") return void (gAt = Date.now());
@@ -310,7 +320,7 @@ export function CalendarBoard(props: CalendarBoardProps) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [peekId, go, step, view, todayKey, toggleDrawer, setDensityPref, density]);
+  }, [peekPost, go, step, view, todayKey, toggleDrawer, setDensityPref, density]);
 
   // ---- derived
   const anchorDate = slotDate(anchor, 12 * 60, timeZone);
@@ -330,8 +340,6 @@ export function CalendarBoard(props: CalendarBoardProps) {
         Coming <em>up</em>
       </>
     );
-  const peekPost =
-    posts.find((p) => p.id === peekId) ?? unscheduled.find((p) => p.id === peekId) ?? null;
   const pending = groupUnscheduled(unscheduled).total;
   const quietCandidates = scopeClient
     ? []

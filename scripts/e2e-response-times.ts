@@ -112,9 +112,9 @@ async function main() {
   const pages = files
     .filter((f) => /(^|\/)(page\.tsx|route\.ts)$/.test(f))
     .map((file) => ({ file, url: `/${file.replace(/\(app\)\/|\/?(page\.tsx|route\.ts)$/g, "").replace(/\[[^\]]+\]/g, "x")}` }));
-  const small = ["/admin/analytics/live", "/api/automations/click/x", "/api/automations/leads", "/api/mailer/unsubscribe/x"];
+  const small = ["/admin/analytics/live", "/api/automations/click/x", "/api/automations/leads", "/api/mailer/unsubscribe/x", "/api/posts/status"];
   const unnamed = pages.filter((p) => routeGroupOf("GET", p.url, {}) === "other").map((p) => p.url).sort();
-  check("every page and route of Cue has a kind, apart from four small ones", pages.length > 70 && unnamed.join() === small.join(), unnamed);
+  check("every page and route of Cue has a kind, apart from five small ones", pages.length > 70 && unnamed.join() === small.join(), unnamed);
   const misplaced = pages.filter((p) => p.file.startsWith("(app)/") !== (routeGroupOf("GET", p.url, {}) === "app") && p.url !== "/onboarding");
   check("the app's pages are the ones behind sign-in", !misplaced.length, misplaced);
   const pictures = readdirSync("public", { recursive: true, encoding: "utf8", withFileTypes: true }).filter((f) => f.isFile() && routeGroupOf("GET", `/${f.name}`, {}) !== "static");

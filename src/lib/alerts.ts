@@ -165,7 +165,8 @@ export async function runPublishAlerts(maxAttempts: number) {
       "failed",
       items,
       (n) => (n === 1 ? "A post didn't go out" : `${n} posts didn't go out`),
-      { label: "Open the queue", href: `${APP_URL()}/queue?status=FAILED` },
+      // All tabs: a post that is partly out isn't under Failed. What failed comes first there.
+      { label: "Open the queue", href: `${APP_URL()}/queue` },
     );
   }
 

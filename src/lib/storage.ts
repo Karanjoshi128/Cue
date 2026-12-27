@@ -15,6 +15,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type { StorageConfig, StorageProvider } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/crypto";
+import { log } from "@/lib/log";
 import { DISK_MEDIA_HOSTS, R2_MEDIA_HOSTS } from "@/lib/media-hosts";
 import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 
@@ -208,7 +209,7 @@ async function checkDisk(t: StorageTarget): Promise<DiskCheck> {
       abortSignal: AbortSignal.timeout(3_000),
     });
   } catch (e) {
-    console.error("[storage] media disk unreachable, uploads go to R2:", e);
+    log.error("storage", "media disk unreachable, uploads go to R2", { err: e });
     return { ...result, problem: "Not responding" };
   }
   // The disk's mount point (MEDIA_DISK_PATH), when it's on this server.
@@ -219,11 +220,11 @@ async function checkDisk(t: StorageTarget): Promise<DiskCheck> {
       result.freeBytes = fs.bavail * fs.bsize;
       result.totalBytes = fs.blocks * fs.bsize;
     } catch (e) {
-      console.error("[storage] can't read the media disk's free space:", e);
+      log.error("storage", "can't read the media disk's free space", { err: e });
       return { ...result, problem: "Free space unreadable" };
     }
     if (result.freeBytes < DISK_MIN_FREE_BYTES) {
-      console.warn("[storage] media disk nearly full, uploads go to R2");
+      log.warn("storage", "media disk nearly full, uploads go to R2");
       return { ...result, problem: "Nearly full" };
     }
   }
@@ -280,7 +281,7 @@ async function countR2(): Promise<R2Usage> {
       token = page.IsTruncated ? page.NextContinuationToken : undefined;
     } while (token);
   } catch (e) {
-    console.error("[storage] can't list R2 to measure it:", e);
+    log.error("storage", "can't list R2 to measure it", { err: e });
     return { ok: false };
   }
   return { ok: true, bucket: t.bucket, bytes, files, freeTierBytes: R2_FREE_TIER_BYTES };

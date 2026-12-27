@@ -6,6 +6,7 @@ import { IG_COMMENT_SCOPE } from "@/lib/automations/config";
 import { listComments, listRecentMedia } from "@/lib/automations/instagram-api";
 import { failureText } from "@/lib/platforms/failure";
 import { aiEnabled, classifyComments } from "@/lib/ai";
+import { log } from "@/lib/log";
 import { classifyComment } from "./classify";
 import { listChannelComments, myChannelId, videoTitles } from "./youtube";
 
@@ -103,7 +104,7 @@ async function sortWithAi(account: DeskAccount, comments: NewComment[]) {
   try {
     return await classifyComments(worth);
   } catch (e) {
-    console.error(`[reply-desk] AI sorting skipped for ${account.id}:`, e instanceof Error ? e.message : e);
+    log.error("reply-desk", "AI sorting skipped", { accountId: account.id, err: e instanceof Error ? e.message : e });
     return new Map();
   }
 }

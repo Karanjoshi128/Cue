@@ -7,6 +7,7 @@ import { failureText } from "@/lib/platforms/failure";
 import { ensureFreshAccessToken } from "@/lib/tokens";
 import { isPublishingPaused, PAUSED_MESSAGE } from "@/lib/platform-settings";
 import { ApiError } from "@/lib/api";
+import { log } from "@/lib/log";
 import type { Platform, Post, PostTarget, Prisma } from "@prisma/client";
 import type {
   PublishArticle,
@@ -191,9 +192,11 @@ export async function publishDueTargets(
         },
       });
       if (recorded.count === 0) {
-        console.warn(
-          `[publish] target ${target.id} (${target.platform}) went live as ${result.externalPostId}, but was removed while publishing`,
-        );
+        log.warn("publish", "target went live, but was removed while publishing", {
+          targetId: target.id,
+          platform: target.platform,
+          externalPostId: result.externalPostId,
+        });
       }
 
       await prisma.postHistory.create({
@@ -211,7 +214,7 @@ export async function publishDueTargets(
       published++;
     } catch (err) {
       const message = failureText(err);
-      console.error(`[publish] target ${target.id} (${target.platform}): ${message}`);
+      log.error("publish", "target failed", { targetId: target.id, platform: target.platform, err });
       // Back to SCHEDULED for retry unless we've exhausted attempts. Nothing
       // here may throw: one target's trouble must not end the run for every
       // other workspace's posts.
@@ -224,7 +227,7 @@ export async function publishDueTargets(
             error: message.slice(0, 500),
           },
         })
-        .catch((e) => console.error(`[publish] recording failure of ${target.id}:`, e));
+        .catch((e) => log.error("publish", "couldn't record a failure", { targetId: target.id, err: e }));
       failed++;
     }
   }
@@ -232,7 +235,7 @@ export async function publishDueTargets(
   // Roll up parent post statuses for any posts touched.
   for (const id of touched) {
     await rollUpPostStatus(id).catch((e) =>
-      console.error(`[publish] rolling up post ${id}:`, e),
+      log.error("publish", "post status not rolled up", { postId: id, err: e }),
     );
   }
 
@@ -243,13 +246,12 @@ export async function publishDueTargets(
     try {
       comments = await postFirstComments(startedAt + RUN_BUDGET_MS);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[publish] first comments: ${message}`);
+      log.error("publish", "first comments failed", { err });
     }
   }
 
   if (firstComments && Date.now() + 5_000 < startedAt + RUN_BUDGET_MS) {
-    await applyPublishingEnhancements(startedAt + RUN_BUDGET_MS).catch((err) => console.error("[publish] enhancements:", err));
+    await applyPublishingEnhancements(startedAt + RUN_BUDGET_MS).catch((err) => log.error("publish", "enhancements failed", { err }));
   }
   return { processed: due.length, published, failed, ...comments };
 }
@@ -326,9 +328,7 @@ export async function postFirstComments(
       }));
     } catch (err) {
       const message = failureText(err);
-      console.error(
-        `[publish] comment on target ${target.id} (${target.platform}): ${message}`,
-      );
+      log.error("publish", "first comment failed", { targetId: target.id, platform: target.platform, err });
       await prisma.postTarget.update({
         where: { id: target.id },
         data: {
@@ -387,9 +387,7 @@ async function releaseStaleTargets(now: Date): Promise<void> {
     data: { status: "SCHEDULED", error },
   });
   if (failed.length || retried.count) {
-    console.warn(
-      `[publish] released stale PROCESSING targets: ${retried.count} to retry, ${failed.length} failed`,
-    );
+    log.warn("publish", "released stale targets", { retried: retried.count, failed: failed.length });
   }
   for (const postId of new Set(failed.map((t) => t.postId))) {
     await rollUpPostStatus(postId);

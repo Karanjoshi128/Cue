@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeCron } from "@/lib/cron-auth";
+import { log } from "@/lib/log";
 import { runAutomations } from "@/lib/automations/cron";
 import { recordHeartbeat } from "@/lib/platform-settings";
 
@@ -19,6 +20,7 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
+    log.error("cron", "job failed", { job: "automations", err });
     const message = err instanceof Error ? err.message : String(err);
     await recordHeartbeat("automations", false, undefined, message);
     return NextResponse.json({ ok: false, error: message }, { status: 500 });

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePlatformAdmin } from "@/lib/admin-guard";
 import { BILLING_ENDED, BILLING_GRANTING } from "@/lib/billing";
 import { PAGE_SIZE } from "@/lib/admin-data";
+import { log } from "@/lib/log";
 
 // Read side of Cue's own analytics (/admin/analytics). Every loader checks for
 // a platform admin itself. Days are Indian days (UTC+5:30); the timestamps
@@ -326,7 +327,7 @@ export async function scheduleAnalyticsCleanup() {
       await prisma.siteVisit.deleteMany({ where: { startedAt: { lt: cutoff } } });
     } catch (error) {
       lastCleanup = 0;
-      console.error("[analytics] clean-up failed:", error instanceof Error ? error.message : error);
+      log.error("analytics", "clean-up failed", { err: error instanceof Error ? error.message : error });
     }
   });
 }

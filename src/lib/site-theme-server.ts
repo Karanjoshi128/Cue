@@ -1,4 +1,5 @@
 import { unstable_cache } from "next/cache";
+import { log } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 import { DEFAULT_SITE_THEME, isSiteThemeKey, type SiteThemeKey } from "@/lib/site-themes";
 
@@ -27,7 +28,7 @@ export async function getSiteTheme(): Promise<SiteThemeKey> {
     const key = await readSiteTheme();
     return isSiteThemeKey(key) ? key : DEFAULT_SITE_THEME;
   } catch (e) {
-    console.error("[site-theme] could not read, using the default:", e);
+    log.error("site-theme", "could not read, using the default", { err: e });
     return DEFAULT_SITE_THEME;
   }
 }

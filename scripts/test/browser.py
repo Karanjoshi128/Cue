@@ -401,8 +401,69 @@ def signed_in_page(path):
 
 async def the_admin_panel_is_for_admins(browser, states):
     async with Visitor(browser, states[MANAGER]) as v:
-        for path in ("/admin", "/admin/users", "/admin/system"):
+        for path in ("/admin", "/admin/users", "/admin/system", "/admin/system?range=7d"):
             await v.open(path, status=404)
+
+
+async def response_times(browser, states):
+    async with Visitor(browser, states[OWNER]) as v:
+        panel = v.page.locator("#response-times")
+
+        async def row(name):
+            """What the panel shows for one kind of request: p50, p95, p99, 5xx responses and requests."""
+            cells = await panel.locator("tbody tr").filter(has_text=re.compile(f"^{name}")).get_by_role("cell").all_inner_texts()
+            return [cell.split("\n")[0] for cell in cells[1:]]
+
+        def ms(shown):
+            number, unit = shown.split()
+            return float(number) * {"ms": 1, "s": 1000}[unit]
+
+        # No other check calls a webhook, so this row has to be exact.
+        for _ in range(25):
+            await v.context.request.post(BASE + "/api/webhooks/instagram", data="{}")
+        for path in ("/pricing", "/queue", "/admin/system"):
+            await v.page.goto(BASE + path)
+        # Saved every 30 seconds while the other checks keep Cue busy.
+        until = time.time() + 60
+        while (webhooks := await row("Webhooks"))[4] != "25":
+            assert time.time() < until, f"25 webhook calls are shown as {webhooks}"
+            await asyncio.sleep(2)
+            await v.page.goto(BASE + "/admin/system")
+        assert 1 <= ms(webhooks[0]) <= ms(webhooks[1]) < 10_000, f"a webhook call took {webhooks}"
+        assert webhooks[2:4] == ["-", "0"], f"25 calls are too few for a p99, and none failed: {webhooks}"
+        for name in ("Public pages", "App pages", "Admin panel", "Static files"):
+            requests = (await row(name))[4]
+            assert int(requests.replace(",", "")) > 0, f"{name} shows {requests} requests"
+
+        for tab, step in (("7 days", "6 hours"), ("30 days", "day"), ("24 hours", "3 hours")):
+            await panel.get_by_role("link", name=tab).click()
+            await expect(panel.get_by_role("link", name=tab)).to_have_attribute("aria-current", "page")
+            await expect(panel.get_by_text(f"p95 per {step}")).to_be_visible()
+            assert (await row("Webhooks"))[4] == "25", f"{tab} shows other numbers"
+        await v.open("/admin/system?range=30d")
+        v.assert_no_problems()
+
+
+async def the_log_is_json(browser, states):
+    """Every line the server prints is one JSON object, also what Next has to say about a page from an older release."""
+    async with Visitor(browser) as v:
+        await v.context.request.post(BASE + "/login", headers={"Next-Action": "from-an-older-release"})
+        await v.context.request.get(BASE + "/queue?without=a-session")
+    lines = (OUT / "app.log").read_text(encoding="utf-8").split("\n")[:-1]
+    # The first few are from before Cue had started.
+    first = next(i for i, line in enumerate(lines) if line.startswith("{"))
+    entries = []
+    for line in lines[first:]:
+        try:
+            entries.append(json.loads(line))
+        except ValueError:
+            raise AssertionError(f"not JSON: {line[:300]}")
+    about = [e for e in entries if "from-an-older-release" in e["message"]]
+    assert [(e["level"], e["scope"]) for e in about] == [("warn", "console")], f"what Next said is logged as {about}"
+    told = [e for e in entries if e["message"] == "refused" and e["path"] == "/queue" and e["status"] == 401]
+    assert told and all(e["level"] == "info" for e in told), f"a visit without a session is logged as {told}"
+    faults = [e for e in entries if (e.get("err") or {}).get("status") == 401]
+    assert not faults, f"a visit without a session is logged as an error: {faults[:2]}"
 
 
 # Each way to connect an account: the button, the choice in its menu, where it
@@ -775,6 +836,8 @@ def all_checks():
     yield "sign-in messages on a small phone", messages_leave_room_on_a_small_phone
     yield "a new person starts with onboarding", a_new_person_starts_with_onboarding
     yield "the admin panel is for admins", the_admin_panel_is_for_admins
+    yield "response times on the System page", response_times
+    yield "the log is one JSON object per line", the_log_is_json
     yield "connecting accounts asks for the reviewed permissions", connecting_accounts
     yield "connecting a LinkedIn Page, twice", connecting_a_linkedin_page
     yield "choices are remembered", choices_are_remembered

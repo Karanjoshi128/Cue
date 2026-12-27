@@ -1,6 +1,7 @@
 import type { User } from "@prisma/client";
 import { ZodError } from "zod";
 import { ApiError, enforceLimit, requireApiCaller } from "@/lib/api";
+import { log } from "@/lib/log";
 import { clientIp, takeLimit } from "@/lib/rate-limit";
 import {
   ACCESS_PREFIX,
@@ -156,7 +157,7 @@ async function callTool(
     if (e instanceof ZodError) message = zodMessage(e);
     else if (e instanceof ApiError) message = e.message;
     else {
-      console.error(`[mcp] ${tool.name} failed:`, e);
+      log.error("mcp", "tool failed", { tool: tool.name, err: e });
       message = "Something went wrong in Cue. Try again in a minute.";
     }
     return { result: { content: [{ type: "text", text: message }], isError: true } };

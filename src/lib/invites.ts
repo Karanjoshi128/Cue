@@ -2,6 +2,7 @@ import crypto from "crypto";
 import type { Invite, Role } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { decrypt, encrypt } from "@/lib/crypto";
+import { log } from "@/lib/log";
 
 // Workspace invitations. The emailed link carries a random token; the
 // database keeps its sha256 (to look it up) and an encrypted copy (so the
@@ -119,7 +120,7 @@ Sign in with ${args.to} to accept. The invitation expires in ${INVITE_DAYS} days
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
-    console.error("[invites] Resend refused the email:", res.status, await res.text().catch(() => ""));
+    log.error("invites", "Resend refused the email", { status: res.status, body: await res.text().catch(() => "") });
     return false;
   }
   return true;

@@ -15,6 +15,7 @@ import {
 } from "@/lib/storage";
 import { limitProblem } from "@/lib/plans";
 import { VIDEO_RETENTION_DAYS } from "@/lib/media-retention";
+import { log } from "@/lib/log";
 
 // Ceiling so a presigned URL can't be used to dump arbitrarily large objects.
 // Also the most the publisher will download when a post goes live.
@@ -295,15 +296,15 @@ export async function removeUnusedMedia(urls: string[]): Promise<void> {
       if (!unused.length) continue;
       const target = cueStorage(store);
       if (!target) {
-        console.error(`[media] cleanup: no ${store} store on this server, ${unused.length} file(s) left`);
+        log.error("media", "cleanup: no such store on this server", { store, left: unused.length });
         continue;
       }
       await deleteObjects(target, unused).catch((e) =>
-        console.error(`[media] cleanup failed, some of these files may be left in the ${store} store: ${unused.join(" ")}`, e),
+        log.error("media", "cleanup failed, some of these files may be left", { store, files: unused, err: e }),
       );
     }
   } catch (e) {
-    console.error("[media] cleanup failed:", e);
+    log.error("media", "cleanup failed", { err: e });
   }
 }
 

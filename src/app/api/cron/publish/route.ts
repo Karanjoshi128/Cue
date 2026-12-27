@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeCron } from "@/lib/cron-auth";
+import { log } from "@/lib/log";
 import { MAX_ATTEMPTS, publishDueTargets } from "@/lib/publish";
 import { recordHeartbeat } from "@/lib/platform-settings";
 import { pruneAlertLog, runPublishAlerts } from "@/lib/alerts";
@@ -21,13 +22,14 @@ export async function POST(req: NextRequest) {
     // Email admins about posts that failed for good and accounts about to
     // expire. Bookkeeping: an alert problem must never fail the publish run.
     const alerts = await runPublishAlerts(MAX_ATTEMPTS).catch((err) => {
-      console.error("[alerts] publish alerts failed:", err);
+      log.error("alerts", "publish alerts failed", { err });
       return null;
     });
-    await pruneAlertLog().catch(() => {});
-    await pruneOAuth().catch(() => {});
+    await pruneAlertLog().catch((err) => log.error("alerts", "old alerts not deleted", { err }));
+    await pruneOAuth().catch((err) => log.error("mcp", "old sign-ins not deleted", { err }));
     return NextResponse.json({ ok: true, ...result, alerts });
   } catch (err) {
+    log.error("cron", "job failed", { job: "publish", err });
     const message = err instanceof Error ? err.message : String(err);
     await recordHeartbeat("publish", false, undefined, message);
     return NextResponse.json({ ok: false, error: message }, { status: 500 });

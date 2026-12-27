@@ -4,6 +4,7 @@ import { limitProblem } from "@/lib/plans";
 import { getWorkspaceStorage, putObject } from "@/lib/storage";
 import { uploadType } from "@/lib/media";
 import { ApiError, apiErrorResponse } from "@/lib/api";
+import { log } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -49,7 +50,7 @@ export async function POST(req: NextRequest) {
   try {
     url = await putObject(storage, key, bytes, kind.mime);
   } catch (e) {
-    console.error("[upload] storage rejected the file:", e);
+    log.error("upload", "storage rejected the file", { workspaceId, key, err: e });
     return NextResponse.json(
       { error: "Storage rejected the upload. Try again in a minute." },
       { status: 502 },

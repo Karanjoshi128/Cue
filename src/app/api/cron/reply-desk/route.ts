@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeCron } from "@/lib/cron-auth";
+import { log } from "@/lib/log";
 import { recordHeartbeat } from "@/lib/platform-settings";
 import { featureAvailableAnywhere } from "@/lib/plans";
 import { syncReplyDesk } from "@/lib/reply-desk/sync";
@@ -19,6 +20,7 @@ export async function POST(req: NextRequest) {
     await recordHeartbeat("reply-desk", true, { ...result, errors: result.errors.slice(0, 5) });
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
+    log.error("cron", "job failed", { job: "reply-desk", err });
     const message = err instanceof Error ? err.message : String(err);
     await recordHeartbeat("reply-desk", false, undefined, message);
     return NextResponse.json({ ok: false, error: message }, { status: 500 });

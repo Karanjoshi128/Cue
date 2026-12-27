@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createClient, isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { after } from "next/server";
 import { z } from "zod";
+import { log } from "@/lib/log";
 import { isPlatformAdminEmail } from "@/lib/platform-admin";
 import { prisma } from "@/lib/prisma";
 import { clientIp, takeLimit } from "@/lib/rate-limit";
@@ -124,9 +125,9 @@ export async function startAuth(request: Request) {
       try {
         // Longer than on the web: the answer comes after the email has been sent.
         const { error } = await supabaseAuth(15_000).signInWithOtp({ email, options: { shouldCreateUser: false } });
-        if (error) console.warn("[mobile] Supabase declined an OTP request.");
+        if (error) log.warn("mobile", "Supabase declined an OTP request");
       } catch {
-        console.warn("[mobile] Supabase OTP request failed.");
+        log.warn("mobile", "Supabase OTP request failed");
       }
     });
   }

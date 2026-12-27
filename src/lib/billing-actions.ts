@@ -24,6 +24,7 @@ import { completeGuestCheckout, emailProblem, hashIp } from "@/lib/guest-checkou
 import { getPlanPricesFresh } from "@/lib/plan-prices";
 import { clientIp, takeLimit } from "@/lib/rate-limit";
 import { SIGN_IN_UNREACHABLE } from "@/lib/sign-in-unreachable";
+import { log } from "@/lib/log";
 
 // Checkout and auto-renew controls. Only a workspace admin can pay for or
 // cancel a workspace's plan. Failures are returned, not thrown, so the
@@ -127,7 +128,7 @@ export async function startCheckout(input: unknown): Promise<ActionResult<Checko
       },
     };
   } catch (e) {
-    console.error("[billing] checkout start failed:", e);
+    log.error("billing", "checkout start failed", { workspaceId: workspace.id, err: e });
     return fail("We couldn't start the payment. Try again in a minute, or email hello@trycue.space.");
   }
 }
@@ -151,7 +152,7 @@ export async function createCheckoutWorkspace(input: unknown): Promise<ActionRes
   try {
     return { ok: true, data: await createWorkspaceForSignedInUser(parsed.data.name) };
   } catch (e) {
-    console.error("[billing] checkout workspace failed:", e);
+    log.error("billing", "checkout workspace failed", { err: e });
     return fail(e instanceof ApiError ? e.message : "We couldn't create the workspace. Try again.");
   }
 }
@@ -240,7 +241,7 @@ export async function startGuestCheckout(input: unknown): Promise<ActionResult<C
       },
     };
   } catch (e) {
-    console.error("[billing] guest checkout start failed:", e);
+    log.error("billing", "guest checkout start failed", { err: e });
     return fail("We couldn't start the payment. Try again in a minute, or email hello@trycue.space.");
   }
 }
@@ -294,7 +295,7 @@ export async function confirmCheckout(input: unknown): Promise<ActionResult<Chec
       return { ok: true, data: { active: false, plan: "", workspace: "", signInEmail: guest.email } };
     }
   } catch (e) {
-    console.error("[billing] guest checkout confirm failed:", e);
+    log.error("billing", "guest checkout confirm failed", { subscriptionId: p.razorpay_subscription_id, err: e });
     // Paid: the webhook makes the workspace when Razorpay is reachable again.
     return { ok: true, data: { active: false, plan: "", workspace: "", signInEmail: "" } };
   }
@@ -323,7 +324,7 @@ export async function confirmCheckout(input: unknown): Promise<ActionResult<Chec
       data: { active: isGranting(synced.status), plan: PLANS[synced.plan].label, workspace: ws.name },
     };
   } catch (e) {
-    console.error("[billing] checkout confirm failed:", e);
+    log.error("billing", "checkout confirm failed", { workspaceId: row.workspaceId, err: e });
     // Paid, but Razorpay couldn't be read back: the webhook finishes the job.
     return { ok: true, data: { active: false, plan: "", workspace: "" } };
   }
@@ -350,7 +351,7 @@ export async function cancelAutoRenew(): Promise<ActionResult<{ until: string | 
     revalidatePath("/settings");
     return { ok: true, data: { until: atCycleEnd ? (synced?.currentEnd?.toISOString() ?? null) : null } };
   } catch (e) {
-    console.error("[billing] cancel failed:", e);
+    log.error("billing", "cancel failed", { workspaceId: auth.user.workspaceId, err: e });
     return fail("We couldn't reach Razorpay to cancel. Try again, or email hello@trycue.space.");
   }
 }

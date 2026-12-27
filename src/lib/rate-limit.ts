@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { log } from "@/lib/log";
 
 // How often one caller may ask, counted in this process's memory. It stops
 // floods and guessing. What has to be exact (plan limits, codes per link,
@@ -73,7 +74,7 @@ export function takeLimit(name: LimitName, who: string | null): number {
   count.used += 1;
   if (count.used <= max) return 0;
   // Once each time, and never who: it can be someone's address.
-  if (count.used === max + 1) console.warn(`[limits] ${name}: a caller passed ${max} requests.`);
+  if (count.used === max + 1) log.warn("limits", "a caller passed the limit", { limit: name, max });
   return Math.ceil((count.until - now) / 1000);
 }
 

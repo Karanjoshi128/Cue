@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/crypto";
 import { audit, getPlatformAdminEmail } from "@/lib/admin-guard";
 import type { AdminResult } from "@/lib/admin-actions";
+import { log as serverLog } from "@/lib/log";
 import { audienceSchema, countAudience, queueCampaignSends, refreshCampaignCounts } from "@/lib/mailer/audience";
 import { contactVars, escapeHtml, fieldKey, SAMPLE_VARS } from "@/lib/mailer/merge";
 import { sendTestEmail } from "@/lib/mailer/runner";
@@ -28,7 +29,7 @@ function fail(e: unknown): { ok: false; error: string } {
   if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
     return { ok: false, error: "That name is already used. Pick another." };
   }
-  console.error("[mailer] action failed:", e);
+  serverLog.error("mailer", "action failed", { err: e });
   return { ok: false, error: e instanceof Error ? e.message : "Something went wrong." };
 }
 

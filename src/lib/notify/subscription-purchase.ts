@@ -1,5 +1,6 @@
 import type { Subscription } from "@prisma/client";
 import { after } from "next/server";
+import { log } from "@/lib/log";
 import { platformAdminEmails } from "@/lib/platform-admin";
 import { prisma } from "@/lib/prisma";
 import { formatRupees, PRICING, STANDARD_PRICES } from "@/lib/pricing";
@@ -23,11 +24,11 @@ export function schedulePurchasePush(previous: Purchase, live: RazorpaySubscript
 
   try {
     after(async () => {
-      await notifySubscriptionPurchase(previous.id).catch(() => console.warn("[push] Could not notify the subscription purchase."));
+      await notifySubscriptionPurchase(previous.id).catch(() => log.warn("push", "could not notify the subscription purchase"));
     });
   } catch {
     // Billing can also be synced by scripts outside an HTTP request.
-    console.warn("[push] Could not schedule the subscription notification.");
+    log.warn("push", "could not schedule the subscription notification");
   }
 }
 

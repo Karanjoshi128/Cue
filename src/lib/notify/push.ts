@@ -1,4 +1,5 @@
 import { createSign } from "node:crypto";
+import { log } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 
 export type PushPayload = {
@@ -19,7 +20,7 @@ function firebaseConfig() {
   if (projectId && clientEmail && privateKey) return { projectId, clientEmail, privateKey };
   if (!loggedMissingConfig) {
     loggedMissingConfig = true;
-    console.info("[push] Firebase is unconfigured. Admin push is off.");
+    log.info("push", "Firebase is unconfigured, admin push is off");
   }
   return null;
 }
@@ -71,7 +72,7 @@ export async function sendPush(devices: PushDevice[], payload: PushPayload) {
   try {
     auth = await accessToken(cfg);
   } catch {
-    console.warn("[push] FCM authentication failed.");
+    log.warn("push", "FCM authentication failed");
     return { configured: true, sent: 0, failed: devices.length };
   }
 
@@ -107,10 +108,10 @@ export async function sendPush(devices: PushDevice[], payload: PushPayload) {
       if (response.status === 404 || /"errorCode"\s*:\s*"UNREGISTERED"/.test(await response.text())) {
         dead.push(device);
       } else {
-        console.warn(`[push] FCM rejected the message (${response.status}).`);
+        log.warn("push", "FCM rejected the message", { status: response.status });
       }
     } catch {
-      console.warn("[push] FCM request failed.");
+      log.warn("push", "FCM request failed");
     }
     return false;
   }));
@@ -118,7 +119,7 @@ export async function sendPush(devices: PushDevice[], payload: PushPayload) {
   if (dead.length) {
     // A reinstall can register the token again while the FCM call is in flight.
     await prisma.adminDevice.deleteMany({ where: { OR: dead } })
-      .catch(() => console.warn("[push] Could not remove unregistered devices."));
+      .catch(() => log.warn("push", "could not remove unregistered devices"));
   }
   const sent = results.filter(Boolean).length;
   return { configured: true, sent, failed: results.length - sent };

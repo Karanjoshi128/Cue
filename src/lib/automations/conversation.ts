@@ -5,6 +5,7 @@ import { ensureFreshAccessToken } from "@/lib/tokens";
 import { featureAvailableAnywhere } from "@/lib/plans";
 import { automationSettings, campaignActive, compareRules, ruleMatch } from "./settings";
 import { isPublishingPaused } from "@/lib/platform-settings";
+import { log } from "@/lib/log";
 import { findEmail, findPhone, normalize } from "./match";
 import { getUserProfile, sendMessage, type OutgoingMessage } from "./instagram-api";
 import {
@@ -130,7 +131,7 @@ async function onTap(account: AutomationAccount, run: RunWithRule, senderId: str
       }
     } catch (err) {
       // If Instagram won't say, let them through rather than lock them out.
-      console.error("[automations] follow check failed:", asApiError(err).message);
+      log.error("automations", "follow check failed", { err: asApiError(err).message });
     }
     if (follows === false) {
       const text = fill(automationSettings(run.rule.settings).followPrompt || COPY.notFollowing, run.commenterUsername).replace("{handle}", account.displayName);
@@ -267,7 +268,7 @@ export async function handleIncomingMessages(events: IncomingMessage[]): Promise
       try {
         await handleOne(account, ev);
       } catch (err) {
-        console.error(`[automations] message for ${ev.igUserId} failed:`, err);
+        log.error("automations", "message failed", { igUserId: ev.igUserId, err });
       }
     }
   }

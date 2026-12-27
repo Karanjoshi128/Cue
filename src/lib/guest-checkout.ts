@@ -5,6 +5,7 @@ import { PLANS, SIGNUP_PLAN } from "@/lib/plans";
 import { isGranting, syncSubscription } from "@/lib/billing";
 import { fetchSubscription, type RazorpaySubscription } from "@/lib/razorpay";
 import { appUrl, escapeHtml } from "@/lib/invites";
+import { log } from "@/lib/log";
 
 // Pay first, sign in after. Someone who isn't signed in gives an email and a
 // workspace name, then pays. Only once Razorpay confirms the payment does Cue
@@ -150,7 +151,7 @@ export async function completeGuestCheckout(
   const emailed =
     created &&
     (await sendWelcomeEmail({ to: made.email, workspaceName: made.workspaceName, plan, existingAccount: made.existingAccount }).catch((e) => {
-      console.error("[billing] welcome email failed:", e);
+      log.error("billing", "welcome email failed", { err: e });
       return false;
     }));
   return {

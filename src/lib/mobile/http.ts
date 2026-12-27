@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { log } from "@/lib/log";
 
 export class MobileError extends Error {
   constructor(
@@ -8,6 +9,7 @@ export class MobileError extends Error {
     readonly headers?: Record<string, string>,
   ) {
     super(message);
+    this.name = "MobileError";
   }
 }
 
@@ -28,7 +30,7 @@ export function errorResponse(error: unknown) {
   if (error && typeof error === "object" && "digest" in error && error.digest === "NEXT_HTTP_ERROR_FALLBACK;404") {
     return errorResponse(notFound());
   }
-  console.error("[mobile] Request failed.");
+  log.error("mobile", "request failed");
   return json({ error: "unavailable", message: "Something went wrong. Try again." }, 500);
 }
 

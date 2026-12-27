@@ -45,6 +45,8 @@ const SUITES = {
   queue: { file: "e2e-queue.ts" },
   timeouts: { file: "e2e-timeouts.ts" },
   watch: { file: "e2e-watch.ts" },
+  responsetimes: { file: "e2e-response-times.ts" },
+  logs: { file: "e2e-logs.ts", db: false },
   linkedinvideo: { file: "e2e-linkedin-video.ts", db: false },
   linkedintext: { file: "test-linkedin-text.ts", db: false },
   help: { file: "check-help.ts", db: false },

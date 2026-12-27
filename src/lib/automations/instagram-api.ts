@@ -21,6 +21,7 @@ export class InstagramApiError extends Error {
     readonly subcode?: number,
   ) {
     super(message);
+    this.name = "InstagramApiError";
   }
 }
 

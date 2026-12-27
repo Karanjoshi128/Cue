@@ -1,3 +1,4 @@
+import { log } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 
 /*
@@ -100,7 +101,7 @@ async function notify(
     return fresh.length;
   } catch (err) {
     await release(workspaceId, kind, fresh.map((i) => i.key));
-    console.error(`[alerts] ${kind} email failed:`, err);
+    log.error("alerts", "email failed", { workspaceId, kind, err });
     return 0;
   }
 }

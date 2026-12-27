@@ -1,13 +1,18 @@
 import Link from "next/link";
+import { format } from "date-fns";
 import { ChevronRight } from "lucide-react";
-import { getSystemPage } from "@/lib/admin-health";
+import { getResponseTimes, getSystemPage, RESPONSE_RANGES } from "@/lib/admin-health";
 import type { JobState } from "@/lib/cron-jobs";
 import { formatBytes } from "@/lib/plans";
+import { zoned } from "@/lib/timezone";
+import { getTimeZone } from "@/lib/timezone-server";
+import { cn } from "@/lib/utils";
 import {
   AdminHeader,
   Ago,
   DiskMeter,
   Empty,
+  FilterTabs,
   Mono,
   Panel,
   Pill,
@@ -52,6 +57,11 @@ function duration(sec: number) {
   return `${Math.floor(sec)} s`;
 }
 
+/** How long an answer took: "84 ms", "1.2 s". */
+function took(ms: number) {
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
 function plural(n: number, word: string) {
   return `${n.toLocaleString("en-IN")} ${word}${n === 1 ? "" : "s"}`;
 }
@@ -59,8 +69,55 @@ function plural(n: number, word: string) {
 /** The root disk warns under 10% free (at least 2 GB): Postgres and the logs need room to write. */
 const rootMinFree = (total: number) => Math.max(2 * 1024 ** 3, total * 0.1);
 
-export default async function AdminSystemPage() {
-  const s = await getSystemPage();
+type AppPages = NonNullable<Awaited<ReturnType<typeof getResponseTimes>>>["appPages"];
+
+/** p95 of the app's pages as bars, oldest on the left. Hover a bar for its time and value. */
+async function AppPagesChart({ bars, per }: { bars: AppPages; per: string }) {
+  const zone = zoned(await getTimeZone());
+  const at = (date: Date) => format(date, "d MMM, HH:mm", { in: zone });
+  const slowest = Math.max(...bars.map((b) => b.p95 ?? 0));
+  const range = slowest ? `up to ${took(slowest)}` : "too few requests to say";
+  const last = bars.length - 1;
+  return (
+    <figure className="border-b px-4 py-4 sm:px-5">
+      <div className="mb-3 flex items-baseline justify-between gap-3 text-xs">
+        <p>
+          <span className="font-medium">App pages</span>
+          <span className="text-muted-foreground"> · p95 per {per}</span>
+        </p>
+        <span className="text-muted-foreground font-mono tabular-nums">{range}</span>
+      </div>
+      <div
+        role="img"
+        aria-label={`p95 of the app's pages per ${per}, ${at(bars[0].from)} to ${at(bars[last].to)}: ${range}.`}
+        className="flex h-28 items-end gap-[2px] border-b"
+      >
+        {bars.map((b) => (
+          <div
+            key={b.from.toISOString()}
+            className="group flex h-full min-w-0 flex-1 items-end justify-center"
+            title={`${at(b.from)} to ${at(b.to)}: ${b.p95 === null ? "too few requests to say" : took(b.p95)}, ${plural(b.requests, "request")}`}
+          >
+            <div
+              className={cn("w-full max-w-6 rounded-t-[4px] transition-colors", b.p95 === null ? "bg-muted" : "bg-primary group-hover:bg-primary/80")}
+              style={{ height: b.p95 === null ? 2 : `${Math.max(3, (b.p95 / slowest) * 100)}%` }}
+            />
+          </div>
+        ))}
+      </div>
+      <figcaption className="text-muted-foreground mt-1.5 flex justify-between font-mono text-[0.6875rem]">
+        {[bars[0].from, bars[bars.length / 2].from, bars[last].to].map((date) => (
+          <span key={date.toISOString()}>{at(date)}</span>
+        ))}
+      </figcaption>
+    </figure>
+  );
+}
+
+export default async function AdminSystemPage({ searchParams }: { searchParams: Promise<{ range?: string }> }) {
+  const { range: asked } = await searchParams;
+  const range = RESPONSE_RANGES.find((r) => r.key === asked) ?? RESPONSE_RANGES[0];
+  const [s, times] = await Promise.all([getSystemPage(), getResponseTimes(range)]);
   const { server, database: db, failures: f } = s;
   const problems = s.jobs.filter((j) => j.state === "failed" || j.state === "late").length;
   const mem = server.memory;
@@ -179,6 +236,66 @@ export default async function AdminSystemPage() {
             </li>
           ))}
         </ul>
+      </Panel>
+
+      <Panel
+        id="response-times"
+        title="Response times"
+        description="From the moment a request reaches Cue until the last byte of its answer. Half were done within p50, 95 of 100 within p95 and 99 of 100 within p99, each rounded up by at most 19%. Signing in isn't measured, because its own server answers, and neither are the photos and videos people upload, which come from the media server. A page that breaks is usually not among the 5xx, because its answer had already begun; its error is in the log."
+        actions={
+          <FilterTabs
+            label="Period"
+            active={range.key}
+            items={RESPONSE_RANGES.map((r) => ({ key: r.key, label: r.label, href: `/admin/system?range=${r.key}#response-times` }))}
+          />
+        }
+        flush
+      >
+        {!times ? (
+          <Empty>The response times couldn&apos;t be read.</Empty>
+        ) : (
+          <>
+            <AppPagesChart bars={times.appPages} per={range.per} />
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Kind of request</Th>
+                  <Th className="text-right">p50</Th>
+                  <Th className="text-right">p95</Th>
+                  <Th className="text-right">p99</Th>
+                  <Th className="text-right">5xx responses</Th>
+                  <Th className="text-right">Requests</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {times.groups.map((g) => (
+                  <tr key={g.name}>
+                    <Td>
+                      {/* Narrow on a phone, so that p95 is in view without scrolling. */}
+                      <div className="max-w-40 sm:max-w-sm">
+                        <div className="font-medium">
+                          {g.label}
+                          {g.waits && <span className="text-muted-foreground text-xs font-normal"> · waits for other services</span>}
+                        </div>
+                        <div className="text-muted-foreground text-xs">{g.about}</div>
+                      </div>
+                    </Td>
+                    {[g.p50, g.p95, g.p99].map((ms, i) => (
+                      <Td key={i} className="text-right font-mono whitespace-nowrap tabular-nums">
+                        {ms === null ? <span className="text-muted-foreground">-</span> : took(ms)}
+                      </Td>
+                    ))}
+                    <Td className="text-right font-mono tabular-nums">{g.errors.toLocaleString("en-IN")}</Td>
+                    <Td className="text-right font-mono tabular-nums">
+                      {g.requests.toLocaleString("en-IN")}
+                      {g.aborted > 0 && <div className="text-muted-foreground font-sans text-xs">{g.aborted.toLocaleString("en-IN")} left early</div>}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </>
+        )}
       </Panel>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

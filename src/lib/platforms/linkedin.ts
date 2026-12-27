@@ -1,6 +1,7 @@
 import type { PlatformAdapter, PublishInput, PublishResult } from "./types";
 import { fetchMedia } from "./fetch-media";
 import { LINKEDIN_VIDEO_MIN_BYTES } from "@/lib/linkedin-media";
+import { log } from "@/lib/log";
 import { toLittleText } from "./linkedin-text";
 import { validateByteRanges, uploadSidecars, type VideoSidecars } from "./linkedin-video";
 
@@ -370,6 +371,6 @@ export async function uploadLinkedInVideo(
       await new Promise((r) => setTimeout(r, Math.min(wait.intervalMs, Math.max(0, deadline - Date.now() - POST_RESERVE_MS))));
     }
   }
-  console.warn(`[linkedin] video ${urn} still ${last} after processing check; posting anyway`);
+  log.warn("linkedin", "video not ready after the processing check, posting anyway", { urn, status: last });
   return urn;
 }

@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import { log } from "@/lib/log";
 import { safeNext } from "@/lib/safe-next";
 import { publicUrl } from "@/lib/public-url";
 
@@ -20,7 +21,7 @@ export async function GET(req: NextRequest) {
       // The sign-in service didn't answer, so the session lives on there and
       // the library kept its cookies. Whoever signs out still has to end up
       // signed out in this browser.
-      console.error("[logout] signed out in this browser only:", error.message);
+      log.error("logout", "signed out in this browser only", { err: error });
       const jar = await cookies();
       for (const { name } of jar.getAll()) if (name.startsWith("sb-")) jar.delete(name);
     }

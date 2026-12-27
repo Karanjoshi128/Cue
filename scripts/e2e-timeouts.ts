@@ -370,7 +370,7 @@ async function main() {
   await removeUnusedMedia(["https://disk.test/posts/a.jpg", "https://r2.test/posts/b.jpg", "https://disk.test/posts/c.jpg"]);
   check(
     "silent when told to delete a post's files: the log names them, and the other store is asked too",
-    logged.length === 2 && /disk store: posts\/a\.jpg posts\/c\.jpg /.test(logged[0]) && /r2 store: posts\/b\.jpg /.test(logged[1]), logged,
+    logged.length === 2 && /store=disk files=\["posts\/a\.jpg","posts\/c\.jpg"\]/.test(logged[0]) && /store=r2 files=\["posts\/b\.jpg"\]/.test(logged[1]), logged,
   );
   mode = "breaks off";
   const broke = await problem(putObject(disk, "a.txt", Buffer.from("a"), "text/plain"));
@@ -382,7 +382,7 @@ async function main() {
   kept = "posts/a.jpg";
   logged = [];
   await removeUnusedMedia(["https://disk.test/posts/a.jpg", "https://disk.test/posts/c.jpg"]);
-  check("a post's file that the disk couldn't delete is named in the log", logged.length === 1 && logged[0].includes("disk store") && logged[0].includes("Not deleted: posts/a.jpg (InternalError)"), logged);
+  check("a post's file that the disk couldn't delete is named in the log", logged.length === 1 && logged[0].includes("store=disk") && logged[0].includes("Not deleted: posts/a.jpg (InternalError)"), logged);
   silent.closeAllConnections();
   silent.close();
 

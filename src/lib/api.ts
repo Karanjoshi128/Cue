@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "crypto";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import type { User } from "@prisma/client";
+import { log } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 import { clientIp, takeLimit, type LimitName } from "@/lib/rate-limit";
 
@@ -58,8 +59,8 @@ export function apiErrorResponse(err: unknown): NextResponse {
       { status: 400 },
     );
   }
-  // Unexpected: log the real cause for Vercel logs, never leak it to callers.
-  console.error("[api] unhandled error:", err);
+  // Unexpected: log the real cause, never leak it to callers.
+  log.error("api", "unhandled error", { err });
   return NextResponse.json({ error: "Internal server error" }, { status: 500 });
 }
 

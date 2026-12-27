@@ -42,6 +42,7 @@ import { OWN_STORAGE_ENABLED } from "@/lib/own-storage";
 import { DELETE_AFTER_DAYS, hasPlatformAdminMember, purgeWorkspace, SCHEDULED_REASON } from "@/lib/workspace-deletion";
 import { removedVideoProblem } from "@/lib/media-retention";
 import { testStorage, type StorageTestResult } from "@/lib/storage-config";
+import { log } from "@/lib/log";
 
 // Write side of the platform admin panel. Every action re-checks that the
 // caller is a platform admin (a "use server" export is callable by anyone),
@@ -62,10 +63,10 @@ const requiredReason = z
 function fail(e: unknown): AdminResult {
   if (e instanceof z.ZodError) return { ok: false, error: e.issues[0]?.message ?? "Invalid input." };
   if (mobileAdminPrincipal.getStore()) {
-    console.error("[admin] Mobile action failed.");
+    log.error("admin", "mobile action failed");
     return { ok: false, error: "Something went wrong. Try again." };
   }
-  console.error("[admin] action failed:", e);
+  log.error("admin", "action failed", { err: e });
   return { ok: false, error: e instanceof Error ? e.message : "Something went wrong." };
 }
 
@@ -826,7 +827,7 @@ export async function bulkTargetAction(action: string, targetIds: string[], reas
         if (r.ok) doneCount++;
         else skip(r.error);
       } catch (e) {
-        console.error("[admin] bulk step failed:", t.id, e);
+        log.error("admin", "bulk step failed", { targetId: t.id, err: e });
         skip(e instanceof Error ? e.message : "Something went wrong.");
       }
     }
@@ -883,7 +884,7 @@ export async function adminRetestStorage(
     revalidatePath("/admin", "layout");
     return result;
   } catch (e) {
-    console.error("[admin] storage retest failed:", e);
+    log.error("admin", "storage retest failed", { err: e });
     return { ok: false, checks: [], error: "Couldn't run the test. Try again." };
   }
 }

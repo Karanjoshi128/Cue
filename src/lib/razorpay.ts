@@ -59,6 +59,7 @@ export class RazorpayError extends Error {
     readonly status: number,
   ) {
     super(message);
+    this.name = "RazorpayError";
   }
 }
 

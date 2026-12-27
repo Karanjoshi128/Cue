@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { audit } from "@/lib/admin-guard";
+import { log } from "@/lib/log";
 import { isPlatformAdminEmail } from "@/lib/platform-admin";
 import { cueMediaKey } from "@/lib/storage";
 import { removeUnusedMedia } from "@/lib/media";
@@ -117,7 +118,7 @@ export async function purgeDueWorkspaces(now = new Date()) {
       });
       deleted++;
     } catch (e) {
-      console.error("[workspace-deletion] purge failed:", id, e);
+      log.error("workspace-deletion", "purge failed", { workspaceId: id, err: e });
       errors.push(`${id}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }

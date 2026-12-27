@@ -6,6 +6,7 @@ import {
   pendingCookies,
 } from "@/lib/linkedin-pages";
 import { publicUrl } from "@/lib/public-url";
+import { log } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 
@@ -61,7 +62,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
   try {
     pages = await listPostablePages(token.access_token);
   } catch (e) {
-    console.error("[linkedin-page] listing Pages failed:", e);
+    log.error("linkedin-page", "listing Pages failed", { err: e });
     return back("linkedin_page_list");
   }
   if (pages.length === 0) return back("linkedin_no_pages");

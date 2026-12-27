@@ -6,6 +6,7 @@ import { bioPath } from "@/lib/bio/config";
 import { getPublicBioMeta, getPublicBioPage } from "@/lib/bio/data";
 import { refreshGrid } from "@/lib/bio/grid";
 import { countHit, isBot } from "@/lib/bio/clicks";
+import { log } from "@/lib/log";
 import { BioView } from "@/components/bio/bio-view";
 
 // A client's public link page: trycue.space/b/<slug>. No sign-in.
@@ -38,10 +39,10 @@ export default async function BioPublicPage({ params }: Props) {
   const userAgent = (await headers()).get("user-agent");
   after(async () => {
     if (!isBot(userAgent)) {
-      await countHit(page.id, "view").catch((err) => console.error("[bio] view not counted:", err));
+      await countHit(page.id, "view").catch((err) => log.error("bio", "view not counted", { err }));
     }
     if (page.refreshAfter) {
-      await refreshGrid(page.id).catch((err) => console.error(`[bio] grid refresh for /b/${slug}:`, err));
+      await refreshGrid(page.id).catch((err) => log.error("bio", "grid refresh failed", { slug, err }));
     }
   });
 

@@ -1,6 +1,7 @@
 import type { Platform, SocialAccount } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { decrypt, encrypt } from "@/lib/crypto";
+import { log } from "@/lib/log";
 import { linkedinCredentials } from "@/lib/linkedin-pages";
 
 export interface RefreshedToken {
@@ -14,7 +15,9 @@ export interface RefreshedToken {
  * 7-day limit on apps still in Testing). Retrying can't help; only
  * reconnecting the account does.
  */
-export class ReconnectRequiredError extends Error {}
+export class ReconnectRequiredError extends Error {
+  name = "ReconnectRequiredError";
+}
 
 const YOUTUBE_RECONNECT =
   "YouTube connection expired or was revoked. Reconnect the channel in Clients, then retry this post.";
@@ -171,7 +174,7 @@ export async function ensureFreshAccessToken(
         });
         throw err;
       }
-      console.error(`[tokens] refreshing ${account.platform} account ${account.id} failed:`, err);
+      log.error("tokens", "refresh failed", { platform: account.platform, accountId: account.id, err });
       if (ranOut) {
         throw new Error("The platform didn't answer while Cue renewed this account's access. Try again in a few minutes.");
       }
@@ -223,9 +226,9 @@ export async function revokeGoogleGrant(account: {
     });
     // 400 means Google had already dropped it (expired or revoked).
     if (!res.ok && res.status !== 400) {
-      console.error(`[tokens] Google revoke answered ${res.status}`);
+      log.error("tokens", "Google revoke refused", { status: res.status });
     }
   } catch (e) {
-    console.error("[tokens] Google revoke failed:", e);
+    log.error("tokens", "Google revoke failed", { err: e });
   }
 }

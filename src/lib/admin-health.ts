@@ -3,7 +3,9 @@ import path from "node:path";
 import { statfs } from "node:fs/promises";
 import { requirePlatformAdmin } from "@/lib/admin-guard";
 import { readJobs } from "@/lib/cron-jobs";
+import { log } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
+import { percentile, ROUTE_GROUPS } from "@/lib/response-times";
 import { diskStatus } from "@/lib/storage";
 
 // Read side of the admin System page: the scheduled jobs, the server Cue runs
@@ -11,7 +13,8 @@ import { diskStatus } from "@/lib/storage";
 // read fresh on each visit and in parallel, and each part fails on its own so
 // one unreadable number never blanks the page.
 
-const DAY = 24 * 60 * 60_000;
+const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
 
 /**
  * The release this process runs, from its folder name. cue-deploy puts each
@@ -32,7 +35,7 @@ async function space(at: string): Promise<{ freeBytes: number; totalBytes: numbe
     const fs = await statfs(at);
     return { freeBytes: fs.bavail * fs.bsize, totalBytes: fs.blocks * fs.bsize };
   } catch (e) {
-    console.error(`[system] can't read free space of ${at}:`, e);
+    log.error("system", "can't read free space", { path: at, err: e });
     return null;
   }
 }
@@ -57,7 +60,7 @@ function serverInfo() {
 async function databaseInfo() {
   const safe = <T>(p: Promise<T>) =>
     p.catch((e) => {
-      console.error("[system] database stat failed:", e);
+      log.error("system", "database stat failed", { err: e });
       return null;
     });
   const [version, size, tables, connections, maxConnections] = await Promise.all([
@@ -152,4 +155,51 @@ export async function getSystemPage() {
     database,
     failures,
   };
+}
+
+/** The periods to choose from under Response times. `step` is the hours in one bar of the chart: enough of them for a p95 on a quiet day. */
+export const RESPONSE_RANGES = [
+  { key: "24h", label: "24 hours", hours: 24, step: 3, per: "3 hours" },
+  { key: "7d", label: "7 days", hours: 7 * 24, step: 6, per: "6 hours" },
+  { key: "30d", label: "30 days", hours: 30 * 24, step: 24, per: "day" },
+];
+
+/**
+ * How long Cue took to answer in the last `hours`: each kind of request, and
+ * the app's pages step by step. Null if it can't be read. Not part of
+ * getSystemPage, which the admin app on phones gets as it is.
+ */
+export async function getResponseTimes({ hours, step }: { hours: number; step: number }) {
+  await requirePlatformAdmin();
+  const end = Math.floor(Date.now() / HOUR) * HOUR + HOUR;
+  const start = end - hours * HOUR;
+  const from = new Date(start).toISOString().slice(0, -1);
+  try {
+    const rows = await prisma.$queryRaw<
+      { routeGroup: string; slot: number; bucket: number; count: number; errors: number; aborted: number }[]
+    >`
+      SELECT "routeGroup", floor(extract(epoch FROM "hour" - ${from}::timestamp) / ${step * 3600}::int)::int AS slot, "bucket",
+             SUM("count")::int AS "count", SUM("errors")::int AS "errors", SUM("aborted")::int AS "aborted"
+      FROM "ResponseTime" WHERE "hour" >= ${from}::timestamp
+      GROUP BY 1, 2, 3 ORDER BY "bucket"`;
+    const summary = (some: typeof rows) => ({
+      p50: percentile(some, 50),
+      p95: percentile(some, 95),
+      p99: percentile(some, 99),
+      requests: some.reduce((sum, r) => sum + r.count, 0),
+      errors: some.reduce((sum, r) => sum + r.errors, 0),
+      aborted: some.reduce((sum, r) => sum + r.aborted, 0),
+    });
+    return {
+      groups: ROUTE_GROUPS.map((g) => ({ ...g, ...summary(rows.filter((r) => r.routeGroup === g.name)) })),
+      appPages: Array.from({ length: hours / step }, (_, slot) => ({
+        from: new Date(start + slot * step * HOUR),
+        to: new Date(start + (slot + 1) * step * HOUR),
+        ...summary(rows.filter((r) => r.routeGroup === "app" && r.slot === slot)),
+      })),
+    };
+  } catch (e) {
+    log.error("system", "can't read the response times", { err: e });
+    return null;
+  }
 }

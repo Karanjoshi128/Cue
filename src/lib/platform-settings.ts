@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { log } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 import { DEFAULT_SITE_THEME, isSiteThemeKey, type SiteThemeKey } from "@/lib/site-themes";
 
@@ -62,5 +63,5 @@ export async function recordHeartbeat(
   };
   await prisma.cronHeartbeat
     .upsert({ where: { name }, create: { name, ...data }, update: data })
-    .catch((e) => console.error("[heartbeat] could not record:", e));
+    .catch((e) => log.error("heartbeat", "could not record", { job: name, err: e }));
 }

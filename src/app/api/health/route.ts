@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { log } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +14,8 @@ export async function GET() {
   try {
     await prisma.$queryRaw`select 1`;
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
-  } catch {
+  } catch (err) {
+    log.error("health", "the database doesn't answer", { err });
     return NextResponse.json({ ok: false }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }

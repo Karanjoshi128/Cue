@@ -7,6 +7,7 @@ import { publishingOptionsSchema } from "@/lib/publishing-options";
 import { DEFAULT_YOUTUBE_CATEGORY, YOUTUBE_CATEGORIES } from "@/lib/youtube-tags";
 import { ApiError } from "@/lib/api";
 import { appUrl, escapeHtml } from "@/lib/invites";
+import { log } from "@/lib/log";
 import { anyFileReplaced } from "@/lib/media";
 import { COMMENT_PLATFORMS } from "@/lib/platforms";
 
@@ -204,7 +205,7 @@ export async function postsHeldForApproval(postIds: string[]): Promise<Map<strin
   const checks = await Promise.all(posts.map(async (post) => ({
     post,
     replaced: await anyFileReplaced(post.media, post.approvedAt).catch((e) => {
-      console.error(`[approvals] couldn't check the files of post ${post.id}:`, e);
+      log.error("approvals", "couldn't check a post's files", { postId: post.id, err: e });
       return null;
     }),
   })));
@@ -215,7 +216,7 @@ export async function postsHeldForApproval(postIds: string[]): Promise<Map<strin
       held.set(post.id, "storage");
       continue;
     }
-    if (replaced) console.warn(`[approvals] post ${post.id} held: a file was replaced after it was added or approved`);
+    if (replaced) log.warn("approvals", "post held: a file was replaced after it was added or approved", { postId: post.id });
     held.set(post.id, "approval");
     await prisma.$transaction(async (tx) => {
       // Changed since it was read: the next run looks at it again.
@@ -236,7 +237,7 @@ export async function postsHeldForApproval(postIds: string[]): Promise<Map<strin
     }).catch((e) => {
       // One post's trouble must not end the run for the others. It's held
       // either way, and the next run tries this again.
-      console.error(`[approvals] couldn't send post ${post.id} back for approval:`, e);
+      log.error("approvals", "couldn't send a post back for approval", { postId: post.id, err: e });
     });
   }
   return held;
@@ -556,7 +557,7 @@ export async function approveMany(
       else skipped.push(id);
     } catch (e) {
       // This post's transaction rolled back. Continue with the rest of the selection.
-      console.error(`[approvals] approve all: post ${id} failed`, e);
+      log.error("approvals", "approve all: a post failed", { postId: id, err: e });
       failed.push(id);
     }
   }
@@ -673,10 +674,11 @@ export async function createApprovalLink(
         to: row.email,
       }),
     }).catch((e) => {
-      console.error("[approvals] request email failed:", e);
+      log.error("approvals", "request email failed", { err: e });
       return false;
     }));
   if (!emailed && process.env.NODE_ENV !== "production") {
+    // eslint-disable-next-line no-restricted-syntax -- Development only, and log would take the link out.
     console.info(`[approvals] dev: emailed link for ${row.email} is ${emailLink}`);
   }
   return { link, emailed };
@@ -917,12 +919,13 @@ export async function sendReviewCode(token: string): Promise<{ sentTo: string }>
     subject: "Your Cue approval code",
     ...codeEmail(code),
   }).catch((e) => {
-    console.error("[approvals] code email failed:", e);
+    log.error("approvals", "code email failed", { err: e });
     // Without an answer in time it may still arrive, and then its code has to work.
     return e instanceof Error && e.name === "TimeoutError";
   });
   if (!sent) {
     if (process.env.NODE_ENV !== "production") {
+      // eslint-disable-next-line no-restricted-syntax -- Development only: a code has no place in the server's log.
       console.info(`[approvals] dev: code for ${link.email} is ${code}`);
     } else {
       // As if nobody had asked: the next click tries again, and an earlier
@@ -1039,7 +1042,7 @@ export async function decideOnLink(args: {
       note: args.note?.trim() || null,
       link: `${appUrl()}/queue`,
     }),
-  }).catch((e) => console.error("[approvals] decision email failed:", e));
+  }).catch((e) => log.error("approvals", "decision email failed", { err: e }));
   return usedCode ? { trust: signTrust(link, "code"), expiresAt: link.expiresAt } : {};
 }
 
@@ -1064,7 +1067,7 @@ async function sendMail(m: { to: string; subject: string; html: string; text: st
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
-    console.error("[approvals] Resend refused the email:", res.status, await res.text().catch(() => ""));
+    log.error("approvals", "Resend refused the email", { status: res.status, body: await res.text().catch(() => "") });
     return false;
   }
   return true;

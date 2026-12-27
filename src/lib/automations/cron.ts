@@ -4,6 +4,7 @@ import { RUN_RETENTION_DAYS } from "./config";
 import { pollAccount, processRun } from "./engine";
 import { sendFollowUps } from "./conversation";
 import { runSpikeAlerts } from "@/lib/alerts";
+import { log } from "@/lib/log";
 
 /**
  * The every-minute job (POST /api/cron/automations): check comments on every
@@ -48,7 +49,7 @@ export async function runAutomations(budgetMs = 45_000) {
       if (r.error) summary.errors++;
     } catch (err) {
       summary.errors++;
-      console.error(`[automations] poll of account ${id} failed:`, err);
+      log.error("automations", "account poll failed", { accountId: id, err });
     }
   }
 
@@ -75,7 +76,7 @@ export async function runAutomations(budgetMs = 45_000) {
 
   if (elapsed() < budgetMs) summary.followUps = await sendFollowUps();
   summary.spikeAlerts = await runSpikeAlerts().catch((err) => {
-    console.error("[alerts] spike alerts failed:", err);
+    log.error("alerts", "spike alerts failed", { err });
     return 0;
   });
 

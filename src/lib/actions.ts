@@ -31,6 +31,7 @@ import { removeUnusedMediaAfterResponse } from "@/lib/media";
 import { removedVideoProblem } from "@/lib/media-retention";
 import { revokeGoogleGrant } from "@/lib/tokens";
 import { resetClientScope } from "@/lib/client-scope";
+import { log } from "@/lib/log";
 import {
   hashInviteToken,
   inviteExpiry,
@@ -189,7 +190,7 @@ async function emailInvite(
     inviterEmail: me.email,
     role: invite.role,
   }).catch((e) => {
-    console.error("[invites] sending failed:", e);
+    log.error("invites", "sending failed", { err: e });
     return false;
   });
 }
@@ -617,7 +618,7 @@ const OWN_STORAGE_OFF =
 
 function errorMessage(e: unknown): string {
   if (e instanceof Error && e.name === "StorageError") return e.message;
-  console.error("[storage] unexpected error:", e);
+  log.error("storage", "unexpected error", { err: e });
   return "Something went wrong while checking the bucket. Try again.";
 }
 
@@ -1002,7 +1003,7 @@ export async function approveWaiting(
     revalidatePath("/dashboard");
     return { approved: result.approved.length, skipped: result.skipped.length, failed: result.failed.length };
   }).catch((e) => {
-    console.error("[approvals] approve all failed", e);
+    log.error("approvals", "approve all failed", { err: e });
     return { ok: false as const, error: "Couldn't confirm the approvals. Reload the Queue to check." };
   });
 }

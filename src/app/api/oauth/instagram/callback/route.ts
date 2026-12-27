@@ -6,6 +6,7 @@ import { hasAutomationScopes, instagramScopes } from "@/lib/automations/config";
 import { workspaceFeatureAvailable } from "@/lib/plans";
 import { subscribeToWebhooks } from "@/lib/automations/instagram-api";
 import { publicUrl } from "@/lib/public-url";
+import { log } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 
@@ -136,7 +137,7 @@ async function connect(req: NextRequest): Promise<NextResponse> {
         data: { webhooksSubscribedAt: new Date() },
       });
     } catch (err) {
-      console.error("[instagram] comment webhook subscription failed:", err);
+      log.error("instagram", "comment webhook subscription failed", { accountId: account.id, err });
     }
   }
 

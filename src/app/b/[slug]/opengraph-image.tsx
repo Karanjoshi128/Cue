@@ -1,6 +1,7 @@
 import { ImageResponse } from "next/og";
 import { inkOn } from "@/components/post-bits";
 import { getPublicBioMeta, SITE_URL } from "@/lib/bio/data";
+import { log } from "@/lib/log";
 
 // The picture a link page shows when it's shared (WhatsApp, iMessage, X),
 // instead of Cue's own: the client's picture or initials, title and bio.
@@ -43,7 +44,7 @@ export default async function Image({ params }: { params: Promise<{ slug: string
     full.arrayBuffer(),
     new Promise<never>((_, fail) => setTimeout(fail, DRAW_TIMEOUT_MS, new Error("not drawn in time"))),
   ]).catch((e) => {
-    console.error(`[bio] share picture of ${slug}:`, e);
+    log.error("bio", "share picture failed", { slug, err: e });
     return null;
   });
   // Else one of the address alone. Its letters are all in the font.

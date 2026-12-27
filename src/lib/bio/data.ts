@@ -2,6 +2,7 @@ import { cache } from "react";
 import { prisma } from "@/lib/prisma";
 import { requireWorkspaceId } from "@/lib/auth";
 import { hasFeature } from "@/lib/plans";
+import { log } from "@/lib/log";
 import {
   bioPath,
   readLinks,
@@ -72,7 +73,7 @@ export async function getPublicBioPage(
           if (grid) page = { ...page, ...grid };
         }
       } catch (err) {
-        console.error(`[bio] couldn't read the grid for /b/${slug}:`, err);
+        log.error("bio", "couldn't read the grid", { slug, err });
       }
     } else {
       refreshAfter = age > GRID_FRESH_MS;

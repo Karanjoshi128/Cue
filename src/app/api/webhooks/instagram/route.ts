@@ -6,6 +6,7 @@ import {
   messagesFromWebhook,
   verifySignature,
 } from "@/lib/automations/webhook";
+import { log } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 // The DM and public reply go out after the 200, inside this budget.
@@ -54,10 +55,10 @@ export async function POST(req: NextRequest) {
   if (comments.size > 0 || messages.length > 0) {
     after(async () => {
       await handleWebhookComments(comments).catch((err) =>
-        console.error("[automations] comment webhook handling failed:", err),
+        log.error("automations", "comment webhook handling failed", { err }),
       );
       await handleIncomingMessages(messages).catch((err) =>
-        console.error("[automations] message webhook handling failed:", err),
+        log.error("automations", "message webhook handling failed", { err }),
       );
     });
   }

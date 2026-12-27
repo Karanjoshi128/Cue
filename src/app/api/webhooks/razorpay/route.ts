@@ -3,6 +3,7 @@ import { z } from "zod";
 import { verifyWebhookSignature } from "@/lib/razorpay";
 import { syncSubscription } from "@/lib/billing";
 import { completeGuestCheckout } from "@/lib/guest-checkout";
+import { log } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
     const guest = await completeGuestCheckout(id);
     return NextResponse.json({ ok: true, known: !!guest, ...(guest ? { guest: guest.kind } : {}) });
   } catch (err) {
-    console.error(`[billing] webhook ${event} for ${id} failed:`, err);
+    log.error("billing", "webhook failed", { event, subscriptionId: id, err });
     return NextResponse.json({ error: "Sync failed" }, { status: 500 });
   }
 }

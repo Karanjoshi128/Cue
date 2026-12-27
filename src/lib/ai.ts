@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { ApiError } from "@/lib/api";
+import { log } from "@/lib/log";
 
 // AI helpers (Claude). Everything here is optional: without ANTHROPIC_API_KEY
 // the features that use it are hidden, and the automatic ones (moderation,
@@ -25,6 +26,7 @@ const claude = () => (client ??= new Anthropic({ timeout: 60_000, maxRetries: 2 
 export class AiError extends ApiError {
   constructor(message: string) {
     super(502, message);
+    this.name = "AiError";
   }
 }
 
@@ -51,7 +53,7 @@ async function ask<S extends z.ZodType>(opts: {
     if (e instanceof Anthropic.RateLimitError) throw new AiError("Claude is busy. Try again in a minute.");
     if (e instanceof Anthropic.AuthenticationError) throw new AiError("Cue's Claude API key isn't valid.");
     if (e instanceof Anthropic.APIError) {
-      console.error("[ai] request failed:", e.status, e.message);
+      log.error("ai", "request failed", { err: e });
       throw new AiError("Claude couldn't answer just now. Try again.");
     }
     throw e;
@@ -130,7 +132,7 @@ export async function moderateComment(text: string): Promise<string | null> {
     });
     return r.hold ? (r.reason.trim().slice(0, 60) || "Flagged by AI") : null;
   } catch (e) {
-    console.error("[ai] moderation skipped:", e instanceof Error ? e.message : e);
+    log.error("ai", "moderation skipped", { err: e instanceof Error ? e.message : e });
     return null;
   }
 }

@@ -1190,3 +1190,17 @@ model SitePageView {
   @@index([createdAt])
   @@index([path, createdAt])
 }
+
+// How long Cue takes to answer (src/lib/response-times.ts), as a histogram per
+// hour and kind of request: this many took up to 2^(bucket/4) ms. Counts add up
+// over any stretch of time, where ready-made percentiles would not.
+model ResponseTime {
+  hour       DateTime // its start, in UTC
+  routeGroup String // one of ROUTE_GROUPS, never a path
+  bucket     Int
+  count      Int      @default(0) // answered to the end
+  errors     Int      @default(0) // of those, with a 5xx status
+  aborted    Int      @default(0) // the visitor left before the end; not in count
+
+  @@id([hour, routeGroup, bucket])
+}

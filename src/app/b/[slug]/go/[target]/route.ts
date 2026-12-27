@@ -3,6 +3,7 @@ import { bioPath } from "@/lib/bio/config";
 import { bioDestination } from "@/lib/bio/data";
 import { countHit, isBot } from "@/lib/bio/clicks";
 import { publicUrl } from "@/lib/public-url";
+import { log } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ export async function GET(req: Request, { params }: Ctx) {
   if (!dest.url) return NextResponse.redirect(publicUrl(bioPath(page), req), 302);
 
   if (!isBot(req.headers.get("user-agent"))) {
-    after(() => countHit(dest.pageId, target).catch((err) => console.error("[bio] click not counted:", err)));
+    after(() => countHit(dest.pageId, target).catch((err) => log.error("bio", "click not counted", { err })));
   }
   const res = NextResponse.redirect(dest.url, 302);
   res.headers.set("Cache-Control", "no-store");

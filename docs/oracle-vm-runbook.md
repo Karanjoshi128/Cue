@@ -55,7 +55,8 @@ and Supabase pg_cron runs the scheduled jobs.
     `/etc/caddy/cloudflare.env`. That token can only edit DNS on `trycue.space`, and only from this
     VM's IP. Renewal is automatic.
 - **The app** runs as user `cue` (no login, no sudo) under pm2 (`PM2_HOME=/srv/cue/.pm2`).
-  The `pm2-cue` systemd unit starts it at boot.
+  The `pm2-cue` systemd unit starts it at boot. `pm2-logrotate` starts new log files every night,
+  or at 20 MB, and keeps the last 7 of each.
 - **Sign-in**: Supabase Auth v2.199.0 runs as the `cue-auth` systemd service, as user `cueauth`.
   - It's the same server Supabase runs. It keeps its users in the `auth` schema of the `cue` database.
   - It sends the sign-in code email through Resend's SMTP; the template is
@@ -183,6 +184,8 @@ production database:
 - Before stage 2, that's Supabase, as before.
 - After stage 2, it's the VM. Copy the file to the VM, then run it there:
   `sudo -u postgres psql -d cue -v ON_ERROR_STOP=1 -c 'set role cue_app' -f file.sql`
+- [2026-12-27-response-times.sql](../prisma/manual/2026-12-27-response-times.sql) makes the table for
+  the response times on Admin → System. Until it has run, Cue works as before, without those numbers.
 - For `prisma db push`, open a tunnel first, then point `DATABASE_URL` at `127.0.0.1:15432` with
   `cue_app`'s password:
   `ssh -L 15432:127.0.0.1:5432 -i ~/.ssh/ssh-key-2026-11-18.key ubuntu@130.210.64.74`
@@ -217,6 +220,21 @@ sudo tail -f /var/log/caddy/trycue.log                       # requests
 sudo -u postgres psql -d cue                                 # database shell (superuser: careful)
 sudo fail2ban-client status sshd
 ```
+
+**Reading the app's log**: each line is a JSON object with a `time`, `level`, `scope` (the part of
+Cue) and `message`, the ids it is about, and the error in `err`. Only the few lines Next prints while
+it starts, and what Node prints when it crashes, are plain text. The newest warnings and errors,
+without their stacks:
+
+```bash
+sudo -u cue PM2_HOME=/srv/cue/.pm2 pm2 logs --err --raw --nostream --lines 200 2>&1 |
+  jq -cR '(sub("^[-0-9T:]+: (?=\\{)"; "") | fromjson?) // . | del(.. | .stack?)'
+```
+
+For one part of Cue, put `| select(.scope? == "publish")` before the last quote. pm2 only shows the
+release that runs now. What the one before it wrote is in `/srv/cue/.pm2/logs/`, under the other port.
+If the lines begin with a date, an older `cue-deploy` started the release: install the one from the
+repo before the next merge.
 
 **Changing an environment variable**: `sudo cue-cutover secret NAME`. Type the value; it isn't
 shown or saved in the shell history. It's written to every env file, so the value survives a

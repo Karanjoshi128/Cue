@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeCron } from "@/lib/cron-auth";
+import { log } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/crypto";
 import { refreshAccessToken, renewalToken } from "@/lib/tokens";
@@ -48,8 +49,9 @@ export async function POST(req: NextRequest) {
         });
         refreshed++;
       }
-    } catch {
+    } catch (err) {
       // Leave it; surfaced as a connection-health warning in the UI.
+      log.error("cron", "token refresh failed", { job: "keepalive", accountId: account.id, err });
     }
   }
 

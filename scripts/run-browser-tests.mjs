@@ -53,6 +53,8 @@ const door = http.createServer((req, res) => {
   res.on("close", () => upstream.destroy());
   req.pipe(upstream);
 });
+// Playwright's own requests fail ("socket hang up") when they take a connection that is just being closed for being idle.
+door.keepAliveTimeout = 0;
 await new Promise((resolve, reject) => door.once("error", reject).listen(PORT, "127.0.0.1", resolve)).catch((e) =>
   fail(`Port ${PORT} is taken (${e.code}). Set CUE_TEST_WEB_PORT.`),
 );

@@ -30,6 +30,7 @@ import {
 import { recordLead } from "./leads";
 import { holdReason } from "./moderation";
 import { aiEnabled } from "@/lib/ai";
+import { log } from "@/lib/log";
 
 /*
  * Instagram automations, the first message. A comment reaches ingestComments()
@@ -579,7 +580,7 @@ export async function handleWebhookComments(
       try {
         await ingestComments(account, comments, "WEBHOOK");
       } catch (err) {
-        console.error(`[automations] webhook for ${igUserId} failed:`, err);
+        log.error("automations", "webhook failed", { igUserId, err });
       }
     }
   }

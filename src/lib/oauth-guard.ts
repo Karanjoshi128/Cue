@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import type { User } from "@prisma/client";
 import { getAuth } from "@/lib/auth";
+import { log } from "@/lib/log";
 import { workspaceHasFeature, type FeatureKey } from "@/lib/plans";
 import { publicUrl } from "@/lib/public-url";
 
@@ -90,7 +91,7 @@ export async function answerCallback(
   connect: (req: NextRequest) => Promise<NextResponse>,
 ): Promise<NextResponse> {
   const res = await connect(req).catch((err) => {
-    console.error(`[${flow}] connecting an account failed:`, err);
+    log.error(flow, "connecting an account failed", { err });
     return NextResponse.redirect(publicUrl("/clients?error=connect_failed", req));
   });
   res.cookies.delete({ name: stateCookie(flow), path: STATE_COOKIE_OPTIONS.path });

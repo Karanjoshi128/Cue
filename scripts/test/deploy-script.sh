@@ -38,7 +38,7 @@ stand_in pnpm 'case $1 in
 esac'
 # A file per running copy of Cue, holding its folder: start <next> --name cue-3001 --cwd <folder> …
 stand_in pm2 'case $1 in
-  start) echo "$6" > "$T/apps/$4" ;;
+  start) echo "$6" > "$T/apps/$4"; echo "$*" > "$T/started" ;;
   stop | delete) rm -f "$T/apps/$2" ;;
 esac'
 stand_in curl 'port=$(grep -o "300[01]" <<< "${*: -1}")
@@ -47,7 +47,7 @@ folder=$(cat "$T/apps/cue-$port" 2>/dev/null) && [ ! -e "$folder/BREAKS_HEALTH" 
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test.local GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test.local
 git init -q -b main "$T/origin"
 commit() { # $1 = a file that is in this commit only → its sha
-  cd "$T/origin" && rm -f -- * && { [ -z "${1:-}" ] || touch "$1"; } && git add -A && git commit -q --allow-empty -m "${1:-fine}" && git rev-parse HEAD
+  cd "$T/origin" && rm -rf -- * && { [ -z "${1:-}" ] || { mkdir -p "$(dirname "$1")" && touch "$1"; }; } && git add -A && git commit -q --allow-empty -m "${1:-fine}" && git rev-parse HEAD
 }
 
 by_hand() { bash "$T/cue-deploy" "$@" > "$T/out" 2>&1; }
@@ -109,4 +109,11 @@ check "and none of that changed anything" is_live "$g"
 elsewhere=$(git -C "$T/origin" commit-tree -m other "$g^{tree}")
 check "a commit that isn't on main is refused" not from_github "deploy $elsewhere"
 from_github status; check "status names the live commit" said "commit $g"
+
+dated() { grep -q -- ' --time ' "$T/started"; }
+check "pm2 dates the log of a release that doesn't do so itself" dated
+h=$(commit src/lib/log.ts)
+from_github "deploy $h"; check "a release that logs JSON lines goes live" is_live "$h"
+check "without pm2's date, which would break them" not dated
+from_github rollback; check "after a rollback to one from before that, the date is back" dated
 exit $failed

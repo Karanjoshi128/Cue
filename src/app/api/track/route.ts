@@ -1,3 +1,4 @@
+import { log } from "@/lib/log";
 import { clientIp, takeLimit } from "@/lib/rate-limit";
 import { recordMessage } from "@/lib/site-analytics/ingest";
 
@@ -60,7 +61,7 @@ export async function POST(request: Request): Promise<Response> {
     });
   } catch (error) {
     // The message only, never the request: it would carry the IP address.
-    console.error("[track] not recorded:", error instanceof Error ? error.message : error);
+    log.error("track", "not recorded", { err: error instanceof Error ? error.message : error });
   }
   return done();
 }

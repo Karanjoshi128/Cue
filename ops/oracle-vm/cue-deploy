@@ -55,10 +55,13 @@ health() { # $1 = port. 200 from /api/health (or / on releases without it) withi
 }
 
 start_on() { # $1 = release dir, $2 = port
-  local name="cue-$2"
+  local name="cue-$2" dated=yes
+  # Cue logs JSON lines with their own time, and pm2's date in front would break
+  # them. Releases from before that need the date: their lines have none.
+  [ -e "$1/src/lib/log.ts" ] && dated=
   pm2c delete "$name" >/dev/null 2>&1 || true
   pm2c start "$1/node_modules/next/dist/bin/next" --name "$name" --cwd "$1" \
-    --kill-timeout 30000 --max-memory-restart 3G --time \
+    --kill-timeout 30000 --max-memory-restart 3G ${dated:+--time} \
     -- start -p "$2" -H 127.0.0.1 >/dev/null
 }
 

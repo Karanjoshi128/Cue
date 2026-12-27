@@ -1,4 +1,5 @@
 import { unstable_cache } from "next/cache";
+import { log } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 import { MAX_MONTHLY_PRICE, STANDARD_PRICES, type PaidPricingPlan, type PlanPrices } from "@/lib/pricing";
 
@@ -32,7 +33,7 @@ export async function getPlanPrices(): Promise<PlanPrices> {
   try {
     return await readPrices();
   } catch (e) {
-    console.error("[plan-prices] could not read, using the standard prices:", e);
+    log.error("plan-prices", "could not read, using the standard prices", { err: e });
     return { ...STANDARD_PRICES };
   }
 }

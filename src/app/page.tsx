@@ -724,17 +724,17 @@ function Receipt() {
   ];
   const cut = "border-t-2 border-dashed border-[#1f1b2d]";
   return (
-    <div className="relative mx-auto w-full max-w-[440px] rotate-2 px-5 pt-10 pb-[72px] sm:px-9 lg:mx-0 lg:pt-9 lg:pb-[104px]">
+    <div className="relative mx-auto w-full max-w-[330px] rotate-2 px-5 pt-8 pb-14 min-[350px]:px-7 lg:mx-0 lg:pt-7 lg:pb-20">
       {/* The paper, on its own layer so its shadow follows the torn edge. On a
           wide screen it starts above the section, which cuts it off there. */}
       <div aria-hidden className="absolute inset-0 lg:-top-24 drop-shadow-[0_14px_20px_rgb(20_12_30/0.22)]">
-        <div className="absolute inset-x-0 top-0 bottom-[15px] bg-white" />
-        <div className="absolute inset-x-0 bottom-0 h-4 bg-[conic-gradient(from_-51deg_at_bottom,#0000,#fff_1deg_101deg,#0000_102deg)] bg-size-[40px_100%] bg-repeat-x" />
+        <div className="absolute inset-x-0 top-0 bottom-[11px] bg-white" />
+        <div className="absolute inset-x-0 bottom-0 h-3 bg-[conic-gradient(from_-51deg_at_bottom,#0000,#fff_1deg_101deg,#0000_102deg)] bg-size-[30px_100%] bg-repeat-x" />
       </div>
-      <div className="relative flex flex-col gap-5">
-        <p className="font-display text-center text-[46px] leading-[0.9] font-bold tracking-[-0.03em]">cue</p>
-        <p className="text-center font-mono text-[17px] font-medium sm:text-[19px]">Table for two clients</p>
-        <ul className={cn(cut, "flex flex-col gap-5 pt-5 font-mono text-[17px] leading-[1.35] font-medium sm:text-[21px]")}>
+      <div className="relative flex flex-col gap-3.5">
+        <p className="font-display text-center text-[34px] leading-[0.9] font-bold tracking-[-0.03em]">cue</p>
+        <p className="text-center font-mono text-[15px] font-medium">Table for two clients</p>
+        <ul className={cn(cut, "flex flex-col gap-3 pt-4 font-mono text-base leading-[1.35] font-medium")}>
           {items.map((item) => (
             <li key={item} className="flex items-baseline justify-between gap-4">
               {item}
@@ -743,19 +743,19 @@ function Receipt() {
             </li>
           ))}
         </ul>
-        <p className={cn(cut, "flex items-center justify-between pt-5")}>
-          <span className="font-display text-[40px] leading-[1.2] font-bold tracking-[-0.015em]">Total</span>
-          <span className={cn(DISPLAY, "text-[96px] leading-[0.9] tracking-[-0.03em]")}>₹0</span>
+        <p className={cn(cut, "flex items-center justify-between pt-4")}>
+          <span className="font-display text-[30px] leading-[1.2] font-bold tracking-[-0.015em]">Total</span>
+          <span className={cn(DISPLAY, "text-[68px] leading-[0.9] tracking-[-0.03em]")}>₹0</span>
         </p>
         <AccountCta
           label={<ReceiptCtaLabel>Create your workspace</ReceiptCtaLabel>}
           signedInLabel={<ReceiptCtaLabel>Open dashboard</ReceiptCtaLabel>}
           className={cn(
-            "group/btn flex min-h-[59px] items-center justify-between gap-2 rounded-xl bg-[#5b4bdb] px-3.5 text-base font-bold text-white hover:bg-[#4a3bd6] hover:shadow-[0_14px_30px_-10px_rgb(20_12_80/0.6)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#5b4bdb] sm:px-[26px] sm:text-lg",
+            "group/btn flex min-h-12 items-center justify-between gap-2 rounded-[10px] bg-[#5b4bdb] px-3.5 text-base font-bold text-white hover:bg-[#4a3bd6] hover:shadow-[0_14px_30px_-10px_rgb(20_12_80/0.6)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#5b4bdb]",
             LIFT,
           )}
         />
-        <p className="text-center font-mono text-[15px] font-medium sm:text-[17px]">No card needed. Thank you!</p>
+        <p className="text-center font-mono text-sm font-medium">No card needed. Thank you!</p>
       </div>
     </div>
   );
@@ -765,7 +765,7 @@ function ReceiptCtaLabel({ children }: { children: React.ReactNode }) {
   return (
     <>
       {children}
-      <ArrowRight aria-hidden className={cn("size-5 shrink-0 sm:size-[22px]", NUDGE)} />
+      <ArrowRight aria-hidden className={cn("size-5 shrink-0", NUDGE)} />
     </>
   );
 }
@@ -775,17 +775,17 @@ function ReceiptCtaLabel({ children }: { children: React.ReactNode }) {
 function Cta() {
   return (
     <section className="relative z-10 bg-[#7fe3bf] px-5 text-[#1f1b2d] [clip-path:inset(0_0_-120px)] sm:px-8">
-      <div className="mx-auto flex max-w-[1200px] flex-col gap-14 lg:flex-row lg:items-start lg:justify-between lg:gap-10">
-        <div className="pt-20 sm:pt-[110px] lg:pt-[84px] lg:pb-[100px]">
-          <h2 className={cn(DISPLAY, "text-[clamp(4.5rem,26vw,13.5rem)] leading-[0.86] tracking-[-0.018em] lg:text-[min(15vw,13.5rem)]")}>
+      <div className="mx-auto flex max-w-[1200px] flex-col gap-10 lg:flex-row lg:items-start lg:justify-between lg:gap-10">
+        <div className="pt-16 sm:pt-20 lg:pt-[68px] lg:pb-[72px]">
+          <h2 className={cn(DISPLAY, "text-[clamp(3.75rem,21vw,10rem)] leading-[0.86] tracking-[-0.018em] lg:text-[min(12vw,10rem)]")}>
             The bill, <br />
             please.
           </h2>
-          <p className="mt-8 max-w-[520px] text-xl leading-[1.4] font-medium sm:mt-12 sm:text-[28px]">
+          <p className="mt-6 max-w-[420px] text-lg leading-[1.4] font-medium sm:mt-9 sm:text-[22px]">
             Free for two clients. Your first post can go out tonight.
           </p>
         </div>
-        <div className="-mb-9 w-full shrink-0 lg:-mb-[46px] lg:w-[400px] xl:w-[440px]">
+        <div className="-mb-7 w-full shrink-0 lg:-mb-9 lg:w-[330px]">
           <Receipt />
         </div>
       </div>
